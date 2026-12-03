@@ -9,6 +9,11 @@
 <link rel="stylesheet" href="/desk/app.css">
 </head>
 <body>
+<!-- Outside #page so its Reload stays reachable: a 412 retired the page with something in progress. -->
+<div id="banner-retired" class="banner bad" data-testid="banner-retired" role="alert" hidden>
+  <span id="retired-text"></span>
+  <button id="retired-reload" type="button" class="btn" data-testid="retired-reload">Reload</button>
+</div>
 <!-- Everything but the conversation overlay: made inert while the overlay is up. -->
 <div id="page">
 <header class="bar">
@@ -161,6 +166,7 @@
 <script src="/desk/enroll_view.js"></script>
 <script src="/desk/hub_api.js"></script>
 <script src="/desk/page_session.js"></script>
+<script src="/desk/page_retire.js"></script>
 <script src="/desk/app.js"></script>
 </body>
 </html>

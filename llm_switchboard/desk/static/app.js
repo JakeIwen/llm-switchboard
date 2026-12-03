@@ -21,9 +21,11 @@
   var sentAckSeq = null; // pollSeq when the send was acknowledged
   var sentAckVersion = null; // version of the fresh snapshot fetched after the send ack
   var compose = freshCompose();
-  // Tapped send POSTs not yet settled, counted apart from `compose`, which a
-  // target change replaces while the POST is still out: Start waits for them.
-  var tapSends = 0;
+  // The opts of each tapped send POST not yet settled, kept apart from
+  // `compose`, which a target change replaces while the POST is still out:
+  // Start waits for them, and a 412 on another call keeps the page for them.
+  var tapSendCalls = [];
+  var retirement = null; // page_retire.js: a 412's one-way retirement, created in wire()
   var startup = null; // startup.js's blocked-session view, created in wire()
   var linkView = null; // link_view.js: the Mac link's lines and host badges, created in wire()
   var enrollView = null; // enroll_view.js: enrollment, candidates and Enroll now, created in wire()
@@ -56,7 +58,7 @@
   // hub_api.js: every call the page makes, resolving {status, data}.
   var api = window.DeskHubApi.create({
     credential: function (opts) { return pairing.credential(opts); }, session: function () { return pairing.session(); },
-    onStatus: statusArrived,
+    onStatus: statusArrived, retired: function () { return retirement.retired(); },
     onBodyLost: bodyLost
   });
 
@@ -66,6 +68,9 @@
   // 401 on any protected request drops the token and returns to pairing,
   // unless the page has paired again since the call began.
   function statusArrived(status, opts, startedIn) {
+    // A 412 on a call of the current token: this load's activation was
+    // replaced (a hub restart, a newer load). Decided and silenced first.
+    if (status === 412 && opts.auth !== false && startedIn === pairing.session()) retirement.retire(opts);
     try { conv.hubStatus(status, opts.call); } catch (e) { pageFault(e); }
     if (status === 401 && opts.auth !== false && startedIn === pairing.session()) {
       dropToken("The hub no longer accepts this tablet.");
@@ -128,7 +133,7 @@
     var failures = 0;
     setConn("connecting", "Connecting");
     function once() {
-      if (mySession !== pairing.session() || !pairing.active()) return;
+      if (mySession !== pairing.session() || !pairing.active() || retirement.retired()) return;
       var ctl = new AbortController();
       var timer = setTimeout(function () { ctl.abort(); }, POLL_ABORT_MS);
       var startSeq = ++pollSeq;
@@ -195,6 +200,7 @@
   // can render it; the speech and the controller's snapshot come after, and
   // the renders they ask for wait for the batch's one render.
   function applyState(next, startSeq) {
+    if (retirement.retired()) return;
     batch(function () {
       runAll([
         function () { reconcile(next, startSeq); },
@@ -490,14 +496,15 @@
     render();
     var ctl = new AbortController();
     var timer = setTimeout(function () { ctl.abort(); }, SEND_DEADLINE_MS);
-    tapSends++;
+    var call = { signal: ctl.signal };
+    tapSendCalls.push(call);
     function settled(r) {
       clearTimeout(timer);
-      tapSends--;
+      tapSendCalls.splice(tapSendCalls.indexOf(call), 1);
       if (seq !== compose.seq || compose.phase !== "sending") return render();
       settleSend(Logic.classifySend(r));
     }
-    api("POST", "/desk/api/send", { ticket: ticket, text: text }, { signal: ctl.signal })
+    api("POST", "/desk/api/send", { ticket: ticket, text: text }, call)
       .then(settled, function () { settled(null); });
   }
 
@@ -595,12 +602,13 @@
 
   function startBlocker() {
     return window.DeskConversationLogic.startBlocker(state, selectedSessionId(), { recognizer: audio.speechInputAvailable(),
-      voice: audio.voiceAvailable(), tapSending: tapSends > 0, canStart: conv.canStart(),
+      voice: audio.voiceAvailable(), tapSending: tapSendCalls.length > 0, canStart: conv.canStart(),
       blocker: conv.blocker() });
   }
 
   // A started conversation owns the target: the tap flow's review, ticket and dictation go.
   function startConversation() {
+    if (retirement.retired()) return;
     batch(function () {
       if (!startBlocker() && conv.start(Logic.destinationOf(findTarget(selected), state.epoch))) voidCompose(null);
     });
@@ -629,6 +637,28 @@
     });
   }
 
+  // ---- Retirement (page_retire.js) ---------------------------------------
+
+  // The tap compose's part of a 412's decision: a send POST in flight other
+  // than the call the 412 answered, a hand-off whose "waiting" result is on
+  // screen (listed by a snapshot yet or not), or a delivery shown as unknown.
+  function tapUnresolved(opts) {
+    return tapSendCalls.some(function (call) { return call !== opts; }) || !!sentRequestId || compose.phase === "unknown";
+  }
+
+  // Local silence only: the hub is told nothing and the stored token stays.
+  // What was on screen stays, out of reach of taps.
+  function retireLocally() {
+    batch(function () {
+      conv.pageExit();
+      audio.stopDictation();
+      audio.stopSpeaking();
+    });
+    startup.halt();
+    ["desk", "settings", "startup"].forEach(function (id) { $(id).inert = true; });
+    setConn("offline", "Stopped");
+  }
+
   // ---- Wiring -------------------------------------------------------------
 
   function wire() {
@@ -654,6 +684,13 @@
     } });
     $("pair-new").addEventListener("click", function () { pairing.startPairing(); });
     $("boot-reload").addEventListener("click", function () { window.location.reload(); });
+    retirement = window.DeskPageRetire.create({
+      senders: [tapUnresolved, function (opts) { return conv.unresolved(opts.call); }, startup.unresolved],
+      snapshot: function () { return state; }, silence: retireLocally,
+      warn: function (text) { $("retired-text").textContent = text; $("banner-retired").hidden = false; },
+      reload: function () { window.location.reload(); }
+    });
+    $("retired-reload").addEventListener("click", function () { window.location.reload(); });
     $("settings-toggle").addEventListener("click", function () {
       var open = $("settings").hidden;
       $("settings").hidden = !open;

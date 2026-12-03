@@ -188,6 +188,8 @@
       lateCause: function (id) { late.cause = id; },
       lateSend: function (id) { late.send = id; },
       isLateSend: function (id) { return id !== null && id !== undefined && late.send === id; },
+      // The send POST, current or left open by an end (a 412's own call: page_retire.js).
+      isSend: function (id) { return id !== null && id !== undefined && (kindOf(id) === FETCH.SEND || late.send === id); },
       // A new start: no earlier conversation's answer settles anything.
       forgetLate: function () { late.cause = null; late.send = null; }
     };

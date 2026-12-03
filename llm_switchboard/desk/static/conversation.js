@@ -56,6 +56,7 @@
 //                     conversation silently, cuts a closing cue, and drops
 //                     the snapshot, reply, draft and label it kept; only the
 //                     end reason stays.
+//   unresolved(call)  Its part of a 412's decision (page_retire.js, logic's unresolved).
 //   track(utterance)  Before the page speaks any utterance of its own (Play,
 //                     the legacy reply speech), so its end, error or cancel
 //                     counts toward the guard and Start's quiet rule. One not
@@ -775,6 +776,7 @@
         notify();
       },
       pageExit: function () { endIfActive(REASON.EXITED); },
+      unresolved: function (call) { return L.unresolved(c, fetches.isSend(call)); },
       targetSelected: targetSelected
     };
   }

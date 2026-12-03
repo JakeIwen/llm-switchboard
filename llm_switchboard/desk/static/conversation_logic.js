@@ -736,13 +736,26 @@
     return { c: c, fx: fx };
   }
 
+  // The conversation's part of a 412's decision (page_retire.js): whether
+  // it holds an outcome the hub has not settled on this screen. A voice send
+  // posted and unanswered, unless the 412 answered that very send
+  // (`ownCall`), which proves it was not sent; a prompt handed off and still
+  // waiting for its reply; a delivery shown as unknown, by the send's own
+  // answer or by an end.
+  function unresolved(c, ownCall) {
+    if (c.phase === PHASE.SENDING && c.posted && !ownCall) return true;
+    if (c.phase === PHASE.WAITING && c.current && !c.pendingReply) return true;
+    if (c.delivery === DELIVERY.OPEN && !ownCall) return true;
+    return c.delivery === DELIVERY.UNKNOWN || (typeof c.cause === "string" && c.cause.indexOf(REASON.UNKNOWN) === 0);
+  }
+
   var api = {
     PHASE: PHASE, CONFIRM: CONFIRM, REQUEST_STATE: REQUEST_STATE, REGISTRATION: REGISTRATION,
     LIMITS: LIMITS, TIMER: TIMER, SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, CUE: CUE, REASON: REASON,
     BLOCKER: BLOCKER, SPEECH_DEADLINE_FACTOR: SPEECH_DEADLINE_FACTOR, SPOKEN_ENDS: SPOKEN_ENDS,
     GRANT_ID: GRANT_ID, DELIVERY: DELIVERY, targetProblem: targetProblem, awaitsSend: awaitsSend,
     initial: initial, reduce: reduce, active: active, fresh: fresh, renew: renew, withDetail: withDetail,
-    startBlocker: startBlocker, currentReply: currentReply, forget: forget,
+    startBlocker: startBlocker, currentReply: currentReply, forget: forget, unresolved: unresolved,
     command: command, appendDraft: appendDraft, draftProblem: draftProblem, estimateMs: estimateMs
   };
   root.DeskConversationLogic = api;

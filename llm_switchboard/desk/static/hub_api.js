@@ -8,8 +8,12 @@
   function NetworkError(message) { this.message = message; }
 
   // o: {credential(opts), session(), onStatus(status, opts, session),
-  // onBodyLost(opts, session)}. `credential(opts)` is the bearer a call sends
-  // (opts.auth false: none), or null when there is none yet. `onStatus` hears each call's status line the
+  // onBodyLost(opts, session), retired()}. `credential(opts)` is the bearer a
+  // call sends (opts.auth false: none), or null when there is none yet.
+  // Once `retired()` (page_retire.js), a call sends nothing and a late
+  // answer, its status line, body or failure, never settles: it is dropped.
+  // The call whose own status line retired the page still hands its body to
+  // its caller, which learns from it that its send was not sent. `onStatus` hears each call's status line the
   // moment it arrives, before and whatever becomes of the body, with the
   // call's own opts and the session() it started in. `onBodyLost` hears a
   // 200 whose body read failed (nothing usable was received, whether the
@@ -21,9 +25,12 @@
   // even if the body never arrives: a body that can't be read or parsed
   // resolves with data null (answered, body unavailable), never as no answer.
   // A body that was received but is empty or not JSON is the caller's to judge.
+  function never() { return new Promise(function () {}); }
+
   function create(o) {
     return function api(method, path, body, opts) {
       opts = opts || {};
+      if (o.retired()) return never();
       var headers = {};
       var credential = opts.auth === false ? null : o.credential(opts);
       if (credential) headers.Authorization = "Bearer " + credential;
@@ -33,16 +40,20 @@
       if (opts.signal) init.signal = opts.signal;
       var started = o.session();
       return fetch(path, init).then(function (res) {
+        if (o.retired()) return never();
         o.onStatus(res.status, opts, started);
+        var retiredByThis = o.retired();
         return res.text().then(function (raw) {
           try { return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
         }, function () {
-          if (res.status === 200) o.onBodyLost(opts, started);
+          if (res.status === 200 && !o.retired()) o.onBodyLost(opts, started);
           return null;
         }).then(function (data) {
+          if (o.retired() && !retiredByThis) return never();
           return { status: res.status, data: data };
         });
       }, function () {
+        if (o.retired()) return never();
         throw new NetworkError("network");
       });
     };

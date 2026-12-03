@@ -24,7 +24,7 @@
       return { tone: "ok", text: "Enter sent to " + label + ". The session continues starting.", typed: true };
     },
     unknown: function (label, why) {
-      return { tone: "warn", typed: true, text: "Result unknown for " + label + ": " + why +
+      return { tone: "warn", typed: true, unknown: true, text: "Result unknown for " + label + ": " + why +
         " The Enter may have been delivered; check the session before acknowledging again." };
     },
     refused: function (label, why) {
@@ -43,6 +43,7 @@
     var shownKey = null;
     var sessions = []; // the last listing
     var pending = {}; // session id -> true while its acknowledgement is in flight
+    var calls = {}; // session id -> the opts of its acknowledgement in flight, for unresolved()
     var outcomes = {}; // session id -> {text, tone, until}, kept across polls and the session leaving
     // Session id -> the digest of a view whose acknowledgement may have typed
     // a key (sent or unknown): its button stays disabled until a listing
@@ -109,8 +110,9 @@
     // follows only updates the sessions.
     function settle(s, outcome) {
       delete pending[s.session_id];
+      delete calls[s.session_id];
       if (outcome.typed) attempted[s.session_id] = s.digest;
-      outcomes[s.session_id] = { tone: outcome.tone, text: outcome.text };
+      outcomes[s.session_id] = { tone: outcome.tone, text: outcome.text, unknown: !!outcome.unknown };
       render();
       poll(false);
     }
@@ -123,8 +125,8 @@
       render();
       var abort = typeof AbortController === "function" ? new AbortController() : null;
       var timeout = abort ? setTimeout(function () { abort.abort(); }, ACK_TIMEOUT_MS) : null;
-      api("POST", "/desk/api/startup/ack", { session_id: s.session_id, digest: s.digest },
-          abort ? { signal: abort.signal } : undefined).then(function (r) {
+      var call = calls[s.session_id] = abort ? { signal: abort.signal } : {};
+      api("POST", "/desk/api/startup/ack", { session_id: s.session_id, digest: s.digest }, call).then(function (r) {
         if (timeout) clearTimeout(timeout);
         if (myRun !== run) return;
         var why = (r.data && r.data.error) || "HTTP " + r.status;
@@ -182,13 +184,27 @@
         shownKey = null;
         sessions = [];
         pending = {};
+        calls = {};
         outcomes = {};
         attempted = {};
         while (list.firstChild) list.removeChild(list.firstChild);
         while (outcomeList.firstChild) outcomeList.removeChild(outcomeList.firstChild);
         root.hidden = true;
       },
-      refresh: function () { shownKey = null; }
+      refresh: function () { shownKey = null; },
+      // A 412 retired the page: polling stops and the screen stays as it is.
+      halt: function () {
+        run++;
+        if (timer) clearTimeout(timer);
+        timer = null;
+      },
+      // Its part of a 412's decision (page_retire.js): an acknowledgement in
+      // flight other than the call the 412 answered, or "Result unknown."
+      // still shown.
+      unresolved: function (opts) {
+        return Object.keys(calls).some(function (id) { return calls[id] !== opts; }) ||
+          liveOutcomes().some(function (o) { return o.unknown; });
+      }
     };
   }
 
