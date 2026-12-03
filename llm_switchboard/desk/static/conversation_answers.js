@@ -26,7 +26,7 @@
     "leading or trailing whitespace", "length required", "lock file full", "method not allowed",
     "not enrolled", "not registered", "request not pending", "sends off", "stale epoch", "stale generation",
     "stale page",
-    "starts with a command character", "target changed; not sent", "ticket expired", "too long",
+    "starts with a command character", "target changed; not sent", "ticket expired", "token store unreadable", "too long",
     "too long for a voice send", "too many outstanding requests", "truncated body", "unauthorized",
     "unknown ticket", "voice confirm off", "wrong host", "wrong origin"
   ]);

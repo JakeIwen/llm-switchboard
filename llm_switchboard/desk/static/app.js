@@ -706,6 +706,7 @@
     });
     $("retired-reload").addEventListener("click", function () { window.location.reload(); });
     $("settings-toggle").addEventListener("click", function () {
+      if (!pairing.started()) return;
       var open = $("settings").hidden;
       $("settings").hidden = !open;
       $("settings-toggle").setAttribute("aria-expanded", String(open));
@@ -740,7 +741,7 @@
     $("clear-no").addEventListener("click", function () { clearFrozen = null; render(); });
     $("clear-yes").addEventListener("click", doClear);
     document.addEventListener("visibilitychange", function () {
-      if (document.visibilityState !== "hidden") return;
+      if (document.visibilityState !== "hidden" || !pairing.started()) return;
       batch(function () {
         conv.hidden();
         audio.stopDictation();
@@ -755,7 +756,7 @@
     }
     // Leaving is a silent end whatever visibilityState still says: a page
     // being unloaded or frozen can't be relied on to finish a cue.
-    function leave() { batch(function () { conv.pageExit(); audio.stopSpeaking(); }); }
+    function leave() { if (!pairing.started()) return; batch(function () { conv.pageExit(); audio.stopSpeaking(); }); }
     document.addEventListener("freeze", leave);
     window.addEventListener("pagehide", leave);
   }

@@ -150,6 +150,10 @@
     // by `era`, like an edit's.
     var listed = [];
     var loading = false;
+    // Bumps on a successful Enroll, so a list asked before it, which may
+    // still list the row, is dropped. Not `era`: that would also drop the
+    // answers of other Enrolls still in flight.
+    var enrolled = 0;
 
     function renderListed(problem) {
       var list = $("session-list");
@@ -177,11 +181,12 @@
     function loadListed() {
       if (loading) return;
       loading = true;
-      var mine = era;
+      var mine = era, asked = enrolled;
       $("session-list-note").textContent = "";
       function done(r) {
         if (mine !== era) return;
         loading = false;
+        if (asked !== enrolled) return;
         listAnswered(r);
       }
       o.api("GET", Hosts.SESSIONS_PATH).then(done, function () { done(null); });
@@ -195,7 +200,10 @@
       function said(r) {
         if (mine !== era) return;
         var ok = !!r && r.status === 200;
-        if (ok) listed = listed.filter(function (s) { return s.session_id !== sessionId; });
+        if (ok) {
+          enrolled++;
+          listed = listed.filter(function (s) { return s.session_id !== sessionId; });
+        }
         $("session-list-note").textContent = ok ? Hosts.LISTED_ENROLLED : Hosts.enrollOutcome(r, "enroll", Logic.PI);
         renderListed($("session-list-error").textContent);
       }

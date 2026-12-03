@@ -48,8 +48,9 @@ function page(opts) {
   // Pairing and the page's credential: `stored` is localStorage's content at
   // load; `noLocks` leaves navigator.locks out, `lockRejects` makes the
   // request reject, `lockBusy` has another tab hold the lock until
-  // `h.releaseLock()`; `manualActivation` and `manualClaim` leave the two
+  // `h.releaseLock()`; `manualStart`, `manualActivation` and `manualClaim` leave the two
   // activation calls, or the claims, for the test to answer; `h.claimToken` is what a claim answers.
+  // `fakeClock` makes the page's Date.now follow the harness clock (`h.t`).
   const h = { t: 0, handle: 0, timers: [], calls: [], said: [], recs: [], sentinels: [], honorAbort: true, deaf: false,
     store: Object.assign({}, opts.stored), storageThrows: {}, reloads: 0, claimToken: "tok", activations: 0 };
   const byId = {};
@@ -141,7 +142,7 @@ function page(opts) {
         if (!call.done) { call.done = true; reject(new Error("abort")); } else if (call.loseBody) call.loseBody();
       });
       h.calls.push(call);
-      if (url === "/desk/pair/start") call.answer(200, { pair_id: "p1", code: "ABC-DEF", expires_in: 300 });
+      if (!opts.manualStart && url === "/desk/pair/start") call.answer(200, { pair_id: "p1", code: "ABC-DEF", expires_in: 300 });
       if (!opts.manualClaim && url === "/desk/pair/claim") call.answer(200, { token: h.claimToken });
       if (!opts.manualActivation && url === "/desk/api/activation") call.answer(200, { prior: "e." + h.activations });
       if (!opts.manualActivation && url === "/desk/api/activate") call.answer(200, { activation: "act" + ++h.activations });
@@ -187,6 +188,7 @@ function page(opts) {
   Object.defineProperty(win, "localStorage", { get: () => { thrower("access"); return storage; } });
   win.window = win;
   vm.createContext(win);
+  if (opts.fakeClock) vm.runInContext("Date.now = () => __now()", Object.assign(win, { __now: () => h.t }));
   for (const name of SCRIPTS) vm.runInContext(fs.readFileSync(path.join(STATIC, name), "utf8"), win, { filename: name });
 
   Object.assign(h, { win, document, synth, $: (id) => byId[id] });

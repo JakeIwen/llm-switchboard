@@ -103,9 +103,7 @@ class ConversationMirrorTests(unittest.TestCase):
             self.assertIn(path, POST_ROUTES, name)
 
     def test_the_voice_flow_reads_not_sent_from_exactly_the_hub_s_delivery_class(self):
-        # The page's list may lack TOKEN_STORE_UNREADABLE until its owner adds the entry; never carry more.
-        self.assertLessEqual(set(self.js["notSent"]), NOT_SENT)
-        self.assertLessEqual(NOT_SENT - set(self.js["notSent"]), {Refusal.TOKEN_STORE_UNREADABLE})
+        self.assertEqual(set(self.js["notSent"]), NOT_SENT)
         for reason in (Refusal.NOT_ENROLLED, Refusal.CHANNEL_IDENTITY_UNUSABLE, Refusal.REQUEST_NOT_PENDING,
                        grants.VOICE_OFF, grants.GRANT_NOT_CURRENT, grants.BAD_CONFIRM):
             self.assertIs(reason.delivery, Delivery.NOT_SENT, reason)
@@ -306,8 +304,8 @@ OUT_OF_REACH = {
     Refusal.REVOKE_IN_PROGRESS, Refusal.BAD_ENABLED, Refusal.ACTIVATION_RACED, Refusal.TOKEN_STORE_ERROR,
     Refusal.TABLETS_FULL, Refusal.REVOKE_NOT_STORED,
     # A page activated before a hub restart that finds the token file
-    # unreadable gets it on a send, but only the page's NOT_SENT list can
-    # tell it that nothing was handed off, and that list lacks it for now.
+    # unreadable gets it on a send, which only the page's NOT_SENT list
+    # classes (held equal to the hub's above), so no hub-side case drives it.
     Refusal.TOKEN_STORE_UNREADABLE,
     # Need a Mac target or a Mac lock (the Mac link, link_hub.py).
     Refusal.LINK_BUSY, Refusal.LINK_OPERATOR_BUSY, Refusal.MAC_NOT_CONNECTED, Refusal.ENROLLED_ON_TWO_HOSTS,

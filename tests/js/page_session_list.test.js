@@ -172,3 +172,21 @@ test("a label with markup characters is shown as text, never parsed", async () =
   assert.ok(r.textContent.includes("<script>x()</script>"));
   assert.equal(r.all((k) => ["IMG", "SCRIPT", "B"].includes(k.tagName)).length, 0);
 });
+
+test("a Refresh answered after a successful Enroll does not put the enrolled row back", async () => {
+  const h = await listed([row("a1", "One", "/x"), row("b2", "Two", "/y")]);
+  h.$("session-refresh").click();
+  await settle();
+  rowButton(rows(h)[0]).click();
+  await settle();
+  await h.answer(ENROLL, 200, { ok: true });
+  assert.equal(rows(h).length, 1);
+  // The list was captured before the Enroll, so it still holds a1.
+  await h.answer(SESSIONS, 200, list([row("a1", "One", "/x"), row("b2", "Two", "/y")]));
+  assert.equal(rows(h).length, 1);
+  assert.equal(rows(h)[0].getAttribute("data-session"), "b2");
+  h.$("session-refresh").click();
+  await settle();
+  await h.answer(SESSIONS, 200, list([row("b2", "Two", "/y")]));
+  assert.equal(rows(h).length, 1);
+});

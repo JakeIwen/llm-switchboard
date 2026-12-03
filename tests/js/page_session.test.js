@@ -265,6 +265,21 @@ test("a claim answered 503 keeps polling the same claim, with the store's messag
   assert.equal(h.$("desk").hidden, false);
 });
 
+test("claims stop at the code's deadline plus the page's grace, and the page says the code expired", async () => {
+  const h = await load({ manualClaim: true, fakeClock: true });
+  // The code lives 300 s; a claim is still sent up to 5 s past that.
+  for (let at = 2000; at <= 304000; at += 2000) {
+    await h.advance(2000);
+    await h.answer("/desk/pair/claim", 409, { error: "not confirmed" });
+  }
+  assert.equal(h.all("/desk/pair/claim").length, 152);
+  await h.advance(2000);
+  assert.equal(h.pending("/desk/pair/claim").length, 0);
+  assert.equal(h.all("/desk/pair/claim").length, 152, "a claim went out after the cutoff");
+  assert.equal(h.$("pair-status").textContent, "The code expired.");
+  assert.equal(h.$("pair-new").hidden, false);
+});
+
 test("the pairing id and its revoke command show in Settings", async () => {
   const h = await paired();
   const id = nodeCrypto.createHash("sha256").update("tok").digest("hex").slice(0, 8);
@@ -299,4 +314,45 @@ test("a grant that returns while the page pairs again is not released without a 
   assert.deepEqual(h.store, { [KEY]: "tok2" });
   assert.equal(h.$("pairing").hidden, true);
   assert.equal(h.all("/desk/pair/start").length, 2);
+});
+
+test("a 503 'token store unreadable' on pair/start is retried with backoff, then pairs", async () => {
+  const h = page({ manualStart: true });
+  await settle();
+  await h.answer("/desk/pair/start", 503, { error: "token store unreadable" });
+  assert.equal(h.$("boot-status").textContent, STORE_UNREADABLE);
+  await h.advance(1000);
+  assert.equal(h.all("/desk/pair/start").length, 2);
+  await h.answer("/desk/pair/start", 503, { error: "token store unreadable" });
+  await h.advance(1000);
+  assert.equal(h.all("/desk/pair/start").length, 2, "the backoff did not grow");
+  await h.advance(1000);
+  assert.equal(h.all("/desk/pair/start").length, 3);
+  await h.answer("/desk/pair/start", 200, { pair_id: "p1", code: "ABC-DEF", expires_in: 300 });
+  assert.equal(h.$("pair-code").textContent, "ABC-DEF");
+  assert.equal(h.$("pairing").hidden, false);
+});
+
+test("a retry of pair/start that fires after a newer attempt does nothing", async () => {
+  const h = page({ manualStart: true });
+  await settle();
+  await h.answer("/desk/pair/start", 503, { error: "token store unreadable" });
+  h.$("pair-new").click();
+  await settle();
+  await h.advance(5000);
+  assert.equal(h.all("/desk/pair/start").length, 2, "the stale retry started a second attempt");
+});
+
+test("a tab waiting for the lock is inert: Settings stays shut and hiding it touches no speech", async () => {
+  const h = await load({ lockBusy: true });
+  h.$("settings-toggle").click();
+  await settle();
+  assert.equal(h.$("settings").hidden, true);
+  h.document.visibilityState = "hidden";
+  await h.fire("visibilitychange");
+  await h.fire("pagehide");
+  assert.equal(h.synth.cancels, 0);
+  await h.releaseLock();
+  h.$("settings-toggle").click();
+  assert.equal(h.$("settings").hidden, false, "a started page opens Settings");
 });

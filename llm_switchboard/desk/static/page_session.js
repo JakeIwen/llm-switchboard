@@ -64,6 +64,7 @@
     // No Web Lock or no usable storage: the page pairs in memory only.
     var memoryOnly = false;
     var saveFailed = false; // storage threw on the write after a claim
+    var started = false; // holds the Web Lock, or runs in memory-only mode
 
     // ---- Storage: every access guarded; a throw means memory only ----------
 
@@ -116,6 +117,7 @@
 
     // A stored token skips pairing.
     function begin() {
+      started = true;
       var stored = readStored();
       if (!stored) return startPairing();
       token = stored;
@@ -134,7 +136,7 @@
 
     // ---- Pairing -----------------------------------------------------------
 
-    function startPairing(reason) {
+    function startPairing(reason, failures) {
       var mySession = ++session;
       $("boot").hidden = true;
       $("pairing").hidden = false;
@@ -153,6 +155,11 @@
         return api("POST", "/desk/pair/start", { secret_hash: secretHash }, { auth: false });
       }).then(function (r) {
         if (mySession !== session) return;
+        if (r.status === 503 && r.data && r.data.error === "token store unreadable") {
+          // The operator may fix the store and restart the hub: keep asking.
+          retry(mySession, TEXT.STORE_UNREADABLE, failures || 0, function (n) { startPairing(undefined, n); });
+          return;
+        }
         if (r.status !== 200 || !r.data || !r.data.code) {
           pairProblem(storeText(r) || o.errorText(r));
           return;
@@ -177,6 +184,8 @@
     function pollClaim(mySession, pairId, secret, deadline) {
       setTimeout(function () {
         if (mySession !== session) return;
+        // 5 s past the code's own expiry: this clock and the hub's differ a
+        // little, and a confirmation just before expiry must still be claimable.
         if (Date.now() > deadline + 5000) { pairProblem("The code expired."); return; }
         var claim = { pair_id: pairId, secret: secret, build: pageBuild() };
         api("POST", "/desk/pair/claim", claim, { auth: false }).then(function (r) {
@@ -238,10 +247,12 @@
       retry(mySession, storeText(r) || "The hub answered " + o.errorText(r) + "; retrying.", failures);
     }
 
-    function retry(mySession, text, failures) {
+    // `again(failures)` defaults to activating this session's token again.
+    function retry(mySession, text, failures, again) {
       bootStatus(text, false);
       setTimeout(function () {
-        if (mySession === session) activate(mySession, 1, failures + 1);
+        if (mySession !== session) return;
+        if (again) again(failures + 1); else activate(mySession, 1, failures + 1);
       }, Math.min(10000, 500 * Math.pow(2, failures + 1)));
     }
 
@@ -269,6 +280,8 @@
       boot: boot,
       startPairing: startPairing,
       session: function () { return session; },
+      // False while the page waits for another tab's lock: it must stay inert.
+      started: function () { return started; },
       // Paired and activated: protected calls may be made.
       active: function () { return !!(token && activation); },
       // What a call sends as its bearer: the bare token only for the two
