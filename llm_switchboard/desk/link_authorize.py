@@ -119,6 +119,10 @@ SELF_TEST_REFUSAL = ("the Pi's ssh-keygen can't verify SSH signatures (OpenSSH 8
 ED25519_REFUSAL = "the desk link needs an Ed25519 key (ssh-keygen -t ed25519); nothing changed"
 SIGNERS_REFUSAL = ("link-signers is unreadable or malformed; nothing changed; move it aside and run "
                    "link-authorize again for each Mac")
+# A revoke has no Mac to authorize again: the operator can move the file
+# aside (no Mac is then listed) and run the revoke again.
+REVOKE_SIGNERS_REFUSAL = ("link-signers is unreadable or malformed, so no Mac was revoked; nothing changed; "
+                          "move it aside, then run link-revoke again")
 MAX_KEY_LINE_BYTES = 16 * 1024
 
 
@@ -361,7 +365,7 @@ def run_revoke(config: DeskConfig, host: str, *, out=_print) -> int:
             try:
                 listed = read_signers(config.link_signers_file)
             except SignersUnreadable:
-                return steps.fail(SIGNERS_REFUSAL)
+                return steps.fail(REVOKE_SIGNERS_REFUSAL)
             signers_changed = _replace_signers(config.link_signers_file, listed, [s for s in listed if s.host != host])
             steps.done("done" if signers_changed else "already so")
             keys_changed = remove_marked_line(keys, marker(host))

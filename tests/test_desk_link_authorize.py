@@ -180,6 +180,16 @@ class LinkCommandsTest(CommandsMixin, MacTargetCase):
         self.hub.recheck_now()
         self.assertTrue(peer.closed())
 
+    def test_revoke_with_unreadable_signers_gives_revoke_advice_and_authorize_keeps_its_own(self):
+        self.config.link_signers_file.write_bytes(b"not a signers file\n")
+        code, out = self.revoke(MAC)
+        self.assertEqual(code, 1, out.text())
+        self.assertIn("run link-revoke again", out.text())
+        self.assertNotIn("link-authorize", out.text())
+        code, out = self.authorize(MAC, pub(self.key("mac-rotated")))
+        self.assertEqual(code, 1, out.text())
+        self.assertIn("run link-authorize again for each Mac", out.text())
+
     def test_unreadable_signer_check_is_not_a_confirmation(self):
         # The hub's signer check can't read link-signers, so its answer has
         # readable false and null signer and link: neither command confirms.
