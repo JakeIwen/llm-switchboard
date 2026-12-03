@@ -558,7 +558,9 @@ the tablet is lent, lost or replaced.
 - **With a hub answering**, the hub revokes (Hub state, Revoke) and says
   whether the file was written (`stored`) and the acknowledgement wait
   finished (`settled`). Success needs the hub's own `stored: true`; it
-  prints the JSON `{"revoked": <n>, "stored": true}` and exits 0. The operator answer on failure is `{"ok": false, "error": ...,
+  prints the JSON `{"revoked": <n>, "stored": true}` and exits 0; the
+  operator answer on success is `{"ok": true, "revoked": <n>, "stored":
+  true}`. The operator answer on failure is `{"ok": false, "error": ...,
   "revoked", "settled", "stored", "in_progress"}`; a targeted revoke while
   the store is unreadable answers `{"ok": false, "error": "token store
   unreadable"}`.
@@ -568,15 +570,23 @@ the tablet is lent, lost or replaced.
     next hub restart. Run again: llm-switchboard desk revoke[ --token ID]`,
     naming the exact command that was run, with its `--token <id>` when one
     was given (a bare `desk revoke` would drop every other tablet). Exit 1.
-  - *Not confirmed by the hub* (the answer says revoked but not `stored`,
-    as a hub older than the command does): stderr `desk: the running hub
-    revoked it in memory but did not confirm it on disk; it is probably
-    older than this command, so restart it, then run `<command>` again`.
-    Exit 1, and the command never edits the file behind a running hub.
-  - *Not settled* (an acknowledgement is still running): stderr `desk:
-    revoked for new requests; an acknowledgement is still in progress; run
-    `<command>` again to wait for it`. Exit 4. Both lines print when both
-    failed.
+  - *Not confirmed by the hub* (the answer carries no `stored`, as a hub
+    older than the command answers, whether it says `ok` or `in_progress`):
+    the file may still list the pairing, and a hub restarted now would read
+    it and admit it again. stderr `desk: the running hub revoked it in
+    memory but did not confirm it on disk; it is probably older than this
+    command. Do not restart it: stop it, revoke while it is stopped (see
+    that succeed), then start it:` and the three commands `systemctl
+    --user stop llm-switchboard-desk`, `<command>` (the same `--token <id>`,
+    or none when every pairing was targeted; the offline form below) and
+    `systemctl --user start llm-switchboard-desk`. Exit 1, and the command
+    never edits the file behind a running hub.
+  - *Not settled* (`in_progress: true`; an acknowledgement is still
+    running): stderr `desk: revoked for new requests; an acknowledgement is
+    still in progress; run `<command>` again to wait for it`, repeated
+    until it no longer appears. Exit 4, which outranks exit 1. When
+    storage was not confirmed as well, the not-stored or not-confirmed text
+    follows the wait line, so the wait comes first.
   - Any other refusal prints `desk: <error>`, exit 1.
 - **With no hub listening** (the operator client proved nothing was sent to
   any hub) and the run lock's probe on `hub.lock` held, so no hub can start
@@ -737,13 +747,15 @@ Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
     call's own refusal, shown as before.
   - 412: the page is retired (below).
   - 503 `token store unreadable`: the stored token is kept. On activation
-    and on the pairing calls the page shows "The desk can't read its saved
+    and on `pair/start` the page shows "The desk can't read its saved
     pairings. On the Pi run: llm-switchboard desk status" and retries with
-    a growing delay, as activation does, so an unpaired tablet pairs once
-    the operator has fixed the store and restarted the hub; on
-    the state poll a banner shows the same text until a snapshot comes. A
-    claim answered 503 `token store error` keeps polling the same claim
-    until the code's own deadline, with "The desk could not save the
+    a growing delay, so an unpaired tablet pairs once the operator has
+    fixed the store and restarted the hub; once `pair/start` is recovering
+    this way, a connection failure on it continues the same growing delay.
+    On the state poll a banner shows the same text until a snapshot comes.
+    A claim polls every two seconds, whatever it is answered; one answered
+    503 `token store error` keeps polling the same claim until the code's
+    own deadline, with "The desk could not save the
     pairing; retrying."
   - A lost connection or any other status on activation: "Cannot reach the
     hub; retrying." (or the hub's answer), retried with a growing delay
