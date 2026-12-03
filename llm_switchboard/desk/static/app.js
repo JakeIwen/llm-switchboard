@@ -1,6 +1,6 @@
 // Voice desk tablet page. No build step; CSP is default-src 'self', so no
 // inline script or style. Server and user text only ever goes through
-// textContent. The bearer token lives only in the closure below.
+// textContent. The bearer token lives only in page_session.js's closure.
 (function () {
   "use strict";
 
@@ -11,10 +11,8 @@
   var POLL_ABORT_MS = 35000;
   var SEND_DEADLINE_MS = 20000;
   var BUSY_NOTE = "This target is busy.";
-  var CLAIM_EVERY_MS = 2000;
 
-  var token = null; // never stored anywhere else
-  var session = 0; // bumps on every (re)pairing so stale loops stop
+  var pairing = null; // page_session.js: the token and its pairing, created in wire()
   var state = null; // last good /state body
   var selected = null; // {host, session_id}: the target on screen (desk_logic.js, keyOf)
   var clearFrozen = null; // {session_id, lock_id, request_id} while the confirmation is open
@@ -57,7 +55,8 @@
 
   // hub_api.js: every call the page makes, resolving {status, data}.
   var api = window.DeskHubApi.create({
-    token: function () { return token; }, session: function () { return session; }, onStatus: statusArrived,
+    token: function () { return pairing.token(); }, session: function () { return pairing.session(); },
+    onStatus: statusArrived,
     onBodyLost: bodyLost
   });
 
@@ -68,7 +67,7 @@
   // unless the page has paired again since the call began.
   function statusArrived(status, opts, startedIn) {
     try { conv.hubStatus(status, opts.call); } catch (e) { pageFault(e); }
-    if (status === 401 && opts.auth !== false && startedIn === session) {
+    if (status === 401 && opts.auth !== false && startedIn === pairing.session()) {
       dropToken("The hub no longer accepts this tablet.");
     }
   }
@@ -86,16 +85,9 @@
 
   // ---- Pairing ------------------------------------------------------------
 
-  function toHex(bytes) {
-    return Array.prototype.map.call(new Uint8Array(bytes), function (b) {
-      return ("0" + b.toString(16)).slice(-2);
-    }).join("");
-  }
-
   function dropToken(reason) {
-    token = null;
+    pairing.forget();
     state = null;
-    session++;
     batch(function () {
       conv.unpaired();
       voidCompose(null);
@@ -119,73 +111,7 @@
         .forEach(function (id) { $(id).textContent = ""; });
     });
     setConn("offline", "Not paired");
-    startPairing(reason);
-  }
-
-  function startPairing(reason) {
-    var mySession = ++session;
-    $("pairing").hidden = false;
-    $("desk").hidden = true;
-    $("pair-new").hidden = true;
-    $("pair-code").textContent = "...";
-    $("pair-code-inline").textContent = "<code>";
-    $("pair-status").textContent = reason || "Requesting a code...";
-    var secretBytes = new Uint8Array(32);
-    crypto.getRandomValues(secretBytes);
-    var secret = toHex(secretBytes);
-    var enc = new TextEncoder().encode(secret);
-    crypto.subtle.digest("SHA-256", enc).then(function (digest) {
-      return api("POST", "/desk/pair/start", { secret_hash: toHex(digest) }, { auth: false });
-    }).then(function (r) {
-      if (mySession !== session) return;
-      if (r.status !== 200 || !r.data || !r.data.code) {
-        pairProblem(errorText(r));
-        return;
-      }
-      $("pair-code").textContent = r.data.code;
-      $("pair-code-inline").textContent = r.data.code;
-      $("pair-status").textContent = "Waiting for confirmation on the Pi.";
-      var deadline = Date.now() + (r.data.expires_in || 300) * 1000;
-      pollClaim(mySession, r.data.pair_id, secret, deadline);
-    }).catch(function () {
-      if (mySession === session) pairProblem("Cannot reach the hub.");
-    });
-  }
-
-  // The hub refuses a claim from a page of another build (a tab from before an install).
-  function pageBuild() {
-    var meta = document.querySelector('meta[name="desk-build"]');
-    return meta ? meta.getAttribute("content") : "";
-  }
-
-  function pairProblem(message) {
-    $("pair-status").textContent = message;
-    $("pair-new").hidden = false;
-  }
-
-  function pollClaim(mySession, pairId, secret, deadline) {
-    setTimeout(function () {
-      if (mySession !== session) return;
-      if (Date.now() > deadline + 5000) { pairProblem("The code expired."); return; }
-      var claim = { pair_id: pairId, secret: secret, build: pageBuild() };
-      api("POST", "/desk/pair/claim", claim, { auth: false }).then(function (r) {
-        if (mySession !== session) return;
-        if (r.status === 200 && r.data && r.data.token) {
-          token = r.data.token;
-          $("pairing").hidden = true;
-          $("desk").hidden = false;
-          audio.forgetReplies();
-          startStateLoop();
-          startup.start();
-        } else if (r.status === 409 && r.data && r.data.error === "not confirmed") {
-          pollClaim(mySession, pairId, secret, deadline);
-        } else {
-          pairProblem("The code expired or was refused (" + errorText(r) + ").");
-        }
-      }).catch(function () {
-        if (mySession === session) pollClaim(mySession, pairId, secret, deadline);
-      });
-    }, CLAIM_EVERY_MS);
+    pairing.startPairing(reason);
   }
 
   // ---- State loop ---------------------------------------------------------
@@ -197,18 +123,18 @@
   }
 
   function startStateLoop() {
-    var mySession = session;
+    var mySession = pairing.session();
     var failures = 0;
     setConn("connecting", "Connecting");
     function once() {
-      if (mySession !== session || !token) return;
+      if (mySession !== pairing.session() || !pairing.token()) return;
       var ctl = new AbortController();
       var timer = setTimeout(function () { ctl.abort(); }, POLL_ABORT_MS);
       var startSeq = ++pollSeq;
       var path = "/desk/api/state" + (state ? "?after=" + encodeURIComponent(state.version) : "");
       api("GET", path, undefined, { signal: ctl.signal }).then(function (r) {
         clearTimeout(timer);
-        if (mySession !== session) return snapshotAside(r, mySession);
+        if (mySession !== pairing.session()) return snapshotAside(r, mySession);
         if (r.status === 200 && r.data) {
           failures = 0;
           setConn("online", "Connected");
@@ -226,7 +152,7 @@
       });
     }
     function retry() {
-      if (mySession !== session) return;
+      if (mySession !== pairing.session()) return;
       failures++;
       setConn("offline", "Disconnected, retrying");
       if (compose.phase === "edit" || compose.phase === "review") {
@@ -244,7 +170,7 @@
   function snapshotAside(r, askedIn) {
     if (r.status !== 200) return;
     var from = window.DeskConversation.SNAPSHOT_FROM;
-    try { conv.snapshot(r.data, askedIn === session ? from.FETCHED : from.EARLIER_PAIRING); } catch (e) { pageFault(e); }
+    try { conv.snapshot(r.data, askedIn === pairing.session() ? from.FETCHED : from.EARLIER_PAIRING); } catch (e) { pageFault(e); }
   }
 
   // A fault in the page's own handling of a snapshot is shown, and polling
@@ -568,12 +494,12 @@
   // A fresh snapshot (no `after`) so a request evicted before this tab's next
   // poll still settles the banner.
   function refreshAfterSend(requestId) {
-    var mySession = session;
+    var mySession = pairing.session();
     pollSeq++;
     api("GET", "/desk/api/state", undefined, {}).then(function (r) {
       // Whatever became of the send it follows, the controller hears it.
       snapshotAside(r, mySession);
-      if (mySession !== session || sentRequestId !== requestId || r.status !== 200 || !r.data) return;
+      if (mySession !== pairing.session() || sentRequestId !== requestId || r.status !== 200 || !r.data) return;
       sentAckVersion = r.data.version;
       expireWaitingResult(r.data);
     }, function () { /* the first poll started after the ack decides */ });
@@ -703,14 +629,20 @@
     audio = window.DeskPageAudio.create({ win: window, $: $, conv: conv, note: setNote, changed: renderForController });
     linkView = window.DeskLinkView.create(document);
     enrollView = window.DeskEnrollView.create({ doc: document, api: api, hostBadge: linkView.hostBadge,
-      paired: function () { return !!token; } });
+      paired: function () { return !!pairing.token(); } });
     convView = window.DeskConversationView.create(document, { start: startConversation, end: conv.endTap });
     startup = window.DeskStartup.create({
       api: api,
       // The startup view lists the Pi's supervisor panes only.
       labelFor: function (id) { var t = findTarget({ host: Logic.PI, session_id: id }); return t ? t.label : null; }
     });
-    $("pair-new").addEventListener("click", function () { startPairing(); });
+    pairing = window.DeskPageSession.create({ $: $, api: api, errorText: errorText, onPaired: function () {
+      $("desk").hidden = false;
+      audio.forgetReplies();
+      startStateLoop();
+      startup.start();
+    } });
+    $("pair-new").addEventListener("click", function () { pairing.startPairing(); });
     $("settings-toggle").addEventListener("click", function () {
       var open = $("settings").hidden;
       $("settings").hidden = !open;
@@ -766,5 +698,5 @@
   }
 
   wire();
-  startPairing();
+  pairing.startPairing();
 })();
