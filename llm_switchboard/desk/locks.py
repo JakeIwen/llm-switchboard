@@ -3,9 +3,9 @@ a target busy across hub restarts until its answer or Jacob's explicit clear.
 Each lock names the channel process (pid, start time) its event was handed
 to, so a later hub run can tell whether that writer may still emit it.
 
-Every change rewrites the whole file: temp file (0600) -> every byte
-written -> fsync -> rename -> fsync the directory (0700), so a lock reported
-as added survives a crash. Anything unexpected (unreadable, over
+Every change rewrites the whole file through `durable_write` (temp file
+0600 -> every byte written -> fsync -> rename -> fsync the directory 0700),
+so a lock reported as added survives a crash. Anything unexpected (unreadable, over
 `MAX_LOCK_FILE_BYTES`, corrupt, an entry with a malformed field, over the
 cap, unwritable) raises `LockStoreError`; the hub then refuses every send
 rather than guess.
@@ -17,14 +17,13 @@ reads such a lock as a corrupt file and refuses every send: it fails closed.
 offline checks.
 """
 
-import contextlib
 import json
 import math
-import os
 from pathlib import Path
 
 from ..session_id import is_session_id
 from .bounded_read import read_bounded
+from .durable_write import write_durably
 from .model import (
     CHANNEL_START_PATTERN, HOST, LINK_KEY_PATTERN, LOCK_ID_PATTERN, MACHINE_PATTERN, MAX_LOCK_FILE_BYTES, MAX_LOCKS,
     MAX_PID, SHA256_HEX_PATTERN, Lock, LockStoreError, is_desk_host, is_request_id,
@@ -102,43 +101,10 @@ class LockStore:
     def _write(self, locks: list[Lock]) -> None:
         payload = json.dumps({"version": FILE_VERSION, "locks": [lock.to_json() for lock in locks]},
                              indent=1).encode() + b"\n"
-        directory = self.path.parent
-        tmp = directory / f".{self.path.name}.tmp"
         try:
-            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            os.chmod(directory, 0o700)
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(tmp)
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            try:
-                _write_all(fd, payload)
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            os.replace(tmp, self.path)
-            _fsync_dir(directory)
+            write_durably(self.path, payload)
         except OSError as exc:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
             raise LockStoreError("lock file unwritable") from exc
-
-
-def _write_all(fd: int, data: bytes) -> None:
-    """os.write may write less than asked (a full disk, a signal)."""
-    view = memoryview(data)
-    while view:
-        written = os.write(fd, view)
-        if written <= 0:
-            raise OSError("short write")
-        view = view[written:]
-
-
-def _fsync_dir(directory: Path) -> None:
-    fd = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 def _parse(raw: bytes, max_locks: int) -> list[Lock]:

@@ -95,7 +95,7 @@ class LockStoreTest(unittest.TestCase):
             return real_write(fd, bytes(data[:7]))
         store = LockStore(self.path)
         store.load()
-        with mock.patch("llm_switchboard.desk.locks.os.write", side_effect=short_write):
+        with mock.patch("llm_switchboard.desk.durable_write.os.write", side_effect=short_write):
             store.add(lock(1))
             store.add(lock(2, SESSION_B))
         self.assertEqual(LockStore(self.path).load(), [lock(1), lock(2, SESSION_B)])
@@ -103,7 +103,7 @@ class LockStoreTest(unittest.TestCase):
     def test_a_write_that_makes_no_progress_fails_instead_of_looping(self):
         store = LockStore(self.path)
         store.load()
-        with mock.patch("llm_switchboard.desk.locks.os.write", return_value=0):
+        with mock.patch("llm_switchboard.desk.durable_write.os.write", return_value=0):
             with self.assertRaisesRegex(LockStoreError, "unwritable"):
                 store.add(lock(1))
         self.assertEqual(LockStore(self.path).load(), [])

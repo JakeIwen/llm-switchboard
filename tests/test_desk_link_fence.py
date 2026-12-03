@@ -16,7 +16,7 @@ from link_peer import MAC, MAC2, write_signers
 from test_desk_host_enrollment import mac_lock
 from test_desk_link_channels import SESSION_M, MacTargetCase
 
-from llm_switchboard.desk import locks
+from llm_switchboard.desk import durable_write
 from llm_switchboard.desk.locks import MAX_LOCK_FILE_BYTES, LockStore
 from llm_switchboard.desk.link_authorize import run_lock_refusal
 from llm_switchboard.desk.link_protocol import LinkType
@@ -200,7 +200,7 @@ class FenceOnlineTest(FenceCase):
         self.hub.handle_operator({"op": "link_drop", "host": MAC})
         pi = self.channel(SESSION_A)
         wait_until(lambda: self.target(SESSION_A).get("generation") is not None)
-        paused = Paused(self, locks, "_fsync_dir")  # after the rename, under the state's lock
+        paused = Paused(self, durable_write, "_fsync_dir")  # after the rename, under the state's lock
         target = self.target(SESSION_A)
         ticket = self.hub.ticket({"session_id": SESSION_A, "generation": target["generation"],
                                   "epoch": self.hub.epoch}, self.token)["ticket"]
@@ -227,14 +227,14 @@ class FenceOnlineTest(FenceCase):
 
     def test_link_fence_after_replace_then_dir_fsync_failure(self):
         calls = []
-        original = locks._fsync_dir
+        original = durable_write._fsync_dir
 
         def fail_once(directory):
             if not calls:
                 calls.append(directory)
                 raise OSError("directory fsync failed")
             return original(directory)
-        with patch.object(locks, "_fsync_dir", fail_once):
+        with patch.object(durable_write, "_fsync_dir", fail_once):
             with self.assertRaises(DeskError) as raised:
                 self.send_m()
         self.assertEqual(raised.exception.status, 503)

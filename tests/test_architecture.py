@@ -20,7 +20,7 @@ DESK_MAC = {
     "relay", "relay_channels", "relay_cli", "relay_launchd", "relay_link", "relay_ssh",
 }
 DESK_PI = {
-    "enrollment_views", "grants", "http_server", "hub", "hub_enrollment", "hub_link_ops",
+    "durable_write", "enrollment_views", "grants", "http_server", "hub", "hub_enrollment", "hub_link_ops",
     "hub_state", "labels", "link_admission", "link_authorize", "link_candidates", "link_fence",
     "link_hub", "link_pump", "link_session", "link_views", "locks", "operator", "page_build",
     "peer", "remote_enrollment", "startup_ack", "startup_identity", "startup_registry", "text_rule",
