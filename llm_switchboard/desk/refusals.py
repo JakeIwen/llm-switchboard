@@ -167,7 +167,8 @@ class Refusal(StrEnum):
     # `prior` no longer the token's present count: a newer page load activated.
     ACTIVATION_RACED = "activation raced"
     # The token file could not be read at hub start: who is paired is unknown.
-    TOKEN_STORE_UNREADABLE = "token store unreadable"
+    # The credential check runs before a send's body, so nothing was handed off.
+    TOKEN_STORE_UNREADABLE = "token store unreadable", _NOT_SENT
     # A new pairing could not be written; the confirmed pairing stays claimable.
     TOKEN_STORE_ERROR = "token store error"
     # Nothing is evicted at the cap; the count is model.MAX_TOKENS.

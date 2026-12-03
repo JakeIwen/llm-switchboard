@@ -187,6 +187,14 @@ class CredentialTest(SessionsCase):
         self.assertNotIn(KEPT_1, json.dumps(view))
 
 
+class MalformedStoreTest(SessionsCase):
+    def test_a_store_with_no_sessions_member_is_reported_not_shown_as_empty(self):
+        self.store_file.write_text(json.dumps({"other": {}}))
+        self.assertEqual(self.sessions(), {"sessions": [], "error": session_list.STORE_INVALID})
+        self.write_store({})
+        self.assertEqual(self.sessions(), {"sessions": [], "error": None})
+
+
 class UnreadableTokenStoreTest(SessionsCase):
     def start_hub(self, **options):
         self.config.token_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

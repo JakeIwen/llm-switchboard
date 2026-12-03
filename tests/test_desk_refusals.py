@@ -113,6 +113,9 @@ class RefusalVocabularyTests(unittest.TestCase):
         self.assertEqual(NOT_SENT, {r for r in Refusal if r.delivery is Delivery.NOT_SENT})
         self.assertIs(Refusal.NOT_FOUND.delivery, Delivery.UNPROVEN)
         self.assertIs(Refusal.UNAUTHORIZED.delivery, Delivery.NOT_SENT)
+        # The credential check precedes the body, so a send after a hub
+        # restart with an unreadable token file was not handed off.
+        self.assertIs(Refusal.TOKEN_STORE_UNREADABLE.delivery, Delivery.NOT_SENT)
         # A member whose class is not a Delivery doesn't import.
         source = (DESK / "refusals.py").read_text(encoding="utf-8")
         anchor = '    NOT_FOUND = "not found"\n'

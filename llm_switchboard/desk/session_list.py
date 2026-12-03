@@ -65,10 +65,10 @@ def _kept(listed_ids: set[str]) -> list[tuple[str, dict]]:
     if raw is None:
         return []
     document = loads_shallow(raw, MAX_STORE_DEPTH)
-    if not isinstance(document, dict) or not isinstance(document.get("sessions", {}), dict):
+    if not isinstance(document, dict) or not isinstance(document.get("sessions"), dict):
         raise _InvalidStore
     candidates = []
-    for session_id, record in document.get("sessions", {}).items():
+    for session_id, record in document["sessions"].items():
         if is_session_id(session_id) and session_id not in listed_ids and _enabled(record):
             candidates.append((session_id, record))
     candidates.sort(key=lambda item: _updated_at(item[1]), reverse=True)
