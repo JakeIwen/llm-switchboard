@@ -19,6 +19,8 @@
 
 <div id="banner-sends" class="banner warn" data-testid="banner-sends" hidden>Sends are off</div>
 <div id="banner-lock-store" class="banner bad" data-testid="banner-lock-store" hidden></div>
+<div id="banner-memory" class="banner warn" data-testid="banner-memory" hidden></div>
+<div id="banner-token-store" class="banner bad" data-testid="banner-token-store" role="status" hidden></div>
 
 <section id="startup" class="panel startup" data-testid="startup" hidden>
   <h2>Startup blocked</h2>
@@ -37,7 +39,13 @@
   </form>
   <div id="enroll-form-confirm"></div>
   <p id="settings-note" class="note" role="status"></p>
+  <p id="pairing-id" class="note" data-testid="pairing-id"></p>
 </section>
+
+<main id="boot" class="panel pairing" data-testid="boot" hidden>
+  <p id="boot-status" class="note" data-testid="boot-status" role="status"></p>
+  <button id="boot-reload" type="button" class="btn" data-testid="boot-reload" hidden>Reload</button>
+</main>
 
 <main id="pairing" class="panel pairing" data-testid="pairing" hidden>
   <h2>Pair this tablet</h2>
@@ -45,7 +53,7 @@
   <p id="pair-instruction">On the Pi run: llm-switchboard desk pair <span id="pair-code-inline"></span></p>
   <p id="pair-status" class="note" role="status"></p>
   <button id="pair-new" type="button" class="btn" hidden>New code</button>
-  <p class="note">Reloading this page means pairing again.</p>
+  <p id="pair-memory" class="note" data-testid="pair-memory" hidden></p>
 </main>
 
 <main id="desk" class="desk" hidden>

@@ -12,7 +12,7 @@
   var SEND_DEADLINE_MS = 20000;
   var BUSY_NOTE = "This target is busy.";
 
-  var pairing = null; // page_session.js: the token and its pairing, created in wire()
+  var pairing = null; // page_session.js: the lock, the token and its activation, created in wire()
   var state = null; // last good /state body
   var selected = null; // {host, session_id}: the target on screen (desk_logic.js, keyOf)
   var clearFrozen = null; // {session_id, lock_id, request_id} while the confirmation is open
@@ -55,7 +55,7 @@
 
   // hub_api.js: every call the page makes, resolving {status, data}.
   var api = window.DeskHubApi.create({
-    token: function () { return pairing.token(); }, session: function () { return pairing.session(); },
+    credential: function (opts) { return pairing.credential(opts); }, session: function () { return pairing.session(); },
     onStatus: statusArrived,
     onBodyLost: bodyLost
   });
@@ -86,7 +86,7 @@
   // ---- Pairing ------------------------------------------------------------
 
   function dropToken(reason) {
-    pairing.forget();
+    pairing.drop();
     state = null;
     batch(function () {
       conv.unpaired();
@@ -105,6 +105,7 @@
       startup.stop();
       $("banner-sends").hidden = true;
       $("banner-lock-store").hidden = true;
+      $("banner-token-store").hidden = true;
       // Nothing the hub sent stays in the page, hidden or not.
       ["detail-title", "detail-folder", "detail-badge", "detail-host", "detail-hint", "clear-text", "review-dest", "review-text", "replies",
         "banner-lock-store"]
@@ -127,7 +128,7 @@
     var failures = 0;
     setConn("connecting", "Connecting");
     function once() {
-      if (mySession !== pairing.session() || !pairing.token()) return;
+      if (mySession !== pairing.session() || !pairing.active()) return;
       var ctl = new AbortController();
       var timer = setTimeout(function () { ctl.abort(); }, POLL_ABORT_MS);
       var startSeq = ++pollSeq;
@@ -135,6 +136,7 @@
       api("GET", path, undefined, { signal: ctl.signal }).then(function (r) {
         clearTimeout(timer);
         if (mySession !== pairing.session()) return snapshotAside(r, mySession);
+        tokenStoreBanner(r);
         if (r.status === 200 && r.data) {
           failures = 0;
           setConn("online", "Connected");
@@ -161,6 +163,14 @@
       setTimeout(once, Math.min(10000, 500 * Math.pow(2, failures)));
     }
     once();
+  }
+
+  // The hub's token store can't be read: every protected call is answered
+  // 503 and the token is kept; the banner says so until a snapshot comes.
+  function tokenStoreBanner(r) {
+    var text = pairing.storeText(r);
+    $("banner-token-store").textContent = text || "";
+    $("banner-token-store").hidden = !text;
   }
 
   // A 200 to a state request outside the poll's own path (the tap flow's
@@ -629,20 +639,21 @@
     audio = window.DeskPageAudio.create({ win: window, $: $, conv: conv, note: setNote, changed: renderForController });
     linkView = window.DeskLinkView.create(document);
     enrollView = window.DeskEnrollView.create({ doc: document, api: api, hostBadge: linkView.hostBadge,
-      paired: function () { return !!pairing.token(); } });
+      paired: function () { return pairing.active(); } });
     convView = window.DeskConversationView.create(document, { start: startConversation, end: conv.endTap });
     startup = window.DeskStartup.create({
       api: api,
       // The startup view lists the Pi's supervisor panes only.
       labelFor: function (id) { var t = findTarget({ host: Logic.PI, session_id: id }); return t ? t.label : null; }
     });
-    pairing = window.DeskPageSession.create({ $: $, api: api, errorText: errorText, onPaired: function () {
+    pairing = window.DeskPageSession.create({ $: $, win: window, api: api, errorText: errorText, onActive: function () {
       $("desk").hidden = false;
       audio.forgetReplies();
       startStateLoop();
       startup.start();
     } });
     $("pair-new").addEventListener("click", function () { pairing.startPairing(); });
+    $("boot-reload").addEventListener("click", function () { window.location.reload(); });
     $("settings-toggle").addEventListener("click", function () {
       var open = $("settings").hidden;
       $("settings").hidden = !open;
@@ -698,5 +709,5 @@
   }
 
   wire();
-  pairing.startPairing();
+  pairing.boot();
 })();

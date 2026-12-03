@@ -1,11 +1,35 @@
-// The tablet page's pairing: the token, the session counter that stops an
-// earlier pairing's loops and drops its answers, and the pairing screen's
-// code and claim poll. Same rules as app.js: no build step, text only
-// through textContent. app.js asks it for the token per call (hub_api.js).
+// The tablet page's credential: the Web Lock that keeps one live page per
+// browser, the token kept in localStorage across loads, pairing when there
+// is none, and this load's activation, which every protected call but the
+// two that obtain it carries (`<token>.<activation>`). The session counter
+// stops an earlier token's loops and drops its answers. Same rules as
+// app.js: no build step, text only through textContent; app.js asks it
+// for the credential per call (hub_api.js).
 (function () {
   "use strict";
 
   var CLAIM_EVERY_MS = 2000;
+  var STORAGE_KEY = "desk.token";
+  var LOCK_NAME = "desk-page";
+  // The lock is normally granted at once; the other-tab message waits this
+  // long so a free lock never flashes it on every load.
+  var OTHER_TAB_AFTER_MS = 400;
+  // A living page that loses the activation race reads and activates again
+  // this many times in all before it shows the hub's message.
+  var ACTIVATE_TRIES = 4;
+  var REVOKE_COMMAND = "llm-switchboard desk revoke --token ";
+
+  var TEXT = Object.freeze({
+    OTHER_TAB: "The desk is open in another tab on this tablet. Close that tab and this one starts by itself.",
+    MEMORY_ONLY: "This browser can't keep the pairing; reloading means pairing again.",
+    CONNECTING: "Connecting to the desk...",
+    UNREACHABLE: "Cannot reach the hub; retrying.",
+    OUT_OF_DATE: "This page is out of date.",
+    STORE_UNREADABLE: "The desk can't read its saved pairings. On the Pi run: llm-switchboard desk status",
+    STORE_ERROR: "The desk could not save the pairing; retrying."
+  });
+  // The hub's 503 texts (refusals.py) and what the page shows for each.
+  var STORE_TEXT = { "token store unreadable": TEXT.STORE_UNREADABLE, "token store error": TEXT.STORE_ERROR };
 
   function toHex(bytes) {
     return Array.prototype.map.call(new Uint8Array(bytes), function (b) {
@@ -13,23 +37,111 @@
     }).join("");
   }
 
-  // The hub refuses a claim from a page of another build (a tab from before an install).
+  function sha256Hex(text) {
+    return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)).then(toHex);
+  }
+
+  // The hub refuses a claim or an activation from a page of another build
+  // (a tab from before an install).
   function pageBuild() {
     var meta = document.querySelector('meta[name="desk-build"]');
     return meta ? meta.getAttribute("content") : "";
   }
 
-  // o: {$, api(method, path, body, opts), errorText(r), onPaired()}.
-  // `onPaired` runs once a claim brought a token, the pairing screen hidden.
+  // The store message for a 503 the hub answered, or null.
+  function storeText(r) {
+    return r && r.status === 503 && r.data && STORE_TEXT[r.data.error] || null;
+  }
+
+  // o: {$, win, api(method, path, body, opts), errorText(r), onActive()}.
+  // `onActive` runs once per token, when its activation answered: from then
+  // on the page may make protected calls.
   function create(o) {
-    var $ = o.$, api = o.api;
-    var token = null; // never stored anywhere else
-    var session = 0; // bumps on every (re)pairing so stale loops stop
+    var $ = o.$, api = o.api, win = o.win;
+    var token = null; // in memory, and in storage unless memoryOnly
+    var activation = null; // this load's, for the token in `token`
+    var session = 0; // bumps on every token taken up or dropped, so stale loops stop
+    // No Web Lock or no usable storage: the page pairs in memory only.
+    var memoryOnly = false;
+    var saveFailed = false; // storage threw on the write after a claim
+
+    // ---- Storage: every access guarded; a throw means memory only ----------
+
+    function storage(fn) {
+      if (memoryOnly) return null;
+      try { return fn(win.localStorage); } catch (e) { memoryOnly = true; return null; }
+    }
+    function readStored() { return storage(function (s) { return s.getItem(STORAGE_KEY); }); }
+    function writeStored(t) {
+      return storage(function (s) { s.setItem(STORAGE_KEY, t); return true; }) === true;
+    }
+    // Removes the stored token only while it is still the one refused: a
+    // newer page of this browser may have stored its own since.
+    function forgetStored(t) {
+      storage(function (s) { if (s.getItem(STORAGE_KEY) === t) s.removeItem(STORAGE_KEY); });
+    }
+
+    // ---- The Web Lock ------------------------------------------------------
+
+    // Everything the page does happens inside the lock's callback, which
+    // never returns, so the lock passes only when this document is gone.
+    function boot() {
+      var locks = win.navigator && win.navigator.locks;
+      if (!locks || typeof locks.request !== "function") return memoryStart();
+      var granted = false;
+      var waiting = setTimeout(function () { if (!granted) bootStatus(TEXT.OTHER_TAB, false); }, OTHER_TAB_AFTER_MS);
+      function holding() {
+        granted = true;
+        clearTimeout(waiting);
+        $("boot").hidden = true;
+        begin();
+        return new Promise(function () {});
+      }
+      function refused() {
+        if (granted) return;
+        granted = true;
+        clearTimeout(waiting);
+        memoryStart();
+      }
+      var request;
+      try { request = locks.request(LOCK_NAME, holding); } catch (e) { return refused(); }
+      if (request && typeof request.then === "function") request.then(null, refused);
+    }
+
+    function memoryStart() {
+      memoryOnly = true;
+      $("boot").hidden = true;
+      begin();
+    }
+
+    // A stored token skips pairing.
+    function begin() {
+      var stored = readStored();
+      if (!stored) return startPairing();
+      token = stored;
+      activate(++session, 1);
+    }
+
+    // ---- The boot panel: waiting for the lock, activating ------------------
+
+    function bootStatus(text, reload) {
+      $("pairing").hidden = true;
+      $("desk").hidden = true;
+      $("boot").hidden = false;
+      $("boot-status").textContent = text;
+      $("boot-reload").hidden = !reload;
+    }
+
+    // ---- Pairing -----------------------------------------------------------
 
     function startPairing(reason) {
       var mySession = ++session;
+      $("boot").hidden = true;
       $("pairing").hidden = false;
       $("desk").hidden = true;
+      $("banner-memory").hidden = true;
+      $("pair-memory").textContent = memoryOnly ? TEXT.MEMORY_ONLY : "";
+      $("pair-memory").hidden = !memoryOnly;
       $("pair-new").hidden = true;
       $("pair-code").textContent = "...";
       $("pair-code-inline").textContent = "<code>";
@@ -37,13 +149,12 @@
       var secretBytes = new Uint8Array(32);
       crypto.getRandomValues(secretBytes);
       var secret = toHex(secretBytes);
-      var enc = new TextEncoder().encode(secret);
-      crypto.subtle.digest("SHA-256", enc).then(function (digest) {
-        return api("POST", "/desk/pair/start", { secret_hash: toHex(digest) }, { auth: false });
+      sha256Hex(secret).then(function (secretHash) {
+        return api("POST", "/desk/pair/start", { secret_hash: secretHash }, { auth: false });
       }).then(function (r) {
         if (mySession !== session) return;
         if (r.status !== 200 || !r.data || !r.data.code) {
-          pairProblem(o.errorText(r));
+          pairProblem(storeText(r) || o.errorText(r));
           return;
         }
         $("pair-code").textContent = r.data.code;
@@ -61,6 +172,8 @@
       $("pair-new").hidden = false;
     }
 
+    // A 503 from the token store is "not confirmed" too: the same claim is
+    // polled again until the code's own deadline.
     function pollClaim(mySession, pairId, secret, deadline) {
       setTimeout(function () {
         if (mySession !== session) return;
@@ -69,10 +182,11 @@
         api("POST", "/desk/pair/claim", claim, { auth: false }).then(function (r) {
           if (mySession !== session) return;
           if (r.status === 200 && r.data && r.data.token) {
-            token = r.data.token;
-            $("pairing").hidden = true;
-            o.onPaired();
+            claimed(mySession, r.data.token);
           } else if (r.status === 409 && r.data && r.data.error === "not confirmed") {
+            pollClaim(mySession, pairId, secret, deadline);
+          } else if (storeText(r)) {
+            $("pair-status").textContent = storeText(r);
             pollClaim(mySession, pairId, secret, deadline);
           } else {
             pairProblem("The code expired or was refused (" + o.errorText(r) + ").");
@@ -83,14 +197,102 @@
       }, CLAIM_EVERY_MS);
     }
 
+    // A write that throws keeps the token in memory: the page goes on with
+    // it, claims nothing again, and says on the desk that a reload pairs again.
+    function claimed(mySession, claimedToken) {
+      token = claimedToken;
+      activation = null;
+      if (!memoryOnly && !writeStored(token)) saveFailed = true;
+      activate(mySession, 1);
+    }
+
+    // ---- Activation --------------------------------------------------------
+
+    // Reads where the token stands, then activates with that `prior`. Only
+    // these two calls carry the bare token (credential below).
+    function activate(mySession, tries, failures) {
+      bootStatus(TEXT.CONNECTING, false);
+      var bare = { bare: true };
+      api("POST", "/desk/api/activation", {}, bare).then(function (r) {
+        if (mySession !== session) return null;
+        if (r.status !== 200 || !r.data || typeof r.data.prior !== "string") return r;
+        return api("POST", "/desk/api/activate", { build: pageBuild(), prior: r.data.prior }, bare);
+      }).then(function (r) {
+        if (!r || mySession !== session) return;
+        if (r.status === 200 && r.data && typeof r.data.activation === "string") return activated(r.data.activation);
+        refused(mySession, r, tries, failures || 0);
+      }, function () {
+        if (mySession === session) retry(mySession, TEXT.UNREACHABLE, failures || 0);
+      });
+    }
+
+    // A 401 needs nothing here: its status line already dropped the token
+    // (app.js, statusArrived), which ended this session.
+    function refused(mySession, r, tries, failures) {
+      if (r.status === 401) return;
+      if (r.status === 403) return bootStatus(TEXT.OUT_OF_DATE, true);
+      if (r.status === 409) {
+        if (tries < ACTIVATE_TRIES) return activate(mySession, tries + 1, failures);
+        return bootStatus(o.errorText(r), true);
+      }
+      retry(mySession, storeText(r) || "The hub answered " + o.errorText(r) + "; retrying.", failures);
+    }
+
+    function retry(mySession, text, failures) {
+      bootStatus(text, false);
+      setTimeout(function () {
+        if (mySession === session) activate(mySession, 1, failures + 1);
+      }, Math.min(10000, 500 * Math.pow(2, failures + 1)));
+    }
+
+    function activated(id) {
+      activation = id;
+      $("boot").hidden = true;
+      $("pairing").hidden = true;
+      $("banner-memory").textContent = saveFailed ? TEXT.MEMORY_ONLY : "";
+      $("banner-memory").hidden = !saveFailed;
+      showPairingId(session, token);
+      o.onActive();
+    }
+
+    // As `desk status` prints it: the first 8 hex of the token's SHA-256.
+    function showPairingId(mySession, t) {
+      $("pairing-id").textContent = "";
+      sha256Hex(t).then(function (hash) {
+        if (mySession !== session) return;
+        var id = hash.slice(0, 8);
+        $("pairing-id").textContent = "This tablet's pairing: " + id + ". To end it, on the Pi run: " + REVOKE_COMMAND + id;
+      });
+    }
+
     return {
-      token: function () { return token; },
-      session: function () { return session; },
+      boot: boot,
       startPairing: startPairing,
-      // The token is dropped: every loop and answer of its pairing stops.
-      forget: function () { token = null; session++; }
+      session: function () { return session; },
+      // Paired and activated: protected calls may be made.
+      active: function () { return !!(token && activation); },
+      // What a call sends as its bearer: the bare token only for the two
+      // activation calls, `<token>.<activation>` for every other, nothing
+      // before the activation answered.
+      credential: function (opts) {
+        if (!token) return null;
+        if (opts.bare) return token;
+        return activation ? token + "." + activation : null;
+      },
+      // The store message for a 503 on a protected call, or null.
+      storeText: storeText,
+      // A 401 refused the token: it goes from memory and, if still the one
+      // kept, from storage; every loop and answer of its session stops.
+      drop: function () {
+        if (token) forgetStored(token);
+        token = null;
+        activation = null;
+        session++;
+        $("pairing-id").textContent = "";
+      },
+      TEXT: TEXT
     };
   }
 
-  window.DeskPageSession = { create: create };
+  window.DeskPageSession = { create: create, TEXT: TEXT };
 })();

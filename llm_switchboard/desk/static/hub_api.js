@@ -1,14 +1,15 @@
 // The tablet page's one way to reach the hub: app.js builds its `api` here,
 // and every call the page makes, the tap flow's, the conversation
 // controller's and the startup view's, goes through it. No DOM of its own;
-// the bearer token stays in app.js, read per call through `token()`.
+// the credential stays in page_session.js, read per call through `credential()`.
 (function (root) {
   "use strict";
 
   function NetworkError(message) { this.message = message; }
 
-  // o: {token(), session(), onStatus(status, opts, session),
-  // onBodyLost(opts, session)}. `onStatus` hears each call's status line the
+  // o: {credential(opts), session(), onStatus(status, opts, session),
+  // onBodyLost(opts, session)}. `credential(opts)` is the bearer a call sends
+  // (opts.auth false: none), or null when there is none yet. `onStatus` hears each call's status line the
   // moment it arrives, before and whatever becomes of the body, with the
   // call's own opts and the session() it started in. `onBodyLost` hears a
   // 200 whose body read failed (nothing usable was received, whether the
@@ -24,8 +25,8 @@
     return function api(method, path, body, opts) {
       opts = opts || {};
       var headers = {};
-      var token = o.token();
-      if (opts.auth !== false && token) headers.Authorization = "Bearer " + token;
+      var credential = opts.auth === false ? null : o.credential(opts);
+      if (credential) headers.Authorization = "Bearer " + credential;
       if (body !== undefined) headers["Content-Type"] = "application/json";
       var init = { method: method, headers: headers, cache: "no-store", credentials: "omit" };
       if (body !== undefined) init.body = JSON.stringify(body);

@@ -8,6 +8,7 @@ const { G } = require("./grant_ids.js");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
 
 const STATIC = path.join(__dirname, "..", "..", "llm_switchboard", "desk", "static");
 const L = require(path.join(STATIC, "conversation_logic.js"));
@@ -44,7 +45,13 @@ function page(opts) {
   // honorAbort false: an abort the page issues is lost, as when the answer
   // was already on its way, and the call stays open for the test to answer.
   // deaf: a recognizer started now never reports audiostart (a hung start).
-  const h = { t: 0, handle: 0, timers: [], calls: [], said: [], recs: [], sentinels: [], honorAbort: true, deaf: false };
+  // Pairing and the page's credential: `stored` is localStorage's content at
+  // load; `noLocks` leaves navigator.locks out, `lockRejects` makes the
+  // request reject, `lockBusy` has another tab hold the lock until
+  // `h.releaseLock()`; `manualActivation` and `manualClaim` leave the two
+  // activation calls, or the claims, for the test to answer; `h.claimToken` is what a claim answers.
+  const h = { t: 0, handle: 0, timers: [], calls: [], said: [], recs: [], sentinels: [], honorAbort: true, deaf: false,
+    store: Object.assign({}, opts.stored), storageThrows: {}, reloads: 0, claimToken: "tok", activations: 0 };
   const byId = {};
   for (const m of HTML.matchAll(/<(\w+)\s([^>]*?)\bid="([^"]+)"([^>]*)>/g)) {
     const el = new El(m[1]);
@@ -110,6 +117,8 @@ function page(opts) {
       // delivers the body (`raw(text)` delivers text as it is), or `lose()`
       // makes it fail, as on a connection cut mid-response, or an abort
       // does, as in a browser.
+      // No response at all, as when the network is down.
+      call.fail = () => { call.done = true; reject(new TypeError("Failed to fetch")); };
       call.headers = (status) => {
         call.done = true;
         let lose, deliver;
@@ -133,23 +142,49 @@ function page(opts) {
       });
       h.calls.push(call);
       if (url === "/desk/pair/start") call.answer(200, { pair_id: "p1", code: "ABC-DEF", expires_in: 300 });
-      if (url === "/desk/pair/claim") call.answer(200, { token: "tok" });
+      if (!opts.manualClaim && url === "/desk/pair/claim") call.answer(200, { token: h.claimToken });
+      if (!opts.manualActivation && url === "/desk/api/activation") call.answer(200, { prior: "e." + h.activations });
+      if (!opts.manualActivation && url === "/desk/api/activate") call.answer(200, { activation: "act" + ++h.activations });
     });
   }
-  const win = {
-    document, fetch, TextEncoder, AbortController, speechSynthesis: synth, SpeechSynthesisUtterance: Utterance,
-    crypto: { getRandomValues: (a) => a, subtle: { digest: () => Promise.resolve(new Uint8Array(32).buffer) } },
-    performance: { now: () => h.t },
-    navigator: { wakeLock: { request: () => {
+  // localStorage: each method, or reaching localStorage at all, throws while
+  // its `h.storageThrows` flag (get, set, remove, access) is set.
+  const thrower = (what) => { if (h.storageThrows[what]) throw new Error("SecurityError"); };
+  const storage = {
+    getItem(k) { thrower("get"); return k in h.store ? h.store[k] : null; },
+    setItem(k, v) { thrower("set"); h.store[k] = String(v); },
+    removeItem(k) { thrower("remove"); delete h.store[k]; }
+  };
+  // One Web Lock holder at a time, the queue granted in order.
+  h.lockRequests = [];
+  let lockHeld = !!opts.lockBusy;
+  const lockQueue = [];
+  const grant = (cb) => { lockHeld = true; Promise.resolve().then(() => cb({ name: "desk-page" })); };
+  const locks = {
+    request(name, cb) {
+      h.lockRequests.push(name);
+      if (opts.lockRejects) return Promise.reject(new Error("lock refused"));
+      return new Promise(() => { if (lockHeld) lockQueue.push(cb); else grant(cb); });
+    }
+  };
+  h.releaseLock = async () => { lockHeld = false; const next = lockQueue.shift(); if (next) grant(next); await settle(); };
+  const sha256 = (data) => Promise.resolve(new Uint8Array(nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest()).buffer);
+  const navigator = { wakeLock: { request: () => {
       const s = { released: 0, addEventListener() {}, release() { this.released++; return Promise.resolve(); } };
       h.sentinels.push(s);
       return Promise.resolve(s);
-    } } },
+    } } };
+  if (!opts.noLocks) navigator.locks = locks;
+  const win = {
+    document, fetch, TextEncoder, AbortController, speechSynthesis: synth, SpeechSynthesisUtterance: Utterance,
+    crypto: { getRandomValues: (a) => a, subtle: { digest: (alg, data) => sha256(data) } },
+    performance: { now: () => h.t }, navigator, location: { reload: () => { h.reloads++; } },
     setTimeout: (fn, ms) => { const id = ++h.handle; h.timers.push({ id, at: h.t + (ms || 0), ms, fn }); return id; },
     clearTimeout: (id) => { h.timers = h.timers.filter((x) => x.id !== id); },
     addEventListener: (name, fn) => { (docListeners["window:" + name] = docListeners["window:" + name] || []).push(fn); }
   };
   if (!opts.noRecognizer) win.webkitSpeechRecognition = Recognition;
+  Object.defineProperty(win, "localStorage", { get: () => { thrower("access"); return storage; } });
   win.window = win;
   vm.createContext(win);
   for (const name of SCRIPTS) vm.runInContext(fs.readFileSync(path.join(STATIC, name), "utf8"), win, { filename: name });

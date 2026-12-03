@@ -28,7 +28,8 @@ from llm_switchboard.desk.text_rule import MAX_TEXT_BYTES
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "llm_switchboard" / "desk" / "static"
-JS_TESTS = sorted((ROOT / "tests" / "js").glob("conversation*.test.js"))
+# The page tests: the conversation's, and the pairing, credential and retirement ones (page_*).
+JS_TESTS = sorted([*(ROOT / "tests" / "js").glob("conversation*.test.js"), *(ROOT / "tests" / "js").glob("page_*.test.js")])
 PROBE = ROOT / "tests" / "js" / "refusal_probe.js"
 EXPORTS = """
 const L = require(process.argv[1]);
