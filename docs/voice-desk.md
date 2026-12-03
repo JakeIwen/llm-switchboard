@@ -70,7 +70,7 @@ All 0600 in 0700 directories.
 | --- | --- | --- |
 | `config_dir/enrolled.json` | `{"sessions": {<session id>: {"since": <unix s>}}}` and nothing else; an unreadable file (anything but a regular file, such as a FIFO or a link, or over 64 KiB, counts as unreadable and is never waited on), or any key or record of another shape (a `null` record, an extra field), makes the whole file malformed: the hub publishes no Pi or Mac enrollment, the supervisor launches without desk flags, and the startup acknowledgement, enroll and Pi unenroll refuse (503). An enroll needs both enrollment files readable; Pi unenroll needs only this file, and Mac unenroll needs only `enrolled-hosts.json` | 64 sessions, 64 KiB |
 | `config_dir/desk-settings.json` | `{"sends_enabled": false, "voice_confirm_enabled": false}`, both switches off by default; read the same bounded way, and anything unreadable reads as both off. `desk sends` and `desk voice` each change one key in one locked read-modify-write that keeps the other (a file holding only one key keeps it; a broken file is replaced, and the other switch then reads as off); any other key is dropped | fixed, 64 KiB |
-| `config_dir/tokens.json` | `{"version": 1, "tokens": [{"hash": "<64 lowercase hex>", "created": <unix s>}]}`, exact keys only, no hash twice: the SHA-256 of each paired token and when it was paired. It holds no bearer; a token is 256 random bits, so its hash can't be turned back into it. A missing file is the empty set. A file that is not a regular file, is over 4 KiB, or fails any check above is **unreadable**. Written only by the hub when a claim issues a token or a revoke runs, and by the offline `desk revoke` (below), always through `durable_write`; read once, when the hub starts | 4 entries, under 1 KiB |
+| `config_dir/tokens.json` | `{"version": 1, "tokens": [{"hash": "<64 lowercase hex>", "created": <unix s>}]}`, exact keys only, no hash twice: the SHA-256 of each paired token and when it was paired. It holds no bearer; a token is 256 random bits, so its hash can't be turned back into it. A missing file is the empty set. A file that is not a regular file, is over 4 KiB, or fails any check above (`created` past 2**63-1 included) is **unreadable**; the writer refuses a payload over 4 KiB before touching the disk, so the hub never writes a file its own reader would refuse. Written only by the hub when a claim issues a token or a revoke runs, and by the offline `desk revoke` (below), always through `durable_write`; read once, when the hub starts | 4 entries, under 1 KiB |
 | `config_dir/mcp.json` | The pinned MCP config (`desk install-config` writes it) | fixed |
 | `config_dir/tls/leaf.pem`, `leaf.key` | The hub's TLS leaf (from `scripts/desk-ca.sh`) | fixed |
 | `state_dir/locks.json` | Target locks, no prompt or reply content | 64 entries, 64 KiB |
@@ -299,7 +299,8 @@ retention.
 - **Grant expiry is not token lifetime.** A conversation grant is a 15 s
   lease renewed by beats (Conversation mode, "Hub side"); it ends with the
   lease, a revoke of its token, or a newer page load activating that token.
-  None of that touches the token, which stays paired.
+  Only the revoke ends the pairing: the lease running out or a newer load
+  leaves the token paired.
 
 ## Text rule
 
@@ -466,7 +467,9 @@ being current is answered 401 or 412 at once):
   - *`error`.* An unreadable or invalid store answers 200 with `sessions:
     []` and one of `kept sessions could not be read` (open or read failed,
     not a regular file, over 1 MiB) or `kept sessions file is not valid`
-    (not UTF-8, not JSON, nested deeper than 4, or the wrong shape). The
+    (not UTF-8, not JSON, nested deeper than 4, or the wrong shape, a store
+    with no `sessions` member included, which is never shown as an empty
+    list). The
     hub checks the bearer again after the label reads, so an activation
     replaced meanwhile is 412, not an answer.
   - The tablet enrolls a listed session with `POST /desk/api/enroll
@@ -501,7 +504,9 @@ being current is answered 401 or 412 at once):
   20 s, since the request may have reached the hub). It draws the outcome
   as soon as the POST settles, never waiting for the next listing, and
   keeps it shown for a minute from when it was drawn, even after the
-  session leaves the list. After a sent or unknown outcome that view's
+  session leaves the list; the minute governs only what is drawn, and for
+  a 412's decision an unknown result counts until a listing shows its
+  session with another view or not at all. After a sent or unknown outcome that view's
   button stays disabled on the page until a listing shows the session with
   a different digest, or leaves it out; a listing of the session with
   `digest: null` (its pane briefly couldn't be inspected) keeps it disabled.
@@ -552,8 +557,8 @@ the tablet is lent, lost or replaced.
 
 - **With a hub answering**, the hub revokes (Hub state, Revoke) and says
   whether the file was written (`stored`) and the acknowledgement wait
-  finished (`settled`). Success prints the JSON `{"revoked": <n>}` and
-  exits 0. The operator answer on failure is `{"ok": false, "error": ...,
+  finished (`settled`). Success needs the hub's own `stored: true`; it
+  prints the JSON `{"revoked": <n>, "stored": true}` and exits 0. The operator answer on failure is `{"ok": false, "error": ...,
   "revoked", "settled", "stored", "in_progress"}`; a targeted revoke while
   the store is unreadable answers `{"ok": false, "error": "token store
   unreadable"}`.
@@ -563,6 +568,11 @@ the tablet is lent, lost or replaced.
     next hub restart. Run again: llm-switchboard desk revoke[ --token ID]`,
     naming the exact command that was run, with its `--token <id>` when one
     was given (a bare `desk revoke` would drop every other tablet). Exit 1.
+  - *Not confirmed by the hub* (the answer says revoked but not `stored`,
+    as a hub older than the command does): stderr `desk: the running hub
+    revoked it in memory but did not confirm it on disk; it is probably
+    older than this command, so restart it, then run `<command>` again`.
+    Exit 1, and the command never edits the file behind a running hub.
   - *Not settled* (an acknowledgement is still running): stderr `desk:
     revoked for new requests; an acknowledgement is still in progress; run
     `<command>` again to wait for it`. Exit 4. Both lines print when both
@@ -578,8 +588,15 @@ the tablet is lent, lost or replaced.
   targeted one (`desk: revoke refused: token store unreadable`, exit 1). A
   hub starting or stopping holds the run lock: `desk: revoke refused:
   <reason>` (the same advice as the link commands' offline refusals), exit
-  1, and nothing is edited. A failed write prints the not-stored line
-  above, exit 1.
+  1, and nothing is edited. A failed write prints `desk: the token file
+  could not be written, so the revocation is not confirmed and the pairing
+  may still be valid. Run again: <command>`, exit 1.
+- **A malformed `--token`.** The id must be the 8 lowercase hex digits
+  `desk status` prints. Anything else, an empty value included, is refused
+  before either path with `desk: --token must be a pairing id from `desk
+  status` (8 lowercase hex characters); nothing was revoked`, exit 1, and
+  nothing is edited or retried wider. Only an omitted `--token` revokes
+  every pairing.
 - **When the answer is lost** (the connection dropped or timed out after the
   request reached a hub), the command edits nothing: the hub may already
   have revoked and written the file. It prints `desk: <reason>; nothing was
@@ -670,7 +687,8 @@ Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
   (no `steal`, no `ifAvailable`). Everything the page does (reading the
   stored token, pairing, every hub call, sound) happens only once it holds
   the lock, which it keeps while its document lives. A second tab therefore
-  waits and shows only "The desk is open in another tab on this tablet.
+  waits, inert (its controls do nothing and it makes no hub call until
+  it gets the lock), and shows only "The desk is open in another tab on this tablet.
   Close that tab and this one starts by itself." The message appears after
   400 ms without the lock (Chrome grants a free lock asynchronously, so a
   load that gets it at once never flashes it). When the holder's document is
@@ -698,15 +716,19 @@ Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
   claim throws, the page keeps the token in memory, claims nothing again
   and shows the same sentence on the desk; a reload then pairs again.
 - **Activation on each load.** With the lock and a token, the page makes
-  no protected call before it has activated: `POST /desk/api/activation`
+  no protected call before it has activated, and none without a credential
+  (after a 401 dropped the token, such a call is not sent and settles as no
+  answer): `POST /desk/api/activation`
   reads `prior`, then `POST /desk/api/activate {build, prior}` answers the
   load's activation (HTTPS API). Every other protected call carries
   `Authorization: Bearer <token>.<activation>`. Only these two calls take
   the bare token.
 - **What the page does with each status.**
-  - 401 on any call: the token is dropped, the stored copy is removed only
-    while it is still the token that was refused, and the same document
-    pairs again and activates the new token (in memory-only mode too).
+  - 401 on any call: the token is dropped only when it is the token that
+    call carried, so a late 401 to a call made under an earlier pairing
+    leaves the replacement alone. The stored copy is removed only while it
+    is still the token that was refused, and the same document pairs again
+    and activates the new token (in memory-only mode too).
   - 403 on `activate`: "This page is out of date." with Reload; no retry,
     and the stored token is kept.
   - 409 on `activate` (`activation raced`): the page reads `prior` again
@@ -716,7 +738,9 @@ Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
   - 412: the page is retired (below).
   - 503 `token store unreadable`: the stored token is kept. On activation
     and on the pairing calls the page shows "The desk can't read its saved
-    pairings. On the Pi run: llm-switchboard desk status" and retries; on
+    pairings. On the Pi run: llm-switchboard desk status" and retries with
+    a growing delay, as activation does, so an unpaired tablet pairs once
+    the operator has fixed the store and restarted the hub; on
     the state poll a banner shows the same text until a snapshot comes. A
     claim answered 503 `token store error` keeps polling the same claim
     until the code's own deadline, with "The desk could not save the
@@ -727,24 +751,36 @@ Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
 - **A 412 retires the page.** The hub restarted, or a newer load of this
   browser activated, so this load's activation will never work again. The
   page sets a one-way flag first: it sends nothing more, drops every late
-  answer, stops the state loop and the startup poll, silences its mic,
+  answer (the one exception is the answer to the call whose own 412 retired
+  the page, when that call is not a GET), stops the state loop and the startup poll, silences its mic,
   dictation and speech, makes the desk, Settings and startup views inert
   and shows "Stopped". It does not touch the stored token and makes no
-  release call. One function then decides, from the page's state as it was
+  release call. Retirement ends any conversation as a page exit and keeps
+  the token, the snapshot and the labels, so the page comes back paired
+  after its reload; revoking clears all three and shows the pairing screen
+  (below). One function then decides, from the page's state as it was
   before anything was silenced, whether anything is unresolved: each part
   that can send or acknowledge (the tap compose, the conversation
   controller, the startup view) answers for itself whether it holds an
-  outcome the hub has not settled on this screen, and the last snapshot
-  adds any request it listed as outstanding. Only a 412 answering the
-  operation itself proves that operation had no effect (the tap send shows
-  "Not sent: stale page."); a 412 on another call proves nothing about
-  it.
+  outcome the hub has not settled, and the last snapshot adds any request
+  it listed as outstanding. Each part keeps every operation it handed off,
+  or whose outcome is unknown, until that operation's own outcome arrives,
+  whatever the selection, the conversation's phase, the tab's visibility or
+  a display timer: a snapshot listing the request as no longer outstanding,
+  or, for the startup view, a listing showing the session with another
+  view or not at all. Only a 412 answering the operation itself proves that
+  operation had no effect, from its status line alone, so the tap send
+  shows "Not sent: stale page.", the voice send ends "not sent", and an
+  acknowledgement shows "Not sent to <label>: stale page. Nothing was typed
+  this time." even when the body is lost; a 412 on another call proves
+  nothing about it.
   - Nothing unresolved: the page calls `location.reload()` once. The new
     load activates with the stored token and comes back paired. It cannot
     loop: a fresh load's activation stays current until a newer load or a
     hub restart. A reload loses the unsent draft and the outcome lines on
     screen.
-  - Something unresolved: the page stays where it is and shows "The desk
+  - Something unresolved: the page stays where it is, closes a conversation
+    overlay that is up so the warning and its Reload are what shows, and shows "The desk
     restarted or this page was replaced while something was in progress.
     Check the session before sending or acknowledging again." with a
     Reload button. A send handed off before a restart may still show as a
@@ -767,8 +803,9 @@ Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
   and a reset (a dropped token) clears it and its note and drops a late
   answer. An empty list says "No session to add."; an `error` from the
   route, or a failed fetch, is shown in its place. After a successful
-  Enroll the row leaves the list and a note says the session must be
-  restarted before it registers (Enrollment and launch).
+  Enroll the row leaves the list and a note says "Enrolled. It takes effect
+  at the session's next launch with the desk flags; a session that is
+  already running is not restarted." (Enrollment and launch).
 - **The tablet checks.** At the tablet, with the Pi's `desk status` beside
   it: pair once and note the id in Settings; reload, and the page is paired
   with the same id and no pairing screen; open a second tab, which shows
@@ -1060,10 +1097,13 @@ and, once the current request's reply has come, the reply's full text. It
 is modal: focus moves to its End control, and the page behind it is inert
 (not reachable by keyboard) until Close, which returns focus to Start, or
 to the session's heading while Start is disabled. When the token goes (a
-401, a revoke) or the page is retired (a 412), the overlay keeps only the end reason: the reply,
+401, which is what a revoke becomes), the overlay keeps only the end reason: the reply,
 the draft and the session's label are dropped with the snapshot they came
 from, also from an overlay already closed, and the page behind keeps
-nothing the hub sent.
+nothing the hub sent. A 412 retirement ends the conversation as a page exit
+and keeps the token, the snapshot and the label; on a 412 that shows the
+warning the overlay is closed, and the page returns paired after its
+reload.
 
 | State | Overlay | What happens |
 | --- | --- | --- |
@@ -1413,7 +1453,10 @@ refusal whose `Delivery` is `NOT_SENT` in `desk/refusals.py` (the page's
 send route gives each of them only before it writes the event to the
 channel: the HTTP layer's checks, `begin_send`, the dispatch recheck and
 `hand_off` (for example not enrolled, channel identity unusable; not sent,
-and request not pending). Any other words, ticket already used (an earlier
+and request not pending), and the credential check, which runs before the
+body: `token store unreadable` proves nothing was sent. A 412 answering the
+send itself is not sent whether or not its body arrives, and an arbitrary
+503 is not. Any other words, ticket already used (an earlier
 send with that ticket may have gone through) and internal error (it can
 follow the write) among them, leave delivery unknown.
 
