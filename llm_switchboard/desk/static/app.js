@@ -7,6 +7,7 @@
   var Rule = window.DeskTextRule;
   var Logic = window.DeskLogic;
   var Hosts = window.DeskHosts;
+  var ANSWERED = window.DeskConversationLogic.REQUEST_STATE.ANSWERED;
   var TEST_TEXT = 'Desk test: reply with "desk OK" and nothing else.';
   var POLL_ABORT_MS = 35000;
   var SEND_DEADLINE_MS = 20000;
@@ -26,9 +27,10 @@
   // Start waits for them, and a 412 on another call keeps the page for them.
   var tapSendCalls = [];
   // What a 412's decision counts of the tap sends, whatever the selection,
-  // the compose or the result on screen since: each hand-off
-  // ({request_id, ackSeq}) until a snapshot shows its wait over, and whether
-  // a delivery was ever unknown, which nothing settles.
+  // the compose, the pairing or the result on screen since: each request id
+  // handed off until a snapshot lists it answered, the one outcome this page
+  // can learn of it (listed unknown, or no longer listed, is no outcome),
+  // and whether a delivery was ever unknown, which nothing settles.
   var tapHandedOff = [];
   var tapUnknown = false;
   var retirement = null; // page_retire.js: a 412's one-way retirement, created in wire()
@@ -231,8 +233,8 @@
     if (selected !== null && !findTarget(selected)) selected = null;
     if (epochChanged) voidCompose("The hub restarted: the review was discarded.");
     else validateCompose();
-    tapHandedOff = tapHandedOff.filter(function (h) {
-      return !Logic.waitingOver(h.request_id, next, null, startSeq, h.ackSeq);
+    tapHandedOff = tapHandedOff.filter(function (id) {
+      return !next.requests.some(function (rq) { return rq.request_id === id && rq.state === ANSWERED; });
     });
     expireWaitingResult(next, startSeq);
     if (clearFrozen && !Logic.clearStillValid(clearFrozen, findTarget(clearFrozen))) clearFrozen = null;
@@ -511,7 +513,7 @@
       clearTimeout(timer);
       tapSendCalls.splice(tapSendCalls.indexOf(call), 1);
       var result = Logic.classifySend(r);
-      if (result.outcome === "handed_off") tapHandedOff.push({ request_id: result.request_id, ackSeq: pollSeq });
+      if (result.outcome === "handed_off") tapHandedOff.push(result.request_id);
       if (result.outcome === "unknown") tapUnknown = true;
       if (seq !== compose.seq || compose.phase !== "sending") return render();
       settleSend(result);

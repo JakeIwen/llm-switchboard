@@ -92,8 +92,8 @@
       replay: null,
       // Kept across starts for a 412's decision (unresolved): the request
       // ids this page's voice sends handed off, each until a snapshot lists
-      // it as no longer outstanding, and whether a send's delivery stayed
-      // open or unknown when a start replaced it, which nothing settles.
+      // it answered, and whether a send's delivery stayed open or unknown
+      // when a start replaced it, which nothing settles.
       handedOff: {}, lostSend: false
     };
   }
@@ -377,12 +377,13 @@
     return !c.snap || snap.epoch !== c.snap.epoch || snap.version >= c.snap.version;
   }
 
-  // A hand-off's outcome is learned once a snapshot lists its request as
-  // no longer outstanding; ids carry their hub's epoch, so any snapshot can.
+  // A hand-off's outcome is learned only when a snapshot lists its request
+  // as answered; ids carry their hub's epoch, so any snapshot can. Listed
+  // unknown, or no longer listed (aged out, another hub run), is no outcome.
   function settleHandoffs(c, snap) {
     if (!requestsReadable(snap)) return;
     snap.requests.forEach(function (rq) {
-      if (c.handedOff[rq.request_id] && !OUTSTANDING[rq.state]) delete c.handedOff[rq.request_id];
+      if (c.handedOff[rq.request_id] && rq.state === REQUEST_STATE.ANSWERED) delete c.handedOff[rq.request_id];
     });
   }
 
@@ -773,7 +774,7 @@
 
   // The conversation's part of a 412's decision (page_retire.js): whether
   // it holds an outcome the hub has not settled on this screen. Its send
-  // unsettled, a prompt handed off whose outcome no snapshot has shown yet
+  // unsettled, a prompt handed off that no snapshot has shown answered yet
   // (whatever the phase since), or an earlier conversation's send lost.
   function unresolved(c, ownCall) {
     return c.lostSend || Object.keys(c.handedOff).length > 0 || sendUnsettled(c, ownCall);

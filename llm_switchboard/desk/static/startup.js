@@ -43,15 +43,17 @@
     var shownKey = null;
     var sessions = []; // the last listing
     var pending = {}; // session id -> true while its acknowledgement is in flight
-    var calls = {}; // session id -> the opts of its acknowledgement in flight, for unresolved()
     var outcomes = {}; // session id -> {text, tone, until}, kept across polls and the session leaving
     // Session id -> the digest of a view whose acknowledgement may have typed
     // a key (sent or unknown): its button stays disabled until a listing
     // shows that session with another view.
     var attempted = {};
-    // The same for each acknowledgement whose result was unknown, kept for a
-    // 412's decision whatever is on screen, and across a new pairing.
-    var unknownViews = {};
+    // For a 412's decision (unresolved), whatever is on screen and across a
+    // 401 and a new pairing: the opts of each acknowledgement in flight, and
+    // whether one's result was ever unknown, which nothing the page can
+    // learn settles (a listing without its view says nothing of the Enter).
+    var ackCalls = [];
+    var ackUnknown = false;
 
     function el(tag, props, text) {
       var node = document.createElement(tag);
@@ -113,10 +115,8 @@
     // follows only updates the sessions.
     function settle(s, outcome) {
       delete pending[s.session_id];
-      delete calls[s.session_id];
       if (outcome.typed) attempted[s.session_id] = s.digest;
-      if (outcome.unknown) unknownViews[s.session_id] = s.digest;
-      outcomes[s.session_id] = { tone: outcome.tone, text: outcome.text, unknown: !!outcome.unknown };
+      outcomes[s.session_id] = { tone: outcome.tone, text: outcome.text };
       render();
       poll(false);
     }
@@ -129,22 +129,27 @@
       render();
       var abort = typeof AbortController === "function" ? new AbortController() : null;
       var timeout = abort ? setTimeout(function () { abort.abort(); }, ACK_TIMEOUT_MS) : null;
-      var call = calls[s.session_id] = abort ? { signal: abort.signal } : {};
-      api("POST", "/desk/api/startup/ack", { session_id: s.session_id, digest: s.digest }, call).then(function (r) {
+      var call = abort ? { signal: abort.signal } : {};
+      ackCalls.push(call);
+      // What the answer establishes is kept whatever happened since; only
+      // the run it started in draws it.
+      function answered(outcome) {
         if (timeout) clearTimeout(timeout);
-        if (myRun !== run) return;
+        ackCalls.splice(ackCalls.indexOf(call), 1);
+        if (outcome.unknown) ackUnknown = true;
+        if (myRun === run) settle(s, outcome);
+      }
+      api("POST", "/desk/api/startup/ack", { session_id: s.session_id, digest: s.digest }, call).then(function (r) {
         var why = (r.data && r.data.error) || "HTTP " + r.status;
-        if (r.status === 200 && r.data && r.data.sent === true) settle(s, OUTCOME.sent(label));
-        else if (r.status === 200 || (r.data && r.data.delivery === "unknown")) settle(s, OUTCOME.unknown(label, "tmux did not confirm the Enter."));
+        if (r.status === 200 && r.data && r.data.sent === true) answered(OUTCOME.sent(label));
+        else if (r.status === 200 || (r.data && r.data.delivery === "unknown")) answered(OUTCOME.unknown(label, "tmux did not confirm the Enter."));
         // A 5xx shares its status with the outcome that may have typed the
         // key, so without its body it can't show that nothing was typed.
-        else if (r.status >= 500 && !r.data) settle(s, OUTCOME.unknown(label, "the hub's answer (" + why + ") could not be read."));
-        else settle(s, OUTCOME.refused(label, why));
+        else if (r.status >= 500 && !r.data) answered(OUTCOME.unknown(label, "the hub's answer (" + why + ") could not be read."));
+        else answered(OUTCOME.refused(label, why));
       }, function () {
-        if (timeout) clearTimeout(timeout);
-        if (myRun !== run) return;
         // The request may have reached the hub before the connection failed.
-        settle(s, OUTCOME.unknown(label, "the hub could not be reached or did not answer."));
+        answered(OUTCOME.unknown(label, "the hub could not be reached or did not answer."));
       });
     }
 
@@ -156,11 +161,9 @@
     function dropStaleAttempts() {
       var current = {};
       sessions.forEach(function (s) { current[s.session_id] = s.digest; });
-      [attempted, unknownViews].forEach(function (views) {
-        Object.keys(views).forEach(function (id) {
-          var listed = Object.prototype.hasOwnProperty.call(current, id);
-          if (!listed || (current[id] != null && current[id] !== views[id])) delete views[id];
-        });
+      Object.keys(attempted).forEach(function (id) {
+        var listed = Object.prototype.hasOwnProperty.call(current, id);
+        if (!listed || (current[id] != null && current[id] !== attempted[id])) delete attempted[id];
       });
     }
 
@@ -190,7 +193,6 @@
         shownKey = null;
         sessions = [];
         pending = {};
-        calls = {};
         outcomes = {};
         attempted = {};
         while (list.firstChild) list.removeChild(list.firstChild);
@@ -206,11 +208,9 @@
         timer = null;
       },
       // Its part of a 412's decision (page_retire.js): an acknowledgement in
-      // flight other than the call the 412 answered, "Result unknown." still
-      // shown, or an unknown result whose view no listing has shown gone.
+      // flight other than the call the 412 answered, or a result ever unknown.
       unresolved: function (opts) {
-        return Object.keys(calls).some(function (id) { return calls[id] !== opts; }) ||
-          liveOutcomes().some(function (o) { return o.unknown; }) || Object.keys(unknownViews).length > 0;
+        return ackCalls.some(function (call) { return call !== opts; }) || ackUnknown;
       }
     };
   }

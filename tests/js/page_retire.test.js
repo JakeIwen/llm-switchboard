@@ -284,14 +284,6 @@ test("\"Result unknown.\" still on screen after a polling outage longer than its
   warned(h);
 });
 
-test("an unknown Enter no longer keeps the page once a listing shows its session gone", async () => {
-  const h = await unknownEnter();
-  await h.answer(STARTUP, 200, { sessions: [] });
-  await h.advance(61000);
-  await h.answer(POLL, 412, STALE);
-  assert.equal(h.reloads, 1);
-});
-
 // A call's own 412 proves that call was not accepted, from its status line
 // alone; only a read gets nothing back once it retired the page.
 
