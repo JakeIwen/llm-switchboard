@@ -19,12 +19,6 @@
     return r && r.data && typeof r.data.error === "string" ? r.data.error : "HTTP " + (r ? r.status : "?");
   }
 
-  // The hub's refusal in an answer that is not a success: its words, or ""
-  // when it gave none (a 200 the page can't use among them).
-  function refusalOf(r) {
-    return r && r.data && typeof r.data.error === "string" ? r.data.error : "";
-  }
-
   // A 200 is an operation's success only in the shape that success has;
   // anything else is an answer that failed, never a success. Acquisition
   // needs a grant the hub could have issued:
@@ -44,18 +38,14 @@
     return typeof t === "string" ? t : null;
   }
 
-  // A send answer proves nothing was handed off when it is a 401 (the token
-  // is checked before anything else), a 412 (a stale page, used for nothing
-  // else), with or without its body, or a refusal on desk_logic's NOT_SENT. Words the
+  // A send's answer as a reducer event, classified as the tap flow's is: it
+  // proves nothing was handed off when it is a 401 (the token is checked
+  // before anything else), a 412 (a stale page, used for nothing else), with
+  // or without its body, or a refusal on desk_logic's NOT_SENT. Words the
   // page doesn't know leave delivery unknown.
-  function notSent(r) {
-    return r.status === 401 || r.status === 412 || (r.status >= 400 && D.NOT_SENT.indexOf(refusalOf(r)) !== -1);
-  }
-
-  // A send's answer as a reducer event.
   function sendEvent(r) {
     var k = D.classifySend(r);
-    var type = SEND_EVENT[k.outcome] || (notSent(r) ? EV.SEND_REFUSED : EV.SEND_UNKNOWN);
+    var type = SEND_EVENT[k.outcome] || (k.outcome === "not_sent" ? EV.SEND_REFUSED : EV.SEND_UNKNOWN);
     return { type: type, request_id: k.request_id, state: r.data && r.data.state, reason: detail(r) };
   }
 

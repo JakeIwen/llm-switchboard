@@ -68,12 +68,14 @@ class DeskLogicJsTests(unittest.TestCase):
             {"status": 503, "data": {"error": "lock store error"}},
             {"status": 500, "data": None},
             {"status": 409, "data": {"error": "something new"}},                    # unrecognised 4xx
-            {"status": 502, "data": {"error": "busy"}},                             # a 5xx never counts as refusal
+            {"status": 503, "data": {"error": "token store unreadable"}},           # a listed refusal, whatever its status
+            {"status": 503, "data": None},                                          # a 5xx with no words
             {"status": 409, "data": {"error": "ticket already used"}},              # first attempt may have gone through
         ]
         got = [g["outcome"] for g in self.run_node(sends=sends)["sends"]]
         self.assertEqual(got, ["unknown", "handed_off", "unknown", "answered", "unknown", "not_sent",
-                               "not_sent", "not_sent", "not_sent", "unknown", "unknown", "unknown", "unknown", "ticket_used"])
+                               "not_sent", "not_sent", "not_sent", "unknown", "unknown", "unknown", "not_sent", "unknown",
+                               "ticket_used"])
 
     def test_wording(self):
         out = self.run_node(sends=[{"status": 200, "data": {"request_id": "r", "state": "handed_off"}}, None])

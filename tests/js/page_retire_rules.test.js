@@ -314,3 +314,79 @@ test("acknowledgement: its own answer after a 401 and a new pairing settles it, 
   await unrelated412(h);
   assert.equal(h.reloads, 1);
 });
+
+// ---- Rule B: a call's own 412 is settled at its status line ----------------
+
+test("tap send: its own 412 settles it as not sent at the status line, and a body held past the deadline changes nothing", async () => {
+  const h = await tapOpen();
+  const body = await h.headers(PATH.SEND, 412);
+  assert.equal(h.$("send-result").textContent, "Not sent: stale page.");
+  assert.equal(h.reloads, 1);
+  await h.advance(60000);
+  await body.arrive(STALE);
+  assert.equal(h.$("send-result").textContent, "Not sent: stale page.");
+  assert.equal(h.reloads, 1);
+});
+
+test("voice send: its own 412 settles it as not sent at the status line, and a body held past the deadline changes nothing", async () => {
+  const h = await voiceOpen();
+  const body = await h.headers(PATH.SEND, 412);
+  assert.match(h.state(), new RegExp(REASON.NOT_SENT));
+  assert.equal(h.reloads, 1);
+  await h.advance(L.LIMITS.SEND_DEADLINE_MS + 1000);
+  await body.arrive(STALE);
+  assert.match(h.state(), new RegExp(REASON.NOT_SENT));
+  assert.doesNotMatch(h.state(), new RegExp(REASON.UNKNOWN));
+});
+
+test("acknowledgement: its own 412 settles it as not typed at the status line, and a body held past the deadline changes nothing", async () => {
+  const h = await ackOpen();
+  const body = await h.headers(ACK, 412);
+  assert.match(h.$("startup-outcomes").textContent, /^Not sent to label s1: .*Nothing was typed this time\.$/);
+  assert.equal(h.reloads, 1);
+  await h.advance(60000);
+  await body.arrive(STALE);
+  assert.doesNotMatch(h.$("startup-outcomes").textContent, /Result unknown/);
+});
+
+// ---- Rule B: one list of refusals that prove "not sent" -------------------
+
+test("tap send: 503 token store unreadable is not sent, and leaves nothing unresolved", async () => {
+  const h = await tapOpen();
+  await h.answer(PATH.SEND, 503, { error: "token store unreadable" });
+  assert.equal(h.$("send-result").textContent, "Not sent: token store unreadable.");
+  await unrelated412(h);
+  assert.equal(h.reloads, 1);
+});
+
+test("tap send: a 503 with no body stays unknown and keeps the page", async () => {
+  const h = await tapOpen();
+  await h.answer(PATH.SEND, 503);
+  assert.match(h.$("send-result").textContent, /^Delivery unknown/);
+  await unrelated412(h);
+  warned(h);
+});
+
+test("voice send: 503 token store unreadable is not sent, and leaves nothing unresolved", async () => {
+  const h = await voiceOpen();
+  await h.answer(PATH.SEND, 503, { error: "token store unreadable" });
+  assert.match(h.state(), new RegExp(REASON.NOT_SENT));
+  await unrelated412(h);
+  assert.equal(h.reloads, 1);
+});
+
+test("acknowledgement: 503 token store unreadable typed nothing, and leaves nothing unresolved", async () => {
+  const h = await ackOpen();
+  await h.answer(ACK, 503, { error: "token store unreadable" });
+  assert.match(h.$("startup-outcomes").textContent, /^Not sent to label s1: token store unreadable\./);
+  await unrelated412(h);
+  assert.equal(h.reloads, 1);
+});
+
+test("acknowledgement: a 503 with no body stays unknown and keeps the page", async () => {
+  const h = await ackOpen();
+  await h.answer(ACK, 503);
+  assert.match(h.$("startup-outcomes").textContent, /^Result unknown/);
+  await unrelated412(h);
+  warned(h);
+});

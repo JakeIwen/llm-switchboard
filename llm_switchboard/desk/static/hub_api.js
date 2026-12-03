@@ -12,9 +12,11 @@
   // call sends (opts.auth false: none), or null when there is none yet.
   // Once `retired()` (page_retire.js), a call sends nothing and a late
   // answer, its status line, body or failure, never settles: it is dropped.
-  // A call other than a GET whose own status line retired the page still
-  // hands its answer to its caller, which learns from it that it was not
-  // sent; a read learns nothing from it. `onStatus` hears each call's status line the
+  // A call other than a GET whose own status line retired the page (a 412)
+  // still answers its caller, at once with that status and no body: the
+  // status line alone proves the call was not accepted, so no deadline of
+  // the caller's may pass while a body is awaited. A read learns nothing
+  // from it. `onStatus` hears each call's status line the
   // moment it arrives, before and whatever becomes of the body, with the
   // call's own opts, the session() it started in and the credential it
   // sent. A protected call with no credential is never sent: it rejects
@@ -46,14 +48,14 @@
       return fetch(path, init).then(function (res) {
         if (o.retired()) return never();
         o.onStatus(res.status, opts, started, credential);
-        var retiredByThis = o.retired();
+        if (o.retired()) return method !== "GET" ? { status: res.status, data: null } : never();
         return res.text().then(function (raw) {
           try { return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
         }, function () {
           if (res.status === 200 && !o.retired()) o.onBodyLost(opts, started);
           return null;
         }).then(function (data) {
-          if (o.retired() && !(retiredByThis && method !== "GET")) return never();
+          if (o.retired()) return never();
           return { status: res.status, data: data };
         });
       }, function () {

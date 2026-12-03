@@ -3,25 +3,12 @@
 (function (root) {
   "use strict";
 
-  // Errors the hub raises before it creates a request: the text was never
-  // handed to a session, so "not sent" is definitive. Anything else (timeout,
-  // 5xx, an unrecognised body) leaves the outcome open.
-  var REFUSALS = [
-    "sends off", "busy", "bad ticket", "stale epoch", "stale generation", "unknown ticket",
-    "ticket expired", "not registered", "ambiguous", "stale page",
-    "target changed; not sent", "too many outstanding requests",
-    // text_rule.py reasons
-    "empty", "too long", "invalid character", "leading or trailing whitespace",
-    "control character", "starts with a command character",
-    // a send confirmed by voice (grants.py), refused at begin_send or hand_off
-    "bad confirm", "voice confirm off", "conversation grant not current",
-    "conversation grant not for this target", "too long for a voice send"
-  ];
-
-  // The send refusals that prove nothing was handed off: refusals.py's
-  // NOT_SENT (`Delivery.NOT_SENT`), which tests/test_desk_conversation_js.py
-  // holds this list equal to. It decides only what the screen says; the
-  // page speaks after none of them.
+  // The send refusals that prove nothing was handed off, whatever the
+  // status they come with: refusals.py's NOT_SENT (`Delivery.NOT_SENT`),
+  // which tests/test_desk_conversation_js.py holds this list equal to. The
+  // tap flow and the voice flow both classify through classifySend. Any
+  // other words, or none, leave the outcome open. It decides only what the
+  // screen says; the page speaks after none of them.
   var NOT_SENT = Object.freeze([
     "ambiguous", "bad confirm", "bad json", "bad request", "bad ticket", "body too large", "busy",
     "channel identity unusable; not sent", "content type must be application/json", "control character",
@@ -69,7 +56,7 @@
     if (r.status === 412) {
       return { outcome: "not_sent", tone: "bad", text: "Not sent: stale page." };
     }
-    if (r.status >= 400 && r.status < 500 && err !== null && REFUSALS.indexOf(err) !== -1) {
+    if (r.status >= 400 && err !== null && NOT_SENT.indexOf(err) !== -1) {
       return { outcome: "not_sent", tone: "bad", text: "Not sent: " + err + "." };
     }
     return { outcome: "unknown", tone: "warn", text: UNKNOWN_TEXT };
@@ -175,7 +162,7 @@
   }
 
   var api = {
-    REFUSALS: REFUSALS, NOT_SENT: NOT_SENT, classifySend: classifySend, describeRequestState: describeRequestState,
+    NOT_SENT: NOT_SENT, classifySend: classifySend, describeRequestState: describeRequestState,
     freezeClear: freezeClear, waitingOver: waitingOver, clearStillValid: clearStillValid, pruneIds: pruneIds,
     destinationOf: destinationOf, badgeFor: badgeFor, canCompose: canCompose, formatTime: formatTime,
     PI: PI, keyOf: keyOf, sameTarget: sameTarget, findTarget: findTarget, requestsFor: requestsFor

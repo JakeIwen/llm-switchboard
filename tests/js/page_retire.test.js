@@ -285,32 +285,33 @@ test("\"Result unknown.\" still on screen after a polling outage longer than its
 });
 
 // A call's own 412 proves that call was not accepted, from its status line
-// alone; only a read gets nothing back once it retired the page.
+// alone, so its body is never waited for (and never read); only a read gets
+// nothing back once it retired the page.
 
-test("a tap send's own 412 with its body lost shows not sent, while another request keeps the page", async () => {
+test("a tap send's own 412 with no body yet shows not sent, while another request keeps the page", async () => {
   const h = await paired(snap({ requests: [elsewhere()] }));
   await tapSend(h);
-  await h.headers(PATH.SEND, 412).then((b) => b.lose());
+  await h.headers(PATH.SEND, 412);
   warned(h);
   assert.equal(h.$("send-result").textContent, "Not sent: stale page.");
 });
 
-test("a voice send's own 412 with its body lost settles it as not sent", async () => {
+test("a voice send's own 412 with no body yet settles it as not sent", async () => {
   const h = await paired();
   await converse(h);
   await voiceSend(h, "check the logs");
-  await h.headers(PATH.SEND, 412).then((b) => b.lose());
+  await h.headers(PATH.SEND, 412);
   assert.equal(h.reloads, 1);
   assert.match(h.state(), new RegExp(REASON.NOT_SENT));
   assert.doesNotMatch(h.state(), new RegExp(REASON.UNKNOWN));
 });
 
-test("an acknowledgement's own 412 with its body lost settles it as not sent, while another request keeps the page", async () => {
+test("an acknowledgement's own 412 with no body yet settles it as not sent, while another request keeps the page", async () => {
   const h = await paired(snap({ requests: [elsewhere()] }));
   await h.answer(STARTUP, 200, { sessions: [{ session_id: "s1", digest: "d1", capture: "warning" }] });
   h.$("startup-list").all((k) => k.getAttribute("data-testid") === "startup-ack")[0].click();
   await settle();
-  await h.headers(ACK, 412).then((b) => b.lose());
+  await h.headers(ACK, 412);
   warned(h);
   assert.match(h.$("startup-outcomes").textContent, /^Not sent to label s1: HTTP 412\. Nothing was typed/);
   assert.doesNotMatch(h.$("startup-list").textContent, /Sending Enter/);
