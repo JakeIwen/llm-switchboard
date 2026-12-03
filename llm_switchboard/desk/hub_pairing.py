@@ -42,13 +42,15 @@ class HubPairing:
 
     def _op_revoke(self, message: dict) -> dict:
         """Not stored or not settled answers `ok: false` with both facts, so
-        `desk revoke` can name each and the exact command to run again."""
+        `desk revoke` can name each and the exact command to run again. Success
+        says `stored: True` too: an older hub's success lacks it, and `desk
+        revoke` takes only this hub's word that the file changed."""
         token_id = message.get("token_id")
         if token_id is not None and not isinstance(token_id, str):
             raise DeskError(400, Refusal.BAD_TOKEN_ID)
         revoked = self.state.revoke(token_id)
         if revoked.stored and revoked.settled:
-            return {"revoked": revoked.count}
+            return {"revoked": revoked.count, "stored": True}
         fields = {"revoked": revoked.count, "settled": revoked.settled, "stored": revoked.stored,
                   "in_progress": not revoked.settled}
         raise DeskError(503, Refusal.REVOKE_NOT_STORED if not revoked.stored else Refusal.REVOKE_IN_PROGRESS,

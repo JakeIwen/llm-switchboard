@@ -10,8 +10,9 @@ can start, read the old file and admit a revoked tablet meanwhile. A lost
 answer from a hub edits nothing: the revoke may have run.
 
 Exit codes (cli.py's): 0 done; 1 refused, or the file could not be
-written; 3 the operator socket failed some other way; 4 an acknowledgement
-may still press its Enter, or the result is unknown.
+written, or a running hub did not confirm the file (an older hub); 3 the
+operator socket failed some other way; 4 an acknowledgement may still press
+its Enter, or the result is unknown.
 """
 
 import json
@@ -19,14 +20,26 @@ import sys
 
 from .cli import EXIT_REFUSED, EXIT_UNKNOWN
 from .config import DeskConfig
-from .model import DeskError, TokenStoreError
+from .model import TOKEN_ID_PATTERN, DeskError, TokenStoreError
 from .operator import HubAbsent, HubResultUnknown, OperatorOp, operator_request
 from .refusals import Refusal
 from .run_lock import RunLockHeld, RunLockUnusable, probe, run_lock_refusal
 from .token_store import TokenStore
 
 
+BAD_TOKEN_ID_MESSAGE = "--token must be a pairing id from `desk status` (8 lowercase hex characters); nothing was revoked"
+# A hub from before the token file revokes in memory only and says no more.
+HUB_DID_NOT_CONFIRM = ("the running hub revoked it in memory but did not confirm it on disk; it is probably "
+                       "older than this command, so restart it, then run `{command}` again")
+OFFLINE_NOT_CONFIRMED = ("the token file could not be written, so the revocation is not confirmed and the "
+                         "pairing may still be valid. Run again: {command}")
+
+
 def run_revoke(config: DeskConfig, token_id: str | None) -> int:
+    # An empty `--token` is no target: refuse it rather than let a retry widen it to every pairing.
+    if token_id is not None and not TOKEN_ID_PATTERN.fullmatch(token_id):
+        print(f"desk: {BAD_TOKEN_ID_MESSAGE}", file=sys.stderr)
+        return EXIT_REFUSED
     command = " ".join(["llm-switchboard desk revoke", *(["--token", token_id] if token_id else [])])
     try:
         response = operator_request(config.operator_socket, OperatorOp.REVOKE, token_id=token_id)
@@ -38,6 +51,9 @@ def run_revoke(config: DeskConfig, token_id: str | None) -> int:
               file=sys.stderr)
         return EXIT_UNKNOWN
     if response.pop("ok", None):
+        if response.get("stored") is not True:
+            print(f"desk: {HUB_DID_NOT_CONFIRM.format(command=command)}", file=sys.stderr)
+            return EXIT_REFUSED
         print(json.dumps(response, indent=2))
         return 0
     if "stored" not in response:
@@ -67,7 +83,7 @@ def _revoke_offline(config: DeskConfig, token_id: str | None, command: str) -> i
         print(f"desk: revoke refused: {exc.reason}", file=sys.stderr)
         return EXIT_REFUSED
     except TokenStoreError:
-        print(f"desk: {Refusal.REVOKE_NOT_STORED}. Run again: {command}", file=sys.stderr)
+        print(f"desk: {OFFLINE_NOT_CONFIRMED.format(command=command)}", file=sys.stderr)
         return EXIT_REFUSED
     if unreadable:
         print(f"{store.path}: was unreadable; replaced with no pairings (no hub running)")

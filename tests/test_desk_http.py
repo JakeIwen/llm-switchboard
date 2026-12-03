@@ -380,7 +380,7 @@ class LongPollTest(HttpCase):
         thread, result = self.poll_async(token, view["version"])
         time.sleep(0.2)
         revoked_at = time.monotonic()
-        self.assertEqual(self.hub.handle_operator({"op": "revoke"}), {"ok": True, "revoked": 1})
+        self.assertEqual(self.hub.handle_operator({"op": "revoke"}), {"ok": True, "revoked": 1, "stored": True})
         thread.join(5)
         self.assertFalse(thread.is_alive())
         self.assertEqual(result["response"][::2], (401, {"error": "unauthorized"}))

@@ -17,6 +17,7 @@ from llm_switchboard.desk.cli import EXIT_REFUSED, EXIT_UNKNOWN
 from llm_switchboard.desk.model import MAX_TOKENS, TOKEN_ID_LENGTH, Token, TokenStoreError
 from llm_switchboard.desk.refusals import Refusal
 from llm_switchboard.desk.run_lock import probe
+from llm_switchboard.desk.token_revoke import BAD_TOKEN_ID_MESSAGE, OFFLINE_NOT_CONFIRMED
 from llm_switchboard.desk.token_store import TokenStore
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -45,7 +46,7 @@ class OfflineRevokeTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(result.stdout.strip(), f"{self.store.path}: removed 1 of 2 pairings (no hub running)")
         self.assertEqual(self.store.load(), self.tokens[1:])
-        result = self.revoke("--token", "nomatch1")
+        result = self.revoke("--token", "00000000")
         self.assertEqual(result.stdout.strip(), f"{self.store.path}: removed 0 of 1 pairings (no hub running)")
         result = self.revoke()
         self.assertEqual(result.stdout.strip(), f"{self.store.path}: removed 1 of 1 pairings (no hub running)")
@@ -97,9 +98,60 @@ class OfflineRevokeTest(unittest.TestCase):
         token_id = self.tokens[0].token_id
         result = self.revoke("--token", token_id)
         self.assertEqual((result.returncode, result.stderr.strip()),
-                         (EXIT_REFUSED, f"desk: {Refusal.REVOKE_NOT_STORED}. Run again: "
-                                        f"llm-switchboard desk revoke --token {token_id}"))
+                         (EXIT_REFUSED, "desk: " + OFFLINE_NOT_CONFIRMED.format(
+                             command=f"llm-switchboard desk revoke --token {token_id}")))
         self.assertEqual(self.store.load(), self.tokens)
+
+
+    def test_a_malformed_token_id_is_refused_and_nothing_is_edited_nor_retried_wider(self):
+        # An empty `--token "$UNSET"` must not fall through to revoke-all.
+        before = self.store.path.read_bytes()
+        for bad in ("", "abc", "123456789", "ABCDEF12", "zzzzzzzz"):
+            with self.subTest(bad=bad):
+                result = self.revoke("--token", bad)
+                self.assertEqual((result.returncode, result.stdout), (EXIT_REFUSED, ""))
+                self.assertEqual(result.stderr.strip(), f"desk: {BAD_TOKEN_ID_MESSAGE}")
+                self.assertEqual(self.store.path.read_bytes(), before)
+
+    def test_a_failed_offline_write_says_the_revocation_is_unconfirmed_not_held_in_memory(self):
+        (self.store.path.parent / f".{self.store.path.name}.tmp").mkdir()
+        result = self.revoke()
+        self.assertEqual(result.returncode, EXIT_REFUSED)
+        self.assertNotIn("this run", result.stderr)
+        self.assertIn("is not confirmed", result.stderr)
+        self.assertIn("may still be valid", result.stderr)
+        self.assertIn("Run again: llm-switchboard desk revoke", result.stderr)
+
+
+class OlderHubRevokeTest(unittest.TestCase):
+    """A running hub from before the token file answers `{ok: true, revoked}`
+    with no `stored`: that is no proof the file changed."""
+
+    def test_an_answer_without_stored_is_not_success_and_edits_nothing(self):
+        home = make_home(self)
+        config = desk_config(home)
+        store = TokenStore(config.token_file)
+        store.write([made_up(1)])
+        before = store.path.read_bytes()
+        config.operator_socket.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.bind(str(config.operator_socket))
+        listener.listen(1)
+
+        def answer_like_an_older_hub():
+            conn, _ = listener.accept()
+            with conn:
+                conn.recv(4096)
+                conn.sendall(b'{"ok":true,"revoked":1}\n')
+        threading.Thread(target=answer_like_an_older_hub, daemon=True).start()
+        token_id = made_up(1).token_id
+        result = run_desk_cli(home, "revoke", "--token", token_id)
+        self.assertEqual((result.returncode, result.stdout), (EXIT_REFUSED, ""))
+        self.assertIn("did not confirm", result.stderr)
+        self.assertIn("restart", result.stderr)
+        self.assertIn(f"llm-switchboard desk revoke --token {token_id}", result.stderr)
+        self.assertEqual(store.path.read_bytes(), before)
 
 
 class FailingStore(TokenStore):
@@ -142,6 +194,14 @@ class OnlineRevokeTest(HubCase):
             f"desk: {Refusal.REVOKE_NOT_STORED}. Run again: {command}",
             f"desk: {Refusal.REVOKE_IN_PROGRESS}; run `{command}` again to wait for it",
         ])
+
+
+class OnlineRevokeStoredTest(HubCase):
+    def test_a_revoke_the_hub_stored_prints_stored_true_and_exits_0(self):
+        pair_in_process(self.hub.state)
+        result = run_desk_cli(self.home, "revoke")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(json.loads(result.stdout), {"revoked": 1, "stored": True})
 
 
 class CapAndStatusTest(HubCase):
