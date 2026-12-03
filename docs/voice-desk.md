@@ -501,12 +501,11 @@ being current is answered 401 or 412 at once):
   off. The page tells the three outcomes apart: sent (only on a 200 the
   hub confirmed), not sent (nothing typed this time), and unknown (check
   the session; also a connection that failed or gave no answer within
-  20 s, since the request may have reached the hub). It draws the outcome
+  20 s, since the request may have reached the hub, and the hub's catch-all 500 `internal error`, which can follow the typed Enter). Only an answer that proves the outcome settles it. It draws the outcome
   as soon as the POST settles, never waiting for the next listing, and
   keeps it shown for a minute from when it was drawn, even after the
   session leaves the list; the minute governs only what is drawn, and for
-  a 412's decision an unknown result counts until a listing shows its
-  session with another view or not at all. After a sent or unknown outcome that view's
+  a 412's decision an unknown result counts for the life of the page: no listing settles it. After a sent or unknown outcome that view's
   button stays disabled on the page until a listing shows the session with
   a different digest, or leaves it out; a listing of the session with
   `digest: null` (its pane briefly couldn't be inspected) keeps it disabled.
@@ -750,8 +749,9 @@ Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
     and on `pair/start` the page shows "The desk can't read its saved
     pairings. On the Pi run: llm-switchboard desk status" and retries with
     a growing delay, so an unpaired tablet pairs once the operator has
-    fixed the store and restarted the hub; once `pair/start` is recovering
-    this way, a connection failure on it continues the same growing delay.
+    fixed the store and restarted the hub. A connection failure on
+    `pair/start`, on a first attempt or during this recovery, shows
+    "Cannot reach the hub; retrying." and continues the same growing delay.
     On the state poll a banner shows the same text until a snapshot comes.
     A claim polls every two seconds, whatever it is answered; one answered
     503 `token store error` keeps polling the same claim until the code's
@@ -778,14 +778,7 @@ Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
   it listed as outstanding. Each part keeps every operation it handed off,
   or whose outcome is unknown, until that operation's own outcome arrives,
   whatever the selection, the conversation's phase, the tab's visibility or
-  a display timer: a snapshot listing the request as no longer outstanding,
-  or, for the startup view, a listing showing the session with another
-  view or not at all. Only a 412 answering the operation itself proves that
-  operation had no effect, from its status line alone, so the tap send
-  shows "Not sent: stale page.", the voice send ends "not sent", and an
-  acknowledgement shows "Not sent to <label>: stale page. Nothing was typed
-  this time." even when the body is lost; a 412 on another call proves
-  nothing about it.
+  a display timer: a snapshot listing the request as answered. A request listed unknown or no longer listed (aged out, or from an earlier hub run) keeps the page, and so does an unknown acknowledgement, which nothing settles; evidence also survives a 401 and a new pairing. Only a 412 answering the operation itself proves that operation had no effect, from its status line alone: the call's caller is answered at once with `stale page` and the body is never read, so the tap send shows "Not sent: stale page.", the voice send ends "not sent: stale page" and an acknowledgement shows "Not sent to <label>: stale page. Nothing was typed this time."; a 412 on another call proves nothing about it.
   - Nothing unresolved: the page calls `location.reload()` once. The new
     load activates with the stored token and comes back paired. It cannot
     loop: a fresh load's activation stays current until a newer load or a
@@ -1460,8 +1453,7 @@ conversation started since never sees it. An answer that settles nothing
 
 Whether a send's refusal says "not sent" is a separate question from
 whether the page may speak after it: it is not sent only for a 401 or a
-refusal whose `Delivery` is `NOT_SENT` in `desk/refusals.py` (the page's
-`NOT_SENT` list in `conversation_answers.js` must equal that set). The
+refusal whose `Delivery` is `NOT_SENT` in `desk/refusals.py` (the page's `NOT_SENT` list in `desk_logic.js`, which the tap and voice flows both read, must equal that set). The
 send route gives each of them only before it writes the event to the
 channel: the HTTP layer's checks, `begin_send`, the dispatch recheck and
 `hand_off` (for example not enrolled, channel identity unusable; not sent,
