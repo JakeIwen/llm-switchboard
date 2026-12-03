@@ -44,6 +44,7 @@ from .config import DeskConfig
 from .enrollment import DeskSettings, Enrollment, ensure_private_dir
 from .hub_enrollment import HubEnrollment
 from .hub_link_ops import HubLinkOps
+from .hub_pairing import HubPairing
 from .hub_state import HubState
 from .http_server import DeskHttpServer, make_tls_context
 from .labels import SessionLabels, encodable
@@ -64,6 +65,7 @@ from .protocol import (
     HEARTBEAT_SECONDS, IDLE_TIMEOUT_SECONDS, FrameError, MessageType, decode, encode, read_line,
 )
 from .startup_ack import StartupAck
+from .token_store import TokenStore
 
 log = logging.getLogger("llm_switchboard.desk")
 
@@ -128,10 +130,10 @@ class ChannelConnection:
             self.sock.close()
 
 
-class Hub(HubEnrollment, HubLinkOps):
+class Hub(HubPairing, HubEnrollment, HubLinkOps):
     def __init__(self, config: DeskConfig, *, peer=None, now: Callable[[], float] = time.time,
                  elapsed: Callable[[], float] = time.monotonic,
-                 token_bytes: Callable[[int], bytes] = secrets.token_bytes, lock_store=None,
+                 token_bytes: Callable[[int], bytes] = secrets.token_bytes, lock_store=None, token_store=None,
                  recheck_seconds: float = RECHECK_SECONDS, heartbeat_seconds: float = HEARTBEAT_SECONDS,
                  idle_timeout_seconds: float = IDLE_TIMEOUT_SECONDS, long_poll_seconds: float | None = None,
                  tmux: Tmux | None = None, link_options: dict | None = None):
@@ -151,7 +153,8 @@ class Hub(HubEnrollment, HubLinkOps):
         # as last published, swapped whole: reader threads use it and never
         # read a policy file.
         self._published: tuple[dict[str, str], frozenset[str], frozenset[str]] = ({}, frozenset(), frozenset())
-        self.state = HubState(lock_store or LockStore(config.lock_file), now=now, elapsed=elapsed,
+        self.state = HubState(lock_store or LockStore(config.lock_file),
+                              token_store=token_store or TokenStore(config.token_file), now=now, elapsed=elapsed,
                               token_bytes=token_bytes)
         self.labels = SessionLabels(config)
         self.startup = StartupAck(config, self.enrollment, tmux or Tmux(timeout=STARTUP_TMUX_TIMEOUT_SECONDS),
@@ -507,25 +510,14 @@ class Hub(HubEnrollment, HubLinkOps):
             log.info("desk: request %s is now unknown", request_id)
 
     # -- the HTTP API (each takes the parsed body, and the protected ones the
-    # bearer token, rechecked with the mutation; DeskError maps to a status) --
+    # page's bearer, rechecked with the mutation; DeskError maps to a status;
+    # pairing and activation are in hub_pairing.py) --
 
-    def authenticate(self, token) -> bool:
-        return self.state.authenticate(token)
+    def wait_for_change(self, after: int, bearer: str, timeout: float) -> None:
+        self.state.wait_for_change(after, bearer, timeout)
 
-    def wait_for_change(self, after: int, token: str, timeout: float) -> bool:
-        return self.state.wait_for_change(after, token, timeout)
-
-    def state_view(self) -> dict:
-        return self.state.snapshot()
-
-    def pair_start(self, body: dict) -> dict:
-        return self.state.pair_start(body.get("secret_hash"))
-
-    def pair_claim(self, body: dict) -> dict:
-        # A tab loaded before an install can't pair: its build isn't ours.
-        if body.get("build") != self.http.page_build:
-            raise DeskError(403, Refusal.PAGE_OUT_OF_DATE)
-        return self.state.pair_claim(body.get("pair_id"), body.get("secret"))
+    def state_view(self, bearer=None) -> dict:
+        return self.state.snapshot(bearer)
 
     def ticket(self, body: dict, token: str) -> dict:
         with self.state.authorized(token):
@@ -608,8 +600,7 @@ class Hub(HubEnrollment, HubLinkOps):
         return ended
 
     def clear(self, body: dict, token: str) -> dict:
-        if not self.state.authenticate(token):
-            raise DeskError(401, Refusal.UNAUTHORIZED)
+        self.state.resolve_bearer(token)
         process = self._lock_presence(body.get("session_id"), body.get("lock_id"), LinkWaitSurface.HTTP)
         with self.state.authorized(token):
             self.state.clear_lock(body.get("session_id"), body.get("lock_id"), process)
@@ -653,9 +644,14 @@ class Hub(HubEnrollment, HubLinkOps):
         self._drop_unenrolled(session_id)
         return {"session_id": session_id, "enrolled": False}
 
-    def startup_view(self, token: str) -> dict:
-        """Enrolled sessions waiting at the startup warning (a protected read)."""
-        return {"sessions": self.startup.blocked()}
+    def startup_view(self, bearer: str) -> dict:
+        """Enrolled sessions waiting at the startup warning (a protected read:
+        the tmux reads run outside the state's mutex, so the bearer is checked
+        again before the answer goes out)."""
+        self.state.resolve_bearer(bearer)
+        sessions = self.startup.blocked()
+        self.state.resolve_bearer(bearer)
+        return {"sessions": sessions}
 
     def startup_ack(self, body: dict, token: str) -> dict:
         """One Enter at the warning. It sends no prompt, so it doesn't depend
@@ -675,19 +671,6 @@ class Hub(HubEnrollment, HubLinkOps):
             return {"ok": True, **self._operator_ops[op](message)}
         except DeskError as exc:
             return {"ok": False, "error": exc.reason, **exc.fields}
-
-    def _op_pair(self, message: dict) -> dict:
-        self.state.pair_confirm(message.get("code"))
-        return {}
-
-    def _op_revoke(self, message: dict) -> dict:
-        token_id = message.get("token_id")
-        if token_id is not None and not isinstance(token_id, str):
-            raise DeskError(400, Refusal.BAD_TOKEN_ID)
-        revoked = self.state.revoke(token_id)
-        if not revoked.settled:
-            raise DeskError(503, Refusal.REVOKE_IN_PROGRESS, {"revoked": revoked.count, "in_progress": True})
-        return {"revoked": revoked.count}
 
     def _op_status(self, message: dict) -> dict:
         return {**self.state.status(), "enrolled": sorted(self.enrollment.sessions()),

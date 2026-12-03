@@ -148,13 +148,8 @@ def _pair(args, config):
 
 
 def _revoke(args, config):
-    response = operator_request(config.operator_socket, OperatorOp.REVOKE, token_id=args.token_id)
-    if not response.get("ok") and response.get("in_progress") is True:
-        # The tokens are gone, but an Enter authorized before may still follow.
-        again = " ".join(["llm-switchboard desk revoke", *(["--token", args.token_id] if args.token_id else [])])
-        print(f"desk: {response.get('error')}; run `{again}` again to wait for it", file=sys.stderr)
-        return EXIT_UNKNOWN
-    return _print_response(response)
+    from .token_revoke import run_revoke
+    return run_revoke(config, args.token_id)
 
 
 def _status(args, config):

@@ -23,6 +23,7 @@ from llm_switchboard.desk.enrollment import DeskSettings, Enrollment
 from llm_switchboard.desk.config import DeskConfig
 from llm_switchboard.json_file import JsonFile
 from llm_switchboard.desk.hub_state import HubState
+from llm_switchboard.desk.token_store import TokenStore
 from llm_switchboard.desk.locks import LockStore, LockStoreError
 from llm_switchboard.desk.model import MAX_ENROLLED, MAX_LOCK_FILE_BYTES, MAX_LOCKS, DeskError, Lock
 
@@ -163,7 +164,7 @@ class LockStoreTest(unittest.TestCase):
     def test_a_hub_over_a_corrupt_lock_file_refuses_sends_and_reports_it(self):
         self.path.parent.mkdir(parents=True)
         self.path.write_text("garbage")
-        state = HubState(LockStore(self.path), now=Clock(), elapsed=Clock(), token_bytes=secrets.token_bytes)
+        state = HubState(LockStore(self.path), token_store=TokenStore(self.path.parent / "tokens.json"), now=Clock(), elapsed=Clock(), token_bytes=secrets.token_bytes)
         state.set_sends_enabled(True)
         generation = state.register(1, SESSION_A, FakeIdentity(1, "1", 2, "2", SESSION_A))
         self.assertIn("corrupt", state.snapshot()["lock_store_error"])

@@ -13,11 +13,12 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from desk_fixtures import SESSION_A, Clock, FakeIdentity, desk_config, make_home, token_for
+from desk_fixtures import SESSION_A, Clock, FakeIdentity, activate_in_process, desk_config, make_home, raw_token_for, token_for
 
 from llm_switchboard.desk import grants
 from llm_switchboard.desk.http_server import POST_ROUTES, STATE_PATH
 from llm_switchboard.desk.hub_state import HubState
+from llm_switchboard.desk.token_store import TokenStore
 from llm_switchboard.desk.locks import LockStore
 from llm_switchboard.desk.model import (
     MAX_TICKETS, MAX_VOICE_TEXT_BYTES, TICKET_TTL_SECONDS, ConfirmMode, DeskError, RegistrationState, RequestState,
@@ -121,7 +122,8 @@ class _Hub:
 
     def __init__(self, case: unittest.TestCase):
         self.clock = clock = Clock()
-        self.state = s = HubState(LockStore(desk_config(make_home(case)).lock_file), now=clock, elapsed=clock,
+        config = desk_config(make_home(case))
+        self.state = s = HubState(LockStore(config.lock_file), token_store=TokenStore(config.token_file), now=clock, elapsed=clock,
                                   token_bytes=secrets.token_bytes)
         s.set_enrollment({SESSION_A: "pi"})
         s.set_sends_enabled(True)
@@ -160,6 +162,10 @@ class _Hub:
         if between:
             between()
         return self.state.hand_off(request.request_id)
+
+    def reload_elsewhere(self) -> None:
+        """A newer page load activates this page's stored token."""
+        activate_in_process(self.state, raw_token_for(self.state))
 
     def pair_another_page(self) -> None:
         """A second tablet pairs while this page holds no grant."""
@@ -269,6 +275,10 @@ HUB_REFUSALS = {
     "beat, after the target re-registered": ("beat", lambda h: (h.reregister(), h.beat())),
     "beat, a second registration": ("beat", lambda h: (h.state.register(2, SESSION_A, _identity(200)), h.beat())),
     "beat, bad token": ("beat", lambda h: h.beat(token=BAD_TOKEN)),
+    # A newer load of this page activated the same stored token.
+    "send, page replaced before the handoff": ("send", lambda h: h.send(h.ticket(), between=h.reload_elsewhere)),
+    "grant, page replaced": ("grant", lambda h: (h.reload_elsewhere(), h.acquire())),
+    "beat, page replaced": ("beat", lambda h: (h.reload_elsewhere(), h.beat())),
 }
 
 # The refusals the cases above can't reach, by why. Every Refusal is driven
@@ -290,7 +300,11 @@ OUT_OF_REACH = {
     Refusal.CHANNEL_UNVERIFIABLE, Refusal.PAGE_OUT_OF_DATE, Refusal.BAD_SECRET_HASH,
     Refusal.TOO_MANY_PAIRING_ATTEMPTS, Refusal.TOO_MANY_PENDING_PAIRINGS, Refusal.BAD_CODE, Refusal.NO_SUCH_PAIRING,
     Refusal.BAD_PAIR_CLAIM, Refusal.WRONG_SECRET, Refusal.NOT_CONFIRMED, Refusal.UNKNOWN_OP, Refusal.BAD_TOKEN_ID,
-    Refusal.REVOKE_IN_PROGRESS, Refusal.BAD_ENABLED,
+    Refusal.REVOKE_IN_PROGRESS, Refusal.BAD_ENABLED, Refusal.ACTIVATION_RACED, Refusal.TOKEN_STORE_ERROR,
+    Refusal.TABLETS_FULL, Refusal.REVOKE_NOT_STORED,
+    # Only from a hub that started with an unreadable token file, where no
+    # page can activate, so no conversation can be running.
+    Refusal.TOKEN_STORE_UNREADABLE,
     # Need a Mac target or a Mac lock (the Mac link, link_hub.py).
     Refusal.LINK_BUSY, Refusal.LINK_OPERATOR_BUSY, Refusal.MAC_NOT_CONNECTED, Refusal.ENROLLED_ON_TWO_HOSTS,
     Refusal.ENROLLED_ON_ANOTHER_HOST,

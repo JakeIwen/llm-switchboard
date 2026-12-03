@@ -4,16 +4,16 @@ flight (`token_in_use`) even when an earlier revoke already deleted the
 token, and when its bounded wait runs out it says so, through the state,
 the operator reply and `desk revoke`'s text and exit code."""
 
-import hashlib
 import secrets
 import threading
 import time
 import unittest
 
-from desk_fixtures import Clock, HubCase, desk_config, make_home, run_desk_cli
+from desk_fixtures import Clock, HubCase, activate_in_process, desk_config, make_home, pair_in_process, run_desk_cli
 
 from llm_switchboard.desk.cli import EXIT_UNKNOWN
 from llm_switchboard.desk.hub_state import HubState
+from llm_switchboard.desk.token_store import TokenStore
 from llm_switchboard.desk.locks import LockStore
 from llm_switchboard.desk.model import REVOKE_IN_PROGRESS, Revoked
 
@@ -21,15 +21,12 @@ from llm_switchboard.desk.model import REVOKE_IN_PROGRESS, Revoked
 class StateRevokeTest(unittest.TestCase):
     def setUp(self):
         config = desk_config(make_home(self))
-        self.state = HubState(LockStore(config.lock_file), now=Clock(), elapsed=Clock(), token_bytes=secrets.token_bytes)
+        self.state = HubState(LockStore(config.lock_file), token_store=TokenStore(config.token_file), now=Clock(), elapsed=Clock(), token_bytes=secrets.token_bytes)
         self.token = self.new_token()
 
     def new_token(self) -> str:
-        """Paired the way the tablet pairs."""
-        secret = secrets.token_hex(32)
-        started = self.state.pair_start(hashlib.sha256(secret.encode()).hexdigest())
-        self.state.pair_confirm(started["code"])
-        return self.state.pair_claim(started["pair_id"], secret)["token"]
+        """Paired and activated the way the tablet does: its bearer."""
+        return activate_in_process(self.state, pair_in_process(self.state))
 
     def test_a_wait_that_runs_out_is_not_reported_settled(self):
         self.state.revoke_wait_seconds = 0.2
@@ -92,7 +89,8 @@ class OperatorRevokeTest(HubCase):
         self.hub.state.revoke_wait_seconds = 0.3
         with self.hub.state.token_in_use(token):
             self.assertEqual(self.hub.handle_operator({"op": "revoke"}),
-                             {"ok": False, "error": REVOKE_IN_PROGRESS, "revoked": 1, "in_progress": True})
+                             {"ok": False, "error": REVOKE_IN_PROGRESS, "revoked": 1, "settled": False,
+                              "stored": True, "in_progress": True})
             for args, again in (((), "llm-switchboard desk revoke"),
                                 (("--token", token_id), f"llm-switchboard desk revoke --token {token_id}")):
                 result = run_desk_cli(self.home, "revoke", *args)

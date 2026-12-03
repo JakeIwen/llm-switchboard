@@ -223,9 +223,12 @@ class PairingHttpTest(HttpCase):
         self.hub.handle_operator({"op": "pair", "code": started["code"]})
         status, _, claimed = self.call("POST", "/desk/pair/claim", claim)
         self.assertEqual(status, 200)
-        self.assertEqual(set(claimed), {"token", "expires_at"})
+        self.assertEqual(set(claimed), {"token"})
         self.assertEqual(self.call("POST", "/desk/pair/claim", claim)[0], 404)
-        status, _, view = self.call("GET", "/desk/api/state", token=claimed["token"])
+        # The stored token alone only activates; through both routes it reaches a snapshot.
+        self.assertEqual(self.call("GET", "/desk/api/state", token=claimed["token"])[::2],
+                         (412, {"error": "stale page"}))
+        status, _, view = self.call("GET", "/desk/api/state", token=self.activate(claimed["token"]))
         self.assertEqual(status, 200)
         self.assertEqual(set(view), {"version", "epoch", "sends_enabled", "voice_confirm_enabled", "lock_store_error",
                                      "targets", "requests", "links", "admission_refusals", "candidates"})

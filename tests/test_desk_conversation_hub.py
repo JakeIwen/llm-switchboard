@@ -12,7 +12,7 @@ import unittest
 
 from desk_fixtures import (
     SESSION_A, SESSION_B, ChannelClient, Clock, FakeIdentity, HubCase, desk_config, make_home, run_desk_cli,
-    token_for,
+    activate_in_process, pair_in_process, raw_token_for, token_for,
 )
 
 from llm_switchboard.desk.enrollment import DeskSettings
@@ -21,8 +21,9 @@ from llm_switchboard.desk.grants import (
     VOICE_OFF, VOICE_TEXT_TOO_LONG,
 )
 from llm_switchboard.desk.hub_state import CHANNEL_UNVERIFIABLE, HubState
+from llm_switchboard.desk.token_store import TokenStore
 from llm_switchboard.desk.locks import LockStore
-from llm_switchboard.desk.model import MAX_VOICE_TEXT_BYTES, TOKEN_TTL_SECONDS, ChannelProcess, ConfirmMode, DeskError, LockStoreError
+from llm_switchboard.desk.model import MAX_VOICE_TEXT_BYTES, ChannelProcess, ConfirmMode, DeskError, LockStoreError
 from llm_switchboard.desk.operator import OperatorOp, operator_request
 from llm_switchboard.desk.page_build import PAGE_OUT_OF_DATE
 from llm_switchboard.desk.protocol import DELIVERY_SUFFIX, VOICE_NOTICE, MessageType
@@ -33,10 +34,8 @@ def identity(session_id: str, pid: int = 100) -> FakeIdentity:
 
 
 def new_token(state: HubState) -> str:
-    secret = secrets.token_hex(32)
-    started = state.pair_start(hashlib.sha256(secret.encode()).hexdigest())
-    state.pair_confirm(started["code"])
-    return state.pair_claim(started["pair_id"], secret)["token"]
+    """A second tablet, paired and activated: its bearer."""
+    return activate_in_process(state, pair_in_process(state))
 
 
 class TimedLockStore(LockStore):
@@ -88,7 +87,7 @@ class GrantStateCase(unittest.TestCase):
         self.clock = SteppingClock()
         self.elapsed = Clock(1000.0)
         self.store = TimedLockStore(self.config.lock_file)
-        self.state = HubState(self.store, now=self.clock, elapsed=self.elapsed, token_bytes=secrets.token_bytes)
+        self.state = HubState(self.store, token_store=TokenStore(self.config.token_file), now=self.clock, elapsed=self.elapsed, token_bytes=secrets.token_bytes)
         self.state.set_enrollment({SESSION_A: "pi", SESSION_B: "pi"})
         self.state.set_sends_enabled(True)
         self.state.set_voice_enabled(True)
@@ -139,29 +138,21 @@ class GrantTest(GrantStateCase):
         self.state.revoke(self.state.status()["tokens"][0]["token_id"])
         self.assertTrue(self.grant(token=second))
 
-    def test_a_token_left_out_of_the_one_page_rule_stays_gone_when_the_wall_clock_steps_back(self):
-        self.wait(60)
+    def test_a_second_token_counts_against_the_one_page_rule_however_far_the_clock_moves(self):
         second = new_token(self.state)
-        # The first token has just expired and housekeeping hasn't run.
-        self.clock.advance(TOKEN_TTL_SECONDS - 60 + 1)
-        grant = self.grant(token=second)
-        self.clock.advance(-2)
-        self.assertFalse(self.state.authenticate(self.token))
-        self.assertEqual(len(self.state.status()["tokens"]), 1)
-        self.refused(401, "unauthorized", self.state.beat_grant, self.token, grant)
-        self.assertEqual(self.state.beat_grant(second, grant)["grant"], grant)
+        # Tokens never expire, so years on, and with the clock stepped back, both still count.
+        self.wait(10 * 365 * 24 * 3600)
+        self.refused(409, ANOTHER_PAGE, self.grant)
+        self.clock.advance(-3600)
+        self.refused(409, ANOTHER_PAGE, self.grant, token=second)
+        self.assertEqual(len(self.state.status()["tokens"]), 2)
 
-    def test_a_requester_whose_token_expires_during_its_grant_request_is_refused(self):
-        self.wait(60)
-        second = new_token(self.state)
-        # One second left on the first token when its request is authorized;
-        # expired by the clock's next reading, when tokens are pruned.
-        self.clock.advance(TOKEN_TTL_SECONDS - 60 - 1)
-        self.clock.step_after(1, 2)
-        self.refused(401, "unauthorized", self.grant)
-        self.assertEqual(len(self.state.status()["tokens"]), 1)
-        grant = self.grant(token=second)
-        self.assertEqual(self.state.beat_grant(second, grant)["grant"], grant)
+    def test_a_new_page_load_of_the_granted_token_ends_the_grant(self):
+        grant = self.grant()
+        newer = activate_in_process(self.state, raw_token_for(self.state))
+        self.refused(412, "stale page", self.state.beat_grant, self.token, grant)
+        self.refused(409, GRANT_NOT_CURRENT, self.state.beat_grant, newer, grant)
+        self.assertIsNone(self.state.status()["conversation"])
 
     def test_beats_renew_and_an_expired_grant_is_never_revived(self):
         grant = self.grant()
@@ -228,7 +219,7 @@ class GrantTest(GrantStateCase):
         self.refused(409, TARGET_CHANGED, self.state.beat_grant, self.token, grant)
         self.refused(409, GRANT_NOT_CURRENT, self.state.beat_grant, self.token, grant)
 
-    def test_revoke_and_token_expiry_end_the_grant(self):
+    def test_revoke_ends_the_grant(self):
         grant = self.grant()
         self.state.revoke()
         self.refused(401, "unauthorized", self.state.beat_grant, self.token, grant)
@@ -410,7 +401,8 @@ class VoiceSendTest(GrantStateCase):
 
     def test_after_a_hub_restart_that_lock_is_an_earlier_run_s_and_gets_the_process_check(self):
         lock = self.refuse_after_the_lock_write(self.voice_send(self.grant()))
-        restarted = HubState(LockStore(self.config.lock_file), now=self.clock, elapsed=self.elapsed,
+        restarted = HubState(LockStore(self.config.lock_file), token_store=TokenStore(self.config.token_file),
+                             now=self.clock, elapsed=self.elapsed,
                              token_bytes=secrets.token_bytes)
         self.assertEqual([(saved["lock_id"], saved["earlier_run"]) for saved in restarted.status()["locks"]],
                          [(lock["lock_id"], True)])

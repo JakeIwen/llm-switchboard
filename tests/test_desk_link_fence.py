@@ -226,6 +226,8 @@ class FenceOnlineTest(FenceCase):
         self.assertEqual(list(self.hub.state._locks), [lock.lock_id])
 
     def test_link_fence_after_replace_then_dir_fsync_failure(self):
+        # Paired first: the token file's write goes through the same fsync.
+        self.assertTrue(self.token)
         calls = []
         original = durable_write._fsync_dir
 

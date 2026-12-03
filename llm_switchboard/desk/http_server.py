@@ -6,15 +6,17 @@ There is no plain-HTTP mode: a missing cert or a key readable by anyone but
 its owner stops the hub from starting.
 
 Every request needs the exact Host; POSTs also need the exact Origin, a JSON
-content type and a body of at most 16 KiB; `/desk/api/*` needs the bearer
-token, which the hub checks again together with the mutation, after the
-body is read. No CORS header is ever sent. The handshake runs in the
+content type and a body of at most 16 KiB; `/desk/api/*` needs a credential
+(`Credential`), checked before the body is read and again by the hub
+together with the mutation: the bare stored token for `activation` and
+`activate` only, the page's bearer `<token>.<activation>` everywhere else. No CORS header is ever sent. The handshake runs in the
 connection's own thread, so a slow client can't stall the accept loop, and
 concurrent connections are capped.
 """
 
 from dataclasses import replace
 import contextlib
+from enum import Enum
 import json
 import logging
 import os
@@ -71,21 +73,35 @@ STATIC_ROUTES = {
     "/desk/text_rule_cases.json": (DESK_DIR / "text_rule_cases.json", _JSON),
 }
 
-# POST path -> (hub method, needs the bearer token).
+class Credential(Enum):
+    """What a route needs in `Authorization: Bearer ...`."""
+    NONE = "none"
+    # The stored token alone: it can only activate a page load.
+    TOKEN = "token"
+    # `<token>.<activation>`: 401 for an unknown token, 412 for a replaced page.
+    BEARER = "bearer"
+
+
+# The hub method that checks each credential kind before the body is read.
+_CREDENTIAL_CHECKS = {Credential.TOKEN: "check_token", Credential.BEARER: "check_bearer"}
+
+# POST path -> (hub method, the credential it needs).
 POST_ROUTES = {
-    "/desk/pair/start": ("pair_start", False),
-    "/desk/pair/claim": ("pair_claim", False),
-    "/desk/api/ticket": ("ticket", True),
-    "/desk/api/send": ("send", True),
-    "/desk/api/clear": ("clear", True),
-    "/desk/api/enroll": ("enroll", True),
-    "/desk/api/unenroll": ("unenroll", True),
-    "/desk/api/enroll-host": ("enroll_host", True),
-    "/desk/api/unenroll-host": ("unenroll_host", True),
-    "/desk/api/startup/ack": ("startup_ack", True),
-    "/desk/api/conversation": ("conversation", True),
-    "/desk/api/conversation/beat": ("conversation_beat", True),
-    "/desk/api/conversation/end": ("conversation_end", True),
+    "/desk/pair/start": ("pair_start", Credential.NONE),
+    "/desk/pair/claim": ("pair_claim", Credential.NONE),
+    "/desk/api/activation": ("activation", Credential.TOKEN),
+    "/desk/api/activate": ("activate", Credential.TOKEN),
+    "/desk/api/ticket": ("ticket", Credential.BEARER),
+    "/desk/api/send": ("send", Credential.BEARER),
+    "/desk/api/clear": ("clear", Credential.BEARER),
+    "/desk/api/enroll": ("enroll", Credential.BEARER),
+    "/desk/api/unenroll": ("unenroll", Credential.BEARER),
+    "/desk/api/enroll-host": ("enroll_host", Credential.BEARER),
+    "/desk/api/unenroll-host": ("unenroll_host", Credential.BEARER),
+    "/desk/api/startup/ack": ("startup_ack", Credential.BEARER),
+    "/desk/api/conversation": ("conversation", Credential.BEARER),
+    "/desk/api/conversation/beat": ("conversation_beat", Credential.BEARER),
+    "/desk/api/conversation/end": ("conversation_end", Credential.BEARER),
 }
 STATE_PATH = "/desk/api/state"
 STARTUP_PATH = "/desk/api/startup"
@@ -158,8 +174,8 @@ class _TlsThreadingServer(ThreadingHTTPServer):
 
 
 class DeskHttpServer:
-    """`api` is the hub: authenticate, state_view, wait_for_change, startup_view and the
-    POST_ROUTES methods (each takes the parsed body and may raise DeskError)."""
+    """`api` is the hub: check_token, check_bearer, state_view, wait_for_change, startup_view
+    and the POST_ROUTES methods (each takes the parsed body and may raise DeskError)."""
 
     def __init__(self, config: DeskConfig, api, max_connections: int = MAX_HTTP_CONNECTIONS,
                  long_poll_seconds: float = LONG_POLL_SECONDS):
@@ -240,14 +256,13 @@ class _DeskHandler(BaseHTTPRequestHandler):
         if len(values) != 1 or values[0] != expected:
             raise DeskError(403, refusal)
 
-    def _token(self) -> str:
+    def _credential(self, kind: Credential) -> str:
         values = self.headers.get_all("Authorization") or []
         if len(values) != 1 or not values[0].startswith("Bearer "):
             raise DeskError(401, Refusal.UNAUTHORIZED)
-        token = values[0][len("Bearer "):]
-        if not self.desk.api.authenticate(token):
-            raise DeskError(401, Refusal.UNAUTHORIZED)
-        return token
+        credential = values[0][len("Bearer "):]
+        getattr(self.desk.api, _CREDENTIAL_CHECKS[kind])(credential)
+        return credential
 
     def _get(self, path: str) -> None:
         if path in STATIC_ROUTES:
@@ -258,26 +273,25 @@ class _DeskHandler(BaseHTTPRequestHandler):
         elif path == STATE_PATH:
             self._state()
         elif path == STARTUP_PATH:
-            token = self._token()
-            self._json(200, self.desk.api.startup_view(token))
+            bearer = self._credential(Credential.BEARER)
+            self._json(200, self.desk.api.startup_view(bearer))
         else:
             raise DeskError(404, Refusal.NOT_FOUND)
 
     def _state(self) -> None:
-        token = self._token()
+        bearer = self._credential(Credential.BEARER)
         query = parse_qs(self.path.partition("?")[2], keep_blank_values=True)
         after = query.get("after")
         if after is not None:
             if len(after) != 1 or not after[0].isdigit() or len(after[0]) > 18:
                 raise DeskError(400, Refusal.BAD_AFTER)
-            if not self.desk.api.wait_for_change(int(after[0]), token, self.desk.long_poll_seconds):
-                raise DeskError(401, Refusal.UNAUTHORIZED)
-        self._json(200, self.desk.api.state_view())
+            self.desk.api.wait_for_change(int(after[0]), bearer, self.desk.long_poll_seconds)
+        self._json(200, self.desk.api.state_view(bearer))
 
     def _post(self, path: str) -> None:
         if path not in POST_ROUTES:
             raise DeskError(404, Refusal.NOT_FOUND)
-        method, protected = POST_ROUTES[path]
+        method, kind = POST_ROUTES[path]
         self._check_single("Origin", self.desk.config.origin, Refusal.WRONG_ORIGIN)
         if len(self.headers.get_all("Content-Type") or []) != 1 or \
                 self.headers.get_content_type() != "application/json":
@@ -290,7 +304,7 @@ class _DeskHandler(BaseHTTPRequestHandler):
         length = int(lengths[0])
         if length > MAX_BODY_BYTES:
             raise DeskError(413, Refusal.BODY_TOO_LARGE)
-        token = self._token() if protected else None
+        credential = None if kind is Credential.NONE else self._credential(kind)
         raw = self.rfile.read(length)
         self._body_read = True
         if len(raw) != length:
@@ -302,7 +316,7 @@ class _DeskHandler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             raise DeskError(400, Refusal.BAD_JSON)
         handler = getattr(self.desk.api, method)
-        self._json(200, handler(body, token) if protected else handler(body))
+        self._json(200, handler(body) if credential is None else handler(body, credential))
 
     def _drain_unread_body(self) -> None:
         """Read (and drop) a refused POST's body before answering: closing

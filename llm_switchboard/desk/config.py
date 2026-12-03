@@ -105,6 +105,12 @@ class DeskConfig:
         return self.config_dir / "desk-settings.json"
 
     @property
+    def token_file(self) -> Path:
+        """Pi: the paired tablets' token hashes (token_store.py), beside
+        `run/hub.lock` so an offline revoke edits the file its lock guards."""
+        return self.config_dir / "tokens.json"
+
+    @property
     def mcp_config(self) -> Path:
         """Pinned: the hub requires claude's command line to carry
         `--mcp-config <this path>` before it trusts a channel child."""

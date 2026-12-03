@@ -558,6 +558,45 @@ class RefusalTest(StartupCase):
         wait_until(lambda: launch.typed() == b"\r")
         self.assertEqual(self.ack(SESSION_A, digest, token=token)[0], 401)
 
+    def test_a_newer_page_load_before_the_checks_finish_is_412_with_no_enter(self):
+        launch = self.launch()
+        digest = self.digest_for(launch)
+        stored = self.pair_raw()
+        token = self.activate(stored)
+        self.tmux.before_capture = [lambda: self.activate(stored)]
+        self.assertEqual(self.ack(SESSION_A, digest, token=token), (412, {"error": "stale page"}))
+        self.assertEqual(launch.typed(), b"")
+        self.assertEqual(self.tmux.sent, [])
+
+    def test_an_admitted_acknowledgement_still_holds_a_targeted_revoke_after_a_newer_page_load(self):
+        launch = self.launch()
+        digest = self.digest_for(launch)
+        def token_ids():
+            return {t["token_id"] for t in self.hub.state.status()["tokens"]}
+        # The view above paired a tablet of its own: revoke only the one this test pairs.
+        before = token_ids()
+        stored = self.pair_raw()
+        token = self.activate(stored)
+        (token_id,) = token_ids() - before
+        returned = {}
+
+        def revoke():
+            response = operator_request(self.config.operator_socket, OperatorOp.REVOKE, token_id=token_id)
+            returned.update(ok=response["ok"], keys_when_returned=len(self.tmux.sent))
+        revoker = threading.Thread(target=revoke, daemon=True)
+
+        def reload_then_revoke_during_final_capture():
+            # Admitted already: the newer page load doesn't release the revoke's wait.
+            self.activate(stored)
+            revoker.start()
+            wait_until(lambda: token_id not in token_ids())
+            time.sleep(0.2)
+            self.assertNotIn("ok", returned)
+        self.tmux.before_capture = [lambda: None, reload_then_revoke_during_final_capture]
+        self.assertEqual(self.ack(SESSION_A, digest, token=token), (200, {"session_id": SESSION_A, "sent": True}))
+        revoker.join(timeout=15)
+        self.assertEqual((returned["ok"], returned["keys_when_returned"]), (True, 1))
+
     def redraw_wide(self, launch):
         os.kill(launch.program_pid(), signal.SIGUSR2)
         wait_until(lambda: "─" * 130 in self.tmux.capture(launch.pane_id))

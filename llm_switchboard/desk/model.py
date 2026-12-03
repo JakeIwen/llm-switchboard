@@ -65,11 +65,14 @@ MAX_PAIR_SECRET_LENGTH = 256
 # Crockford base32: no I, L, O or U, so a code read aloud is unambiguous.
 CROCKFORD_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
-# Tokens.
+# Tokens. A pairing lasts until `desk revoke`: tokens never expire.
 TOKEN_BYTES = 32
-TOKEN_TTL_SECONDS = 7 * 24 * 3600
 MAX_TOKENS = 4
 TOKEN_ID_LENGTH = 8
+# Each page load's activation of its token (pairing_tokens.py), in memory only.
+ACTIVATION_BYTES = 16
+# tokens.json: MAX_TOKENS hashes and times are well under 1 KiB.
+MAX_TOKEN_FILE_BYTES = 4096
 
 # Runtime cadence and HTTP bounds.
 RECHECK_SECONDS = 5
@@ -213,6 +216,11 @@ class LockStoreError(Exception):
     shown as the hub's lock_store_error. Every send is refused while it holds."""
 
 
+class TokenStoreError(Exception):
+    """The token file can't be read, fails validation, or can't be written;
+    args[0] is a short reason, shown as `desk status`'s token_store_error."""
+
+
 class DeskError(Exception):
     """A refusal with the HTTP status it maps to; `reason` goes back as
     `{"error": reason}` and into logs (never prompt or reply text)."""
@@ -278,8 +286,10 @@ class Request:
     text: str
     created: float
     ticket_hash: str
-    # The bearer token that sent it, rechecked at handoff (revocation wins).
+    # The token that sent it and the page activation it was admitted under,
+    # both rechecked at handoff (revocation and a newer page load win).
     token_hash: str = ""
+    activation: str = ""
     state: RequestState = RequestState.PENDING
     lock_id: str | None = None
     # When it left the outstanding states; history ages out from here.
@@ -345,16 +355,18 @@ class Pairing:
 
 @dataclass(frozen=True)
 class Revoked:
-    """What `HubState.revoke` did: how many tokens it deleted, and whether
-    every acknowledgement running on a revoked token had finished (False:
-    the wait ran out, so an Enter may still follow)."""
+    """What `HubState.revoke` did: how many tokens it deleted; whether every
+    acknowledgement running on a revoked token had finished (False: the wait
+    ran out, so an Enter may still follow); and whether the token file was
+    written (False: a revoked token may return at the next hub restart)."""
     count: int
     settled: bool
+    stored: bool = True
 
 
 @dataclass(frozen=True)
 class Token:
     token_id: str
     token_hash: str
-    created: float
-    expires_at: float
+    # Unix seconds when it was paired; tokens.json keeps it as an int.
+    created: int

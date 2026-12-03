@@ -5,7 +5,8 @@ clock, for timestamps and expiries), `elapsed()` (a clock no wall-clock
 correction moves, for the conversation grant's lease) and `token_bytes(n)`
 are injected, and the lock store is a collaborator with
 `load()`, `add(lock)` (fsynced before it returns, raises `LockStoreError`)
-and `remove(lock_id)`. One re-entrant mutex guards everything; a condition
+and `remove(lock_id)`; the token store one with `load()` and `write(tokens)`
+(raising `TokenStoreError`), read once here. One re-entrant mutex guards everything; a condition
 on it plus the `version` counter lets long-polls sleep until something
 visible changes.
 
@@ -65,7 +66,7 @@ def _is_int(value) -> bool:
 
 
 class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
-    def __init__(self, lock_store, *, now: Callable[[], float], elapsed: Callable[[], float],
+    def __init__(self, lock_store, *, token_store, now: Callable[[], float], elapsed: Callable[[], float],
                  token_bytes: Callable[[int], bytes], epoch: str | None = None):
         # Re-entrant so `authorized()` can hold it around a method that takes it too.
         self._mutex = threading.RLock()
@@ -88,6 +89,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
         self._pairings: dict[str, Pairing] = {}
         self._pair_starts: deque[float] = deque()
         self._tokens: dict[str, Token] = {}
+        self._load_tokens(token_store)
         # Token hash -> acknowledgements authorized with it and still running,
         # kept apart from `_tokens` so they outlive the token's deletion.
         self._tokens_in_use: dict[str, int] = {}
@@ -243,10 +245,8 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
         remembers which token sent it, and how it was confirmed (`confirm`
         omitted is a tap, null is refused; a voice send names its `grant`,
         desk/grants.py)."""
-        token_hash = self.token_hash(token)
         with self._mutex:
-            if not self._token_valid(token_hash):
-                raise DeskError(401, Refusal.UNAUTHORIZED)
+            token_hash = self._resolve(token)
             if not self._sends_enabled:
                 raise DeskError(403, Refusal.SENDS_OFF)
             if self._store_error():
@@ -270,7 +270,8 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
                 request_id=f"{self.epoch}.{self._token_bytes(REQUEST_ID_RANDOM_BYTES).hex()}",
                 session_id=record.session_id, generation=record.generation,
                 conn_id=registration.conn_id, text=text, created=self._now(),
-                ticket_hash=record.ticket_hash, token_hash=token_hash, confirm=mode, grant_id=grant_id,
+                ticket_hash=record.ticket_hash, token_hash=token_hash, activation=token.partition(".")[2],
+                confirm=mode, grant_id=grant_id,
                 host=registration.host)
             self._requests[request.request_id] = request
             self._bump()
@@ -360,6 +361,8 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
     def _check_handoff(self, request: Request) -> None:
         if not self._token_valid(request.token_hash):
             raise DeskError(401, Refusal.UNAUTHORIZED)
+        if not self._activation_current(request.token_hash, request.activation):
+            raise DeskError(412, Refusal.STALE_PAGE)
         self._check_routing(request.session_id, sending=True)
         current = self._registrations.get(request.conn_id)
         others = self._registrations_for(request.session_id)
@@ -525,15 +528,19 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
         with self._mutex:
             return self._target_ids()
 
-    def wait_for_change(self, after, token, timeout: float) -> bool:
-        """Sleep until the version differs from `after`, the token stops being
-        valid, the hub closes, or `timeout` passes. Returns whether the token
-        is still valid."""
-        token_hash = self.token_hash(token)
+    def wait_for_change(self, after, bearer, timeout: float) -> None:
+        """Sleep until the version differs from `after`, the bearer stops being
+        current (a revoke, a newer page load), the hub closes, or `timeout`
+        passes; then raise the bearer's refusal (`resolve_bearer`) if it has one."""
+        def stale() -> bool:
+            try:
+                self._resolve(bearer)
+            except DeskError:
+                return True
+            return False
         with self._changed:
-            self._changed.wait_for(lambda: self._closed or self._version != after
-                                   or not self._token_valid(token_hash), timeout)
-            return self._token_valid(token_hash)
+            self._changed.wait_for(lambda: self._closed or self._version != after or stale(), timeout)
+            self._resolve(bearer)
 
     def expire(self) -> None:
         """Housekeeping from the hub's recheck loop."""
@@ -543,8 +550,6 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
             self._prune_pairings(now)
             if self._prune_history(now):
                 self._bump()
-            if self._prune_tokens(now):
-                self._changed.notify_all()
             locked_requests = {lock.request_id for lock in self._locks.values()}
             self._writer_done &= locked_requests
 
@@ -559,9 +564,12 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
         return self._enrollment_ids() | {r.session_id for r in self._registrations.values()} \
             | {lock.session_id for lock in self._locks.values()}
 
-    def snapshot(self) -> dict:
-        """The state API body."""
+    def snapshot(self, bearer=None) -> dict:
+        """The state API body; with `bearer`, checked in the same hold that
+        copies it, so a replaced page gets its refusal, never a snapshot."""
         with self._mutex:
+            if bearer is not None:
+                self._resolve(bearer)
             targets = [self._target(session_id) for session_id in sorted(self._target_ids())]
             requests = [self._request_view(r) for r in reversed(self._requests.values())]
             return {"version": self._version, "epoch": self.epoch, "sends_enabled": self._sends_enabled,
@@ -611,9 +619,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
                      "state": self._target(r.session_id)["registration"]}
                     for r in sorted(self._registrations.values(), key=lambda r: r.generation)],
                 "locks": [self._lock_status(lock) for lock in sorted(self._locks.values(), key=lambda lock: lock.since)],
-                "tokens": [{"token_id": t.token_id, "expires_at": t.expires_at}
-                           for t in sorted(self._tokens.values(), key=lambda t: t.created)
-                           if now < t.expires_at],
+                **self._token_status(),
                 "pending_pairings": len(self._pairings),
                 **self._conversation_status(),
                 **self._link_fields(),

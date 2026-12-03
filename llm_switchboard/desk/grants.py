@@ -10,9 +10,11 @@ correction can neither extend nor cut a lease; an expired grant is never
 revived. At most one exists:
 a new grant replaces the old one, so a delayed end or beat naming the old id
 touches nothing. Beat, end, `begin_send` and `hand_off` all require the exact
-current, unexpired grant for that token (and, for a send, that target). A
-revoked, expired or evicted token ends its grant, since every check asks
-whether the grant's token is still valid. While a grant is live, pairing
+current, unexpired grant for that token (and, for a send, that target),
+asked through the page's current activation. A revoked token ends its
+grant, since every check asks whether the grant's token is still paired,
+and a newer page load of that token ends it too (`activate`). While a grant
+is live, pairing
 claims are refused. Grants live in memory and die with the epoch.
 
 This is a mixin of `HubState`: every method here runs under the state's
@@ -91,11 +93,9 @@ class ConversationGrants:
             raise DeskError(409, Refusal.GRANT_NOT_CURRENT)
         return grant
 
-    def _authorized_hash(self, token) -> str:
-        token_hash = self.token_hash(token)
-        if not self._token_valid(token_hash):
-            raise DeskError(401, Refusal.UNAUTHORIZED)
-        return token_hash
+    def _authorized_hash(self, bearer) -> str:
+        """The bearer's token, current now (pairing_tokens.py): a replaced page can't act."""
+        return self._resolve(bearer)
 
     def grant_conversation(self, token, session_id, generation, epoch) -> dict:
         if not isinstance(session_id, str) or not is_session_id(session_id):
@@ -106,16 +106,7 @@ class ConversationGrants:
             token_hash = self._authorized_hash(token)
             if epoch != self.epoch:
                 raise DeskError(409, Refusal.STALE_EPOCH)
-            # Expired tokens are deleted, as housekeeping does, before the
-            # count: one merely left out of it would become valid again if
-            # the wall clock stepped back, and a second page would hold a
-            # token during this grant.
-            if self._prune_tokens(self._now()):
-                self._changed.notify_all()
-            # The prune reads the clock again: the requester's own token may
-            # have expired since it was authorized, leaving another as the one.
-            if token_hash not in self._tokens:
-                raise DeskError(401, Refusal.UNAUTHORIZED)
+            # Tokens never expire, so the count changes only by a claim or a revoke.
             if len(self._tokens) != 1:
                 raise DeskError(409, Refusal.ANOTHER_PAGE)
             if not self._voice_enabled:

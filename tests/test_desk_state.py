@@ -7,15 +7,17 @@ import secrets
 import unittest
 
 from desk_fixtures import (
+    activate_in_process, raw_token_for,
     SESSION_A, SESSION_B, Clock, FakeIdentity, desk_config, make_home, request_id, token_for,
 )
 
 from llm_switchboard.desk.hub_state import CHANNEL_STILL_RUNNING, CHANNEL_UNVERIFIABLE, HubState
+from llm_switchboard.desk.token_store import TokenStore
 from llm_switchboard.desk.locks import LockStore
 from llm_switchboard.desk.model import (
     MAX_LOCKS, MAX_PAIR_SECRET_FAILURES, MAX_REGISTRATIONS, MAX_REPLY_RING_BYTES, MAX_REQUEST_AGE_SECONDS,
     MAX_REQUESTS, MAX_TICKETS,
-    MAX_TOKENS, PAIR_TTL_SECONDS, TICKET_TTL_SECONDS, TOKEN_TTL_SECONDS, ChannelProcess, DeskError, Lock,
+    MAX_TOKENS, PAIR_TTL_SECONDS, TICKET_TTL_SECONDS, ChannelProcess, DeskError, Lock,
     LockStoreError, Revoked,
 )
 from llm_switchboard.desk.protocol import DELIVERY_SUFFIX, MAX_REPLY_TEXT_BYTES
@@ -59,7 +61,8 @@ class StateCase(unittest.TestCase):
         self.state = self.new_state()
 
     def new_state(self, store=None) -> HubState:
-        state = HubState(store or LockStore(self.config.lock_file), now=self.clock, elapsed=self.clock, token_bytes=secrets.token_bytes)
+        state = HubState(store or LockStore(self.config.lock_file), token_store=TokenStore(self.config.token_file),
+                         now=self.clock, elapsed=self.clock, token_bytes=secrets.token_bytes)
         state.set_enrollment({SESSION_A: "pi", SESSION_B: "pi"})
         state.set_sends_enabled(True)
         return state
@@ -241,6 +244,8 @@ class HandoffTest(StateCase):
             (lambda: self.state.set_sends_enabled(False), (403, "sends off")),
             (lambda: self.state.set_enrollment({SESSION_B: "pi"}), (409, "not enrolled")),
             (lambda: self.state.revoke(), (401, "unauthorized")),
+            # A newer page load of the same token replaced the sender's activation.
+            (lambda: activate_in_process(self.state, raw_token_for(self.state)), (412, "stale page")),
         ]
         for change, refusal in changes:
             with self.subTest(refusal=refusal):
@@ -516,8 +521,8 @@ class PairingTest(StateCase):
         self.assertRefused(409, "not confirmed", self.state.pair_claim, started["pair_id"], secret)
         self.state.pair_confirm(started["code"].lower())
         claimed = self.state.pair_claim(started["pair_id"], secret)
-        self.assertTrue(self.state.authenticate(claimed["token"]))
-        self.assertEqual(claimed["expires_at"], self.clock.now + TOKEN_TTL_SECONDS)
+        self.assertEqual(set(claimed), {"token"})
+        self.assertTrue(self.state.authenticate(activate_in_process(self.state, claimed["token"])))
         self.assertRefused(404, "no such pairing", self.state.pair_claim, started["pair_id"], secret)
         self.assertNotIn(claimed["token"], json.dumps(self.state.status()))
 
@@ -542,6 +547,7 @@ class PairingTest(StateCase):
             secret, started = self.start()
             self.state.pair_confirm(started["code"])
             self.state.pair_claim(started["pair_id"], secret)
+            self.state.revoke()  # under the cap
         self.assertRefused(429, "too many pairing attempts", self.start)
         self.clock.advance(60)
         self.assertTrue(self.start()[1]["pair_id"])
@@ -558,25 +564,34 @@ class TokenTest(StateCase):
         self.state.pair_confirm(started["code"])
         return self.state.pair_claim(started["pair_id"], secret)["token"]
 
-    def test_tokens_expire(self):
+    def test_tokens_never_expire(self):
         token = self.token()
-        self.clock.advance(TOKEN_TTL_SECONDS)
-        self.assertFalse(self.state.authenticate(token))
+        bearer = activate_in_process(self.state, token)
+        self.clock.advance(10 * 365 * 24 * 3600)
+        self.state.expire()
+        self.assertTrue(self.state.authenticate(bearer))
+        # Nor in a later hub run over the same files, with the clock years on.
+        later = self.new_state()
+        self.assertTrue(later.authenticate(activate_in_process(later, token)))
 
-    def test_a_fifth_token_drops_the_oldest_and_revoke_drops_one_or_all(self):
+    def test_at_the_cap_nothing_is_evicted_and_revoke_drops_one_or_all(self):
         tokens = []
-        for _ in range(MAX_TOKENS + 1):
-            tokens.append(self.token())
+        for _ in range(MAX_TOKENS):
+            tokens.append(activate_in_process(self.state, self.token()))
             self.clock.advance(61)
-        self.assertFalse(self.state.authenticate(tokens[0]))
-        self.assertTrue(all(self.state.authenticate(t) for t in tokens[1:]))
+        secret = secrets.token_hex(32)
+        started = self.state.pair_start(hashlib.sha256(secret.encode()).hexdigest())
+        self.assertRefused(409, "4 tablets are already paired; revoke one first", self.state.pair_confirm,
+                           started["code"])
+        self.assertRefused(409, "not confirmed", self.state.pair_claim, started["pair_id"], secret)
+        self.assertTrue(all(self.state.authenticate(t) for t in tokens))
         ids = [t["token_id"] for t in self.state.status()["tokens"]]
         self.assertEqual(len(ids), MAX_TOKENS)
-        self.assertEqual(self.state.revoke(ids[0]), Revoked(1, settled=True))
-        self.assertFalse(self.state.authenticate(tokens[1]))
-        self.assertEqual(self.state.revoke(), Revoked(MAX_TOKENS - 1, settled=True))
+        self.assertEqual(self.state.revoke(ids[0]), Revoked(1, settled=True, stored=True))
+        self.assertFalse(self.state.authenticate(tokens[0]))
+        self.assertTrue(self.state.authenticate(tokens[1]))
+        self.assertEqual(self.state.revoke(), Revoked(MAX_TOKENS - 1, settled=True, stored=True))
         self.assertFalse(any(self.state.authenticate(t) for t in tokens))
-
 
 if __name__ == "__main__":
     unittest.main()

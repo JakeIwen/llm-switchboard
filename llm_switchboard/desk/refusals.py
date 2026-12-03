@@ -66,6 +66,9 @@ class Refusal(StrEnum):
     # An unexpected exception, which can come after the channel write.
     INTERNAL_ERROR = "internal error"
     UNAUTHORIZED = "unauthorized", _NOT_SENT
+    # A paired token whose page activation is missing or was replaced by a
+    # newer page load or a hub restart (412, used for nothing else).
+    STALE_PAGE = "stale page", _NOT_SENT
     BAD_AFTER = "bad after"
 
     # -- tickets and sends -------------------------------------------------
@@ -161,11 +164,21 @@ class Refusal(StrEnum):
     BAD_PAIR_CLAIM = "bad pair_id or secret"
     WRONG_SECRET = "wrong secret"
     NOT_CONFIRMED = "not confirmed"
+    # `prior` no longer the token's present count: a newer page load activated.
+    ACTIVATION_RACED = "activation raced"
+    # The token file could not be read at hub start: who is paired is unknown.
+    TOKEN_STORE_UNREADABLE = "token store unreadable"
+    # A new pairing could not be written; the confirmed pairing stays claimable.
+    TOKEN_STORE_ERROR = "token store error"
+    # Nothing is evicted at the cap; the count is model.MAX_TOKENS.
+    TABLETS_FULL = "4 tablets are already paired; revoke one first"
 
     # -- the operator socket -------------------------------------------------
     UNKNOWN_OP = "unknown op"
     BAD_TOKEN_ID = "bad token_id"
     REVOKE_IN_PROGRESS = "revoked for new requests; an acknowledgement is still in progress"
+    REVOKE_NOT_STORED = ("revoked for this run; the token file could not be written, so a revoked token may "
+                         "return at the next hub restart")
     BAD_ENABLED = "enabled must be true or false"
 
 # The send refusals that prove nothing was handed off;

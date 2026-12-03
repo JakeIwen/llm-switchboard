@@ -8,7 +8,7 @@
   // 5xx, an unrecognised body) leaves the outcome open.
   var REFUSALS = [
     "sends off", "busy", "bad ticket", "stale epoch", "stale generation", "unknown ticket",
-    "ticket expired", "not registered", "ambiguous",
+    "ticket expired", "not registered", "ambiguous", "stale page",
     "target changed; not sent", "too many outstanding requests",
     // text_rule.py reasons
     "empty", "too long", "invalid character", "leading or trailing whitespace",

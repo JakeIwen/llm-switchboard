@@ -51,14 +51,32 @@ _cert_lock = threading.Lock()
 _state_tokens: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
 
+def pair_in_process(state) -> str:
+    """A new raw tablet token, paired with this HubState the way the tablet pairs."""
+    secret = secrets.token_hex(32)
+    started = state.pair_start(hashlib.sha256(secret.encode()).hexdigest())
+    state.pair_confirm(started["code"])
+    return state.pair_claim(started["pair_id"], secret)["token"]
+
+
+def activate_in_process(state, token: str) -> str:
+    """The bearer (`<token>.<activation>`) of a new page load of `token`."""
+    prior = state.activation(token)["prior"]
+    return f"{token}.{state.activate(token, True, prior)['activation']}"
+
+
 def token_for(state) -> str:
-    """A tablet token paired in-process with this HubState, made once per state."""
+    """The bearer of a tablet paired and activated in-process with this
+    HubState, made once per state; `raw_token_for` gives its stored token."""
     if state not in _state_tokens:
-        secret = secrets.token_hex(32)
-        started = state.pair_start(hashlib.sha256(secret.encode()).hexdigest())
-        state.pair_confirm(started["code"])
-        _state_tokens[state] = state.pair_claim(started["pair_id"], secret)["token"]
-    return _state_tokens[state]
+        token = pair_in_process(state)
+        _state_tokens[state] = (token, activate_in_process(state, token))
+    return _state_tokens[state][1]
+
+
+def raw_token_for(state) -> str:
+    token_for(state)
+    return _state_tokens[state][0]
 
 
 def request_id(n: int, epoch: str = "e" * 32) -> str:
@@ -295,6 +313,20 @@ class HubCase(unittest.TestCase):
         return response.status, headers_seen, payload
 
     def pair(self) -> str:
+        """A new tablet paired and activated over HTTPS: its bearer."""
+        return self.activate(self.pair_raw())
+
+    def activate(self, token: str) -> str:
+        """A page load of the stored `token` through both real routes: its bearer."""
+        status, _, read = self.call("POST", "/desk/api/activation", {}, token=token)
+        self.assertEqual(status, 200, read)
+        status, _, activated = self.call("POST", "/desk/api/activate",
+                                         {"build": self.hub.http.page_build, "prior": read["prior"]}, token=token)
+        self.assertEqual(status, 200, activated)
+        return f"{token}.{activated['activation']}"
+
+    def pair_raw(self) -> str:
+        """A new tablet paired over HTTPS: the stored token the claim answers."""
         import hashlib
         import secrets
         from llm_switchboard.desk.operator import OperatorOp, operator_request
