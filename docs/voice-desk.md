@@ -52,7 +52,7 @@ conversation mode has not been qualified for driving.
 | `launcher.py`, `supervisor.py` | runtime | Start a kept Pi session through `claudepd`, adding desk flags only if enrolled at launch |
 | `screen.py`, `supervisor_state.py` | rules | Identify the complete development-channel dialog and its selected option, and report `startup_blocked` without restarting the session |
 | `tmux.py` | adapter | `Tmux.panes()` (pane id, pid, copy mode, by `@car_session`; raises when tmux fails rather than reading as no panes), `capture(..., check=True)`, and `send_enter_if(pane_id, PaneGuard)`, the server-side guarded Enter the acknowledgement uses |
-| `desk/static/` | page | The tablet page: plain HTML/CSS/JS, no build step, Chrome 119. Scripts, in load order: `text_rule.js` (the text rule's mirror), `desk_logic.js` (the tap flow's pure decisions), `conversation_vocabulary.js` (conversation mode's vocabulary, declared once: phases, commands, cues, end reasons, limits, Start's blockers), `conversation_logic.js` (conversation mode's pure reducer, which re-exports that vocabulary, and `startBlocker`), `sound_tracker.js` (the page's own sound: every utterance it submitted until its end, error or the page's cancel, the guard's start, uncertain periods and the overdue watchdog), `conversation_answers.js` (what the hub's answers to a conversation's calls establish, for the controller), `conversation_timers.js` (the conversation's timers and its fetches' deadlines, each kept as the time it is due, and `heard()`, the one order every event from outside them is applied in: one that silences the page before any overdue timer, any other only after every limit already due has applied), `conversation_fetches.js` (the kinds of fetch a conversation can have and each one's own limit, the fetches in flight, one of each kind, which answer is still current, and the two answers an end still listens for), `conversation_recognition.js` (the conversation's speech recognizer, one at a time, its callbacks honored only while it is current), `conversation.js` (the conversation controller: every mic, sound and send effect, no DOM; `app.js` gives it every status line the hub sends, on any call, as it arrives (its `hubStatus()`, the gate), and every snapshot the page receives (its `snapshot(state, from)`, whichever call brought it)), `conversation_view.js` (the Start control and the overlay; renders only), `page_audio.js` (the tap flow's own sound: reply speech, Play and one-shot Dictate, deferring to the controller), `startup.js` (the startup-blocked view), `hub_api.js` (the page's one way to the hub: `app.js`'s `api`, through which every call goes), `app.js` (wiring and the tap flow). Node tests in `tests/js/` |
+| `desk/static/` | page | The tablet page: plain HTML/CSS/JS, no build step, Chrome 119. Scripts, in load order: `text_rule.js` (the text rule's mirror), `desk_logic.js` (the tap flow's pure decisions), `desk_hosts.js` (the words and rules for hosts, the Mac link and the enrollment lists), `conversation_vocabulary.js` (conversation mode's vocabulary, declared once: phases, commands, cues, end reasons, limits, Start's blockers), `conversation_logic.js` (conversation mode's pure reducer, which re-exports that vocabulary, and `startBlocker`), `sound_tracker.js` (the page's own sound: every utterance it submitted until its end, error or the page's cancel, the guard's start, uncertain periods and the overdue watchdog), `conversation_answers.js` (what the hub's answers to a conversation's calls establish, for the controller), `conversation_timers.js` (the conversation's timers and its fetches' deadlines, each kept as the time it is due, and `heard()`, the one order every event from outside them is applied in: one that silences the page before any overdue timer, any other only after every limit already due has applied), `conversation_fetches.js` (the kinds of fetch a conversation can have and each one's own limit, the fetches in flight, one of each kind, which answer is still current, and the two answers an end still listens for), `conversation_recognition.js` (the conversation's speech recognizer, one at a time, its callbacks honored only while it is current), `conversation.js` (the conversation controller: every mic, sound and send effect, no DOM; `app.js` gives it every status line the hub sends, on any call, as it arrives (its `hubStatus()`, the gate), and every snapshot the page receives (its `snapshot(state, from)`, whichever call brought it)), `conversation_view.js` (the Start control and the overlay; renders only), `page_audio.js` (the tap flow's own sound: reply speech, Play and one-shot Dictate, deferring to the controller), `startup.js` (the startup-blocked view), `link_view.js` (the Mac link's lines), `enroll_view.js` (Settings' enrollment: the lists, the Pi sessions that can be enrolled, the typed form), `hub_api.js` (the page's one way to the hub: `app.js`'s `api`, through which every call goes; after a 412 it sends nothing), `page_session.js` (the page's credential: the `desk-page` Web Lock, the stored token, pairing, each load's activation and the bearer, the pairing id), `page_retire.js` (a 412 retires the page: the one decision between a reload and the warning), `app.js` (wiring and the tap flow). Node tests in `tests/js/` |
 | `bin/desk-channel` | entry | Pinned channel server entry (`.venv/bin/python -I -B bin/desk-channel`) |
 | `bin/desk-adb-link` | entry | The USB reverse-forward loop for one tablet serial |
 | `systemd/llm-switchboard-desk.service`, `systemd/llm-switchboard-desk-adb.service` | unit | Hub and adb link user units (templated by `install.sh`) |
@@ -339,8 +339,9 @@ or process can't be checked, tmux didn't answer). A 401 always carries
 may have typed the key; every other error means nothing was typed.
 
 The page acts on an answer's status line as soon as it arrives: a 401 on
-any protected request drops its token and returns it to pairing at the
-headers. The status line is the hub's answer even when its body then fails
+any protected request drops its token (and the stored copy, see "The page's
+pairing") and returns it to pairing, and a 412 retires it (same section), at
+the headers. The status line is the hub's answer even when its body then fails
 to arrive or doesn't parse: it is the status with no body, never "the hub
 could not be reached". For a non-200 the gate has already acted on the
 status line; for a 200 the lost body silences the page (see "The gate"
@@ -357,13 +358,15 @@ Unauthenticated:
   `/desk/conversation_fetches.js`, `/desk/conversation_recognition.js`,
   `/desk/conversation.js`, `/desk/conversation_view.js`,
   `/desk/page_audio.js`, `/desk/startup.js`, `/desk/hub_api.js`,
+  `/desk/desk_hosts.js`, `/desk/link_view.js`, `/desk/enroll_view.js`,
+  `/desk/page_session.js`, `/desk/page_retire.js`,
   `/desk/text_rule_cases.json`:
   the page (`STATIC_ROUTES`), read once at hub start and served from
   memory; `/desk` carries the build id.
 - `POST /desk/pair/start {secret_hash}` -> `{pair_id, code, expires_in}`.
 - `POST /desk/pair/claim {pair_id, secret, build}` -> `{"token": "<43
   characters, base64url>"}`, once, with no expiry; 409
-  `{"error": "not confirmed"}` while waiting (the page polls every 2 s); 403
+  `{"error": "not confirmed"}` while waiting (the page polls every 2 s, until its own deadline); 403
   `page out of date; reload it` when `build` isn't this hub's page build; 409
   `a conversation is in progress` while a conversation grant is live; 409
   `4 tablets are already paired; revoke one first` at the cap, with nothing
@@ -656,6 +659,130 @@ and the relay needs no restart for a hub that keeps pairings.
   hub stopped, also cancels codes waiting to be claimed, and is what to run
   when the tablet is lent, lost or replaced.
 
+## The page's pairing
+
+The page pairs once. After a claim it keeps the token, so a reload, a
+Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
+`desk revoke`.
+
+- **One live page per browser.** At load, before anything else, the page
+  asks for the exclusive Web Lock `desk-page` in the ordinary queued mode
+  (no `steal`, no `ifAvailable`). Everything the page does (reading the
+  stored token, pairing, every hub call, sound) happens only once it holds
+  the lock, which it keeps while its document lives. A second tab therefore
+  waits and shows only "The desk is open in another tab on this tablet.
+  Close that tab and this one starts by itself." The message appears after
+  400 ms without the lock (Chrome grants a free lock asynchronously, so a
+  load that gets it at once never flashes it). When the holder's document is
+  destroyed (closed, reloaded, discarded) the lock passes and the waiting
+  tab starts as a fresh load would. A newer tab never takes the lock from
+  an older one, so no old page's late requests race a successor; what a
+  reload leaves is a request the old document had already sent, which the
+  hub's activation fence decides (Hub state, Activation). The hub still
+  checks for itself: a second browser or profile (Incognito included)
+  holds a lock of its own and must pair for its own token, and a
+  conversation grant needs the only paired token.
+- **The stored token.** The token is in `localStorage["desk.token"]`: that
+  storage is scoped to scheme, host and port, so another listener on the
+  tablet's `localhost` never receives it, where a `localhost` cookie is
+  shared across ports. A stored token is read at load, pairing is skipped
+  and the page activates with it. Storage is not scoped to a certificate:
+  a replacement listener on port 8796 is kept out by Chrome's own
+  validation of the desk CA, which is why a certificate warning is never
+  overridden.
+- **Memory-only mode.** Without `navigator.locks`, with a rejected lock
+  request, or when storage throws on read, the page pairs and keeps the
+  token in memory only, and says on the pairing screen "This browser can't
+  keep the pairing; reloading means pairing again." Each reload then takes
+  one of the 4 slots until `desk revoke`. If the write after a successful
+  claim throws, the page keeps the token in memory, claims nothing again
+  and shows the same sentence on the desk; a reload then pairs again.
+- **Activation on each load.** With the lock and a token, the page makes
+  no protected call before it has activated: `POST /desk/api/activation`
+  reads `prior`, then `POST /desk/api/activate {build, prior}` answers the
+  load's activation (HTTPS API). Every other protected call carries
+  `Authorization: Bearer <token>.<activation>`. Only these two calls take
+  the bare token.
+- **What the page does with each status.**
+  - 401 on any call: the token is dropped, the stored copy is removed only
+    while it is still the token that was refused, and the same document
+    pairs again and activates the new token (in memory-only mode too).
+  - 403 on `activate`: "This page is out of date." with Reload; no retry,
+    and the stored token is kept.
+  - 409 on `activate` (`activation raced`): the page reads `prior` again
+    and activates again, 4 attempts in all, then shows the hub's text with
+    Reload and keeps the stored token. A 409 on another call is that
+    call's own refusal, shown as before.
+  - 412: the page is retired (below).
+  - 503 `token store unreadable`: the stored token is kept. On activation
+    and on the pairing calls the page shows "The desk can't read its saved
+    pairings. On the Pi run: llm-switchboard desk status" and retries; on
+    the state poll a banner shows the same text until a snapshot comes. A
+    claim answered 503 `token store error` keeps polling the same claim
+    until the code's own deadline, with "The desk could not save the
+    pairing; retrying."
+  - A lost connection or any other status on activation: "Cannot reach the
+    hub; retrying." (or the hub's answer), retried with a growing delay
+    from 1 s to 10 s, the stored token kept.
+- **A 412 retires the page.** The hub restarted, or a newer load of this
+  browser activated, so this load's activation will never work again. The
+  page sets a one-way flag first: it sends nothing more, drops every late
+  answer, stops the state loop and the startup poll, silences its mic,
+  dictation and speech, makes the desk, Settings and startup views inert
+  and shows "Stopped". It does not touch the stored token and makes no
+  release call. One function then decides, from the page's state as it was
+  before anything was silenced, whether anything is unresolved: each part
+  that can send or acknowledge (the tap compose, the conversation
+  controller, the startup view) answers for itself whether it holds an
+  outcome the hub has not settled on this screen, and the last snapshot
+  adds any request it listed as outstanding. Only a 412 answering the
+  operation itself proves that operation had no effect (the tap send shows
+  "Not sent: stale page."); a 412 on another call proves nothing about
+  it.
+  - Nothing unresolved: the page calls `location.reload()` once. The new
+    load activates with the stored token and comes back paired. It cannot
+    loop: a fresh load's activation stays current until a newer load or a
+    hub restart. A reload loses the unsent draft and the outcome lines on
+    screen.
+  - Something unresolved: the page stays where it is and shows "The desk
+    restarted or this page was replaced while something was in progress.
+    Check the session before sending or acknowledging again." with a
+    Reload button. A send handed off before a restart may still show as a
+    lock on its target in the new snapshot (Clear, after checking the
+    session); a reply accepted just before the restart leaves no lock,
+    which is why the warning stays instead of relying on the snapshot.
+- **The pairing id.** Settings shows "This tablet's pairing: `<id>`. To end
+  it, on the Pi run: llm-switchboard desk revoke --token `<id>`" once the
+  page has activated. The id is the first 8 hex digits of the token's
+  SHA-256, as `desk status` prints it, so it names the pairing to revoke
+  and to keep.
+- **The Settings session list.** While the page is paired and activated,
+  Settings has a list headed "Sessions you can enroll", with a Refresh
+  button. It shows the Pi's kept sessions that are not yet enrolled
+  (`GET /desk/api/sessions`), each as a label and its folder with an
+  **Enroll** button, which makes the same `enroll` call as typing the id.
+  The list is fetched when Settings opens, on Refresh and when the page
+  activates while Settings is already open, never from the state loop, and
+  one fetch at a time. It is hidden and fetches nothing before pairing,
+  and a reset (a dropped token) clears it and its note and drops a late
+  answer. An empty list says "No session to add."; an `error` from the
+  route, or a failed fetch, is shown in its place. After a successful
+  Enroll the row leaves the list and a note says the session must be
+  restarted before it registers (Enrollment and launch).
+- **The tablet checks.** At the tablet, with the Pi's `desk status` beside
+  it: pair once and note the id in Settings; reload, and the page is paired
+  with the same id and no pairing screen; open a second tab, which shows
+  the other-tab message and starts when the first closes; restart the hub
+  and see the page reload itself and show the same id (a conversation or a
+  send in progress instead shows the warning above); stop the hub, run
+  `llm-switchboard desk revoke --token <id>`, start it, and see the page
+  refused and back at pairing; open an Incognito tab, pair it, and see
+  Start refused while two tokens are paired. A claim refused during a
+  conversation ("The code expired or was refused (a conversation is in
+  progress).") is read off the Incognito tab itself, after the
+  conversation ends; a pairing count that stays at one proves nothing by
+  itself. Anything not seen is recorded as unverified, not passed.
+
 ## Enrollment and launch
 
 For a kept Pi session, `llm-switchboard desk enroll <session id>` adds the
@@ -894,11 +1021,13 @@ flag opens it, and spoken text is never rewritten to make up for a leak.
   the mic opening. Pause for it before each thought: a recognition session
   that opens while Jacob is already speaking hears nothing of those words,
   and they are dropped silently. Say each command on its own, after a pause.
-- **One page.** When moving to a new page (after an install, a reload or a
-  second tab), close the previous desk page, hear that it is quiet, and
-  revoke its token if `desk status` still lists it, before starting a
-  conversation. The hub's one-page rule (below) keeps a second page from
-  holding a token during a conversation, but a token count can't prove
+- **One page.** A browser runs one live desk page: a second tab waits
+  behind the first and stays silent (The page's pairing). Moving to a new
+  page in another browser or profile (Incognito included, which pairs for
+  a token of its own) means closing the previous desk page, hearing that
+  it is quiet, and revoking its token if `desk status` still lists it,
+  before starting a conversation. The hub's one-page rule (below) keeps a
+  second paired token from holding a grant, but a token count can't prove
   quiet: a revoked or disconnected page keeps its last snapshot and can
   still play a reply locally, an utterance already playing outlives a
   revoke, and a closed tab's token stays valid until `desk revoke`.
@@ -931,7 +1060,7 @@ and, once the current request's reply has come, the reply's full text. It
 is modal: focus moves to its End control, and the page behind it is inert
 (not reachable by keyboard) until Close, which returns focus to Start, or
 to the session's heading while Start is disabled. When the token goes (a
-401, a revoke), the overlay keeps only the end reason: the reply,
+401, a revoke) or the page is retired (a 412), the overlay keeps only the end reason: the reply,
 the draft and the session's label are dropped with the snapshot they came
 from, also from an overlay already closed, and the page behind keeps
 nothing the hub sent.
@@ -1304,6 +1433,9 @@ follow the write) among them, leave delivery unknown.
   build is refused (403 `page out of date; reload it`), so a tab loaded
   before an install can't pair. A grant is given only to a token that is the
   only paired token (409 `another page is paired; revoke its token first`).
+  Within one browser the page's Web Lock keeps a second tab from running at
+  all (The page's pairing); the hub's token count and the newest-activation
+  rule still cover a second browser or profile.
   Closing a tab doesn't revoke its token. While a grant is live, pairing
   claims are refused (409 `a conversation is in progress`).
 - **The grant** (`desk/grants.py`). `POST /desk/api/conversation {session_id,
@@ -3352,7 +3484,7 @@ isolated policy files, throwaway credentials and a disposable session.
   unenroll while the registration was still live. The desk event in the
   session's transcript was captured and scrubbed as the privacy test's
   fixture. Pairing, tap flow and conversation mode on the physical tablet
-  still need the tablet.
+  still need the tablet, as do the tablet checks in "The page's pairing".
 - **Sleep — waits for the real lid and tablet:** for each trial, prepare
   **Review** while the Mac is awake, then tap **Send** on the tablet right
   after closing the lid. At about 10 s, the event waits in the stream and
