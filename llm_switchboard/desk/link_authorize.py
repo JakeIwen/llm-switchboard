@@ -49,18 +49,11 @@ from .locks import inspect_lock_file
 from .model import DeskError, LockStoreError
 from .operator import HubAbsent, HubUnavailable, OperatorOp, operator_request
 from .refusals import Refusal
-from .run_lock import RunLockHeld, RunLockUnusable, probe
+from .run_lock import RunLockHeld, RunLockUnusable, probe, run_lock_refusal
 
 EXIT_DONE = 0
 EXIT_REFUSED = 1
 EXIT_SETUP = 2
-
-
-def run_lock_refusal(command: str) -> str:
-    """The run lock rule's refusal: a hub process holds `hub.lock` while it
-    starts or stops, and may still hold a link or a handoff."""
-    return (f"a desk hub process is starting or stopping; run {command} again once the hub answers, or once "
-            "`systemctl --user is-active llm-switchboard-desk` prints inactive")
 
 
 def _print_refusal(prefix: str, reason: str, fields: dict) -> None:

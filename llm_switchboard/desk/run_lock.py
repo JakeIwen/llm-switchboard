@@ -108,3 +108,10 @@ def probe(path: Path):
         yield
     finally:
         os.close(fd)
+
+
+def run_lock_refusal(command: str) -> str:
+    """The run lock rule's refusal: a hub process holds `hub.lock` while it
+    starts or stops, and may still hold a link or a handoff."""
+    return (f"a desk hub process is starting or stopping; run {command} again once the hub answers, or once "
+            "`systemctl --user is-active llm-switchboard-desk` prints inactive")
