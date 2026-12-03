@@ -21,7 +21,8 @@ positive evidence that no writer can still emit its event: that connection
 reported on it, or nothing was ever written; otherwise (the connection went
 away first, the write failed part way, or the lock is from an earlier hub
 run) `clear_lock` asks the caller's `channel_process(pid, start)` about the
-channel recorded in the lock, and only `GONE` clears. HTTP callers
+channel recorded in the lock, and only `GONE` clears. Pairing and
+tokens are a mixin (pairing_tokens.py). HTTP callers
 run their mutation inside `authorized(token)`, so a token revoked while the
 request was in flight can't act. The startup acknowledgement can't hold the
 mutex across its tmux calls, so it runs them inside `token_in_use(token)`
@@ -31,57 +32,39 @@ one's wait waits too), and says whether they all finished: only a settled
 revoke means no Enter can follow on that token.
 """
 
-import base64
 from collections import OrderedDict, deque
-import contextlib
 import dataclasses
-import hashlib
-import hmac
-import re
 import threading
 from typing import Callable
 
 from .model import (
-    CROCKFORD_ALPHABET, EPOCH_BYTES, HOST, LOCK_ID_BYTES, MAX_LOCKS, MAX_PAIR_SECRET_FAILURES,
-    MAX_PAIR_STARTS_PER_MINUTE, MAX_PENDING_PAIRINGS, MAX_REGISTRATIONS, MAX_REPLIES,
-    MAX_REPLY_RING_BYTES, MAX_REQUEST_AGE_SECONDS, MAX_REQUESTS, MAX_TICKETS, MAX_TOKENS,
-    OUTSTANDING_STATES, PAIR_CODE_LENGTH,
-    PAIR_ID_BYTES, PAIR_TTL_SECONDS, REQUEST_ID_RANDOM_BYTES, TICKET_RANDOM_BYTES, TICKET_TTL_SECONDS,
-    STARTUP_REVOKE_WAIT_SECONDS, TOKEN_BYTES, TOKEN_ID_LENGTH, TOKEN_TTL_SECONDS, DeskError, Lock, LockStoreError, Pairing,
-    ChannelProcess, Registration, RegistrationState, Reply, ReplyRefusal, Request, RequestState, Revoked, Ticket, Token,
+    EPOCH_BYTES, HOST, LOCK_ID_BYTES, MAX_LOCKS, MAX_REGISTRATIONS, MAX_REPLIES,
+    MAX_REPLY_RING_BYTES, MAX_REQUEST_AGE_SECONDS, MAX_REQUESTS, MAX_TICKETS,
+    OUTSTANDING_STATES, REQUEST_ID_RANDOM_BYTES, TICKET_RANDOM_BYTES, TICKET_TTL_SECONDS,
+    STARTUP_REVOKE_WAIT_SECONDS, DeskError, Lock, LockStoreError, Pairing,
+    ChannelProcess, Registration, RegistrationState, Reply, ReplyRefusal, Request, RequestState, Ticket, Token,
     is_desk_host, valid_channel_identity,
 )
 from .enrollment_views import EnrollmentViews
 from .grants import ConversationGrants
 from .link_views import LinkViews
+from .pairing_tokens import PairingTokens, b64url, sha256_hex
 from .model import ConfirmMode
 from .protocol import MAX_REPLY_TEXT_BYTES, MAX_SPOKEN_BYTES, event_content
 from .refusals import Refusal
 from .text_rule import check_text
 from ..session_id import is_session_id
 
-_HEX64 = re.compile(r"[0-9a-f]{64}")
-_MAX_TOKEN_LENGTH = 128
-_PAIR_RATE_WINDOW_SECONDS = 60
-_CODE_FIXES = str.maketrans({"O": "0", "I": "1", "L": "1"})
 # Their former names, kept for callers.
 CHANNEL_STILL_RUNNING = Refusal.CHANNEL_STILL_RUNNING
 CHANNEL_UNVERIFIABLE = Refusal.CHANNEL_UNVERIFIABLE
-
-
-def sha256_hex(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()
-
-
-def _b64url(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
 def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-class HubState(ConversationGrants, LinkViews, EnrollmentViews):
+class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
     def __init__(self, lock_store, *, now: Callable[[], float], elapsed: Callable[[], float],
                  token_bytes: Callable[[int], bytes], epoch: str | None = None):
         # Re-entrant so `authorized()` can hold it around a method that takes it too.
@@ -156,10 +139,6 @@ class HubState(ConversationGrants, LinkViews, EnrollmentViews):
     def _earlier_run(self, lock: Lock) -> bool:
         return not lock.request_id.startswith(self.epoch + ".")
 
-    def _token_valid(self, token_hash: str | None) -> bool:
-        token = self._tokens.get(token_hash or "")
-        return token is not None and self._now() < token.expires_at
-
     def _finish(self, request: Request, state: RequestState) -> None:
         request.state = state
         request.finished = self._now()
@@ -186,16 +165,6 @@ class HubState(ConversationGrants, LinkViews, EnrollmentViews):
     def _prune_tickets(self, now: float) -> None:
         for key in [k for k, t in self._tickets.items() if now >= t.expires_at]:
             del self._tickets[key]
-
-    def _prune_pairings(self, now: float) -> None:
-        for key in [k for k, p in self._pairings.items() if now >= p.expires_at]:
-            del self._pairings[key]
-
-    def _prune_tokens(self, now: float) -> bool:
-        expired = [k for k, t in self._tokens.items() if now >= t.expires_at]
-        for key in expired:
-            del self._tokens[key]
-        return bool(expired)
 
     # -- channel registrations ----------------------------------------------
 
@@ -263,7 +232,7 @@ class HubState(ConversationGrants, LinkViews, EnrollmentViews):
             self._prune_tickets(now)
             if len(self._tickets) >= MAX_TICKETS:
                 raise DeskError(429, Refusal.TICKET_TABLE_FULL)
-            ticket = f"{self.epoch}.{_b64url(self._token_bytes(TICKET_RANDOM_BYTES))}"
+            ticket = f"{self.epoch}.{b64url(self._token_bytes(TICKET_RANDOM_BYTES))}"
             record = Ticket(sha256_hex(ticket), session_id, generation, now + TICKET_TTL_SECONDS,
                             host=registration.host)
             self._tickets[record.ticket_hash] = record
@@ -555,141 +524,6 @@ class HubState(ConversationGrants, LinkViews, EnrollmentViews):
     def target_session_ids(self) -> set[str]:
         with self._mutex:
             return self._target_ids()
-
-    # -- pairing and tokens --------------------------------------------------
-
-    def pair_start(self, secret_hash) -> dict:
-        if not isinstance(secret_hash, str) or not _HEX64.fullmatch(secret_hash):
-            raise DeskError(400, Refusal.BAD_SECRET_HASH)
-        with self._mutex:
-            now = self._now()
-            while self._pair_starts and now - self._pair_starts[0] >= _PAIR_RATE_WINDOW_SECONDS:
-                self._pair_starts.popleft()
-            if len(self._pair_starts) >= MAX_PAIR_STARTS_PER_MINUTE:
-                raise DeskError(429, Refusal.TOO_MANY_PAIRING_ATTEMPTS)
-            self._pair_starts.append(now)
-            self._prune_pairings(now)
-            if len(self._pairings) >= MAX_PENDING_PAIRINGS:
-                raise DeskError(429, Refusal.TOO_MANY_PENDING_PAIRINGS)
-            code = self._new_code()
-            pairing = Pairing(self._token_bytes(PAIR_ID_BYTES).hex(), code, secret_hash,
-                              now + PAIR_TTL_SECONDS)
-            self._pairings[pairing.pair_id] = pairing
-            return {"pair_id": pairing.pair_id, "code": f"{code[:3]}-{code[3:]}",
-                    "expires_in": PAIR_TTL_SECONDS}
-
-    def _new_code(self) -> str:
-        taken = {p.code for p in self._pairings.values()}
-        while True:
-            code = "".join(CROCKFORD_ALPHABET[b % 32] for b in self._token_bytes(PAIR_CODE_LENGTH))
-            if code not in taken:
-                return code
-
-    def pair_confirm(self, code) -> None:
-        """The operator typed the code the tablet shows."""
-        if not isinstance(code, str):
-            raise DeskError(400, Refusal.BAD_CODE)
-        wanted = code.upper().replace("-", "").replace(" ", "").translate(_CODE_FIXES)
-        if not wanted.isascii():
-            raise DeskError(404, Refusal.NO_SUCH_PAIRING)
-        with self._mutex:
-            self._prune_pairings(self._now())
-            for pairing in self._pairings.values():
-                if hmac.compare_digest(pairing.code, wanted):
-                    pairing.confirmed = True
-                    return
-            raise DeskError(404, Refusal.NO_SUCH_PAIRING)
-
-    def pair_claim(self, pair_id, secret) -> dict:
-        if not isinstance(pair_id, str) or not isinstance(secret, str) or not _HEX64.fullmatch(secret):
-            raise DeskError(400, Refusal.BAD_PAIR_CLAIM)
-        with self._mutex:
-            now = self._now()
-            self._prune_pairings(now)
-            pairing = self._pairings.get(pair_id)
-            if pairing is None:
-                raise DeskError(404, Refusal.NO_SUCH_PAIRING)
-            if not hmac.compare_digest(sha256_hex(secret), pairing.secret_hash):
-                pairing.failures += 1
-                if pairing.failures >= MAX_PAIR_SECRET_FAILURES:
-                    del self._pairings[pair_id]
-                raise DeskError(403, Refusal.WRONG_SECRET)
-            if not pairing.confirmed:
-                raise DeskError(409, Refusal.NOT_CONFIRMED)
-            # No second page may hold a token while a conversation runs.
-            self._refuse_claim_during_grant()
-            del self._pairings[pair_id]
-            return self._issue_token(now)
-
-    def _issue_token(self, now: float) -> dict:
-        self._prune_tokens(now)
-        while len(self._tokens) >= MAX_TOKENS:
-            oldest = min(self._tokens.values(), key=lambda t: t.created)
-            del self._tokens[oldest.token_hash]
-        token = _b64url(self._token_bytes(TOKEN_BYTES))
-        token_hash = sha256_hex(token)
-        record = Token(token_hash[:TOKEN_ID_LENGTH], token_hash, now, now + TOKEN_TTL_SECONDS)
-        self._tokens[token_hash] = record
-        # Long-polls of a dropped token must see it gone.
-        self._changed.notify_all()
-        return {"token": token, "expires_at": record.expires_at}
-
-    @staticmethod
-    def token_hash(token) -> str | None:
-        if not isinstance(token, str) or not token or len(token) > _MAX_TOKEN_LENGTH:
-            return None
-        return sha256_hex(token)
-
-    def authenticate(self, token) -> bool:
-        token_hash = self.token_hash(token)
-        with self._mutex:
-            return self._token_valid(token_hash)
-
-    @contextlib.contextmanager
-    def authorized(self, token):
-        """Hold the state's mutex around a mutation and refuse it (401) unless
-        `token` is valid now: a revoke can't race a request in flight."""
-        token_hash = self.token_hash(token)
-        with self._mutex:
-            if not self._token_valid(token_hash):
-                raise DeskError(401, Refusal.UNAUTHORIZED)
-            yield
-
-    @contextlib.contextmanager
-    def token_in_use(self, token):
-        """Refuse (401) unless `token` is valid now; then, without holding the
-        mutex, keep a revoke of it waiting until the block ends."""
-        token_hash = self.token_hash(token)
-        with self._mutex:
-            if not self._token_valid(token_hash):
-                raise DeskError(401, Refusal.UNAUTHORIZED)
-            self._tokens_in_use[token_hash] = self._tokens_in_use.get(token_hash, 0) + 1
-        try:
-            yield
-        finally:
-            with self._mutex:
-                left = self._tokens_in_use.pop(token_hash) - 1
-                if left:
-                    self._tokens_in_use[token_hash] = left
-                self._changed.notify_all()
-
-    def revoke(self, token_id: str | None = None) -> Revoked:
-        """Delete the matching tokens (all when `token_id` is None), then wait,
-        at most `revoke_wait_seconds`, for every acknowledgement still running
-        on a matching token that is no longer valid: one this call deleted or
-        an earlier revoke did. `settled` is False when the wait ran out, so an
-        Enter may still follow."""
-        with self._mutex:
-            doomed = [k for k, t in self._tokens.items() if token_id is None or t.token_id == token_id]
-            for key in doomed:
-                del self._tokens[key]
-            self._changed.notify_all()
-
-            def running() -> bool:
-                return any((token_id is None or key[:TOKEN_ID_LENGTH] == token_id) and key not in self._tokens
-                           for key in self._tokens_in_use)
-            settled = self._changed.wait_for(lambda: not running(), self.revoke_wait_seconds)
-            return Revoked(len(doomed), settled)
 
     def wait_for_change(self, after, token, timeout: float) -> bool:
         """Sleep until the version differs from `after`, the token stops being

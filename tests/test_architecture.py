@@ -22,7 +22,7 @@ DESK_MAC = {
 DESK_PI = {
     "durable_write", "enrollment_views", "grants", "http_server", "hub", "hub_enrollment", "hub_link_ops",
     "hub_state", "labels", "link_admission", "link_authorize", "link_candidates", "link_fence",
-    "link_hub", "link_pump", "link_session", "link_views", "locks", "operator", "page_build",
+    "link_hub", "link_pump", "link_session", "link_views", "locks", "operator", "page_build", "pairing_tokens",
     "peer", "remote_enrollment", "startup_ack", "startup_identity", "startup_registry", "text_rule",
 }
 DESK_SHARED = {
