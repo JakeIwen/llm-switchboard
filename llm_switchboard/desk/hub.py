@@ -48,6 +48,7 @@ from .hub_pairing import HubPairing
 from .hub_state import HubState
 from .http_server import DeskHttpServer, make_tls_context
 from .labels import SessionLabels, encodable
+from .session_list import enrollable_sessions
 from .link_hub import LinkHub, LinkWaitSurface
 from .link_protocol import PRESENCE_PROCESS
 from .locks import LockStore
@@ -652,6 +653,15 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps):
         sessions = self.startup.blocked()
         self.state.resolve_bearer(bearer)
         return {"sessions": sessions}
+
+    def sessions_view(self, bearer: str) -> dict:
+        """Kept sessions that can be enrolled (a protected read: the store and
+        transcript reads run outside the state's mutex, so the bearer is
+        checked again before the answer goes out)."""
+        self.state.resolve_bearer(bearer)
+        view = enrollable_sessions(self.state.enrolled_ids(), SessionLabels(self.config))
+        self.state.resolve_bearer(bearer)
+        return view
 
     def startup_ack(self, body: dict, token: str) -> dict:
         """One Enter at the warning. It sends no prompt, so it doesn't depend

@@ -105,6 +105,7 @@ POST_ROUTES = {
 }
 STATE_PATH = "/desk/api/state"
 STARTUP_PATH = "/desk/api/startup"
+SESSIONS_PATH = "/desk/api/sessions"
 # A refused body up to this size is read and dropped so the error reaches the client.
 _MAX_DRAIN_BYTES = 4 * MAX_BODY_BYTES
 
@@ -275,6 +276,9 @@ class _DeskHandler(BaseHTTPRequestHandler):
         elif path == STARTUP_PATH:
             bearer = self._credential(Credential.BEARER)
             self._json(200, self.desk.api.startup_view(bearer))
+        elif path == SESSIONS_PATH:
+            bearer = self._credential(Credential.BEARER)
+            self._json(200, self.desk.api.sessions_view(bearer))
         else:
             raise DeskError(404, Refusal.NOT_FOUND)
 

@@ -28,6 +28,11 @@ class EnrollmentViews:
                 self._enrollment, self._conflicts = enrollment, conflicts
                 self._bump()
 
+    def enrolled_ids(self) -> set[str]:
+        """Every id the published view lists: owners on any host and conflicts."""
+        with self._mutex:
+            return self._enrollment_ids()
+
     def set_candidates(self, candidates) -> None:
         """`[{host, session_id, label, folder, seen}]` (link_candidates.py)."""
         candidates = tuple(dict(candidate) for candidate in candidates)

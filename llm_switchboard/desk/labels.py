@@ -126,6 +126,11 @@ class SessionLabels:
             self._cache.popitem(last=False)
         return label, cwd
 
+    def has_transcript(self, session_id: str) -> bool:
+        """Whether the last `describe` of this session found a transcript."""
+        cached = self._cache.get(session_id)
+        return bool(cached and cached.path)
+
     @staticmethod
     def _key(path: Path | None):
         if path is None:

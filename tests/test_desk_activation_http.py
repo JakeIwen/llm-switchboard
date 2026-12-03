@@ -9,7 +9,7 @@ import unittest
 
 from desk_fixtures import SESSION_A, SESSION_C, ChannelClient, HubCase
 
-from llm_switchboard.desk.http_server import POST_ROUTES, STARTUP_PATH, STATE_PATH, Credential
+from llm_switchboard.desk.http_server import POST_ROUTES, SESSIONS_PATH, STARTUP_PATH, STATE_PATH, Credential
 from llm_switchboard.desk.protocol import MessageType
 from llm_switchboard.desk.refusals import Refusal
 
@@ -29,7 +29,7 @@ class BearerRoutesTest(HubCase):
                 self.assertEqual((status, body), (412, STALE))
                 status, _, body = self.call("POST", path, {}, token="unknown")
                 self.assertEqual((status, body), (401, {"error": Refusal.UNAUTHORIZED}))
-        for path in (STATE_PATH, f"{STATE_PATH}?after=0", STARTUP_PATH):
+        for path in (STATE_PATH, f"{STATE_PATH}?after=0", STARTUP_PATH, SESSIONS_PATH):
             with self.subTest(path):
                 status, _, body = self.call("GET", path, token=stored)
                 self.assertEqual((status, body), (412, STALE))
