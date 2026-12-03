@@ -1,0 +1,185 @@
+"""`llm-switchboard desk revoke`, `desk pair` and `desk status` as separate
+processes, for the pairings on disk: the offline edit under the run lock's
+probe when no hub listens, a lost answer that edits nothing, the retry text
+that keeps `--token`, the cap, and the status shape."""
+
+import hashlib
+import json
+import re
+import secrets
+import socket
+import threading
+import unittest
+
+from desk_fixtures import HubCase, activate_in_process, desk_config, make_home, pair_in_process, run_desk_cli
+
+from llm_switchboard.desk.cli import EXIT_REFUSED, EXIT_UNKNOWN
+from llm_switchboard.desk.model import MAX_TOKENS, TOKEN_ID_LENGTH, Token, TokenStoreError
+from llm_switchboard.desk.refusals import Refusal
+from llm_switchboard.desk.run_lock import probe
+from llm_switchboard.desk.token_store import TokenStore
+
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def made_up(n: int) -> Token:
+    digest = hashlib.sha256(f"made-up token {n}".encode()).hexdigest()
+    return Token(digest[:TOKEN_ID_LENGTH], digest, 1_700_000_000 + n)
+
+
+class OfflineRevokeTest(unittest.TestCase):
+    """No hub listens: `HubAbsent`, so the command edits the file itself."""
+
+    def setUp(self):
+        self.home = make_home(self)
+        self.config = desk_config(self.home)
+        self.store = TokenStore(self.config.token_file)
+        self.tokens = [made_up(1), made_up(2)]
+        self.store.write(self.tokens)
+
+    def revoke(self, *args):
+        return run_desk_cli(self.home, "revoke", *args)
+
+    def test_with_the_probe_held_it_edits_the_file_and_prints_its_path(self):
+        result = self.revoke("--token", self.tokens[0].token_id)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(result.stdout.strip(), f"{self.store.path}: removed 1 of 2 pairings (no hub running)")
+        self.assertEqual(self.store.load(), self.tokens[1:])
+        result = self.revoke("--token", "nomatch1")
+        self.assertEqual(result.stdout.strip(), f"{self.store.path}: removed 0 of 1 pairings (no hub running)")
+        result = self.revoke()
+        self.assertEqual(result.stdout.strip(), f"{self.store.path}: removed 1 of 1 pairings (no hub running)")
+        self.assertEqual(self.store.load(), [])
+
+    def test_a_hub_holding_the_lock_but_not_answering_is_refused_and_nothing_is_edited(self):
+        before = self.store.path.read_bytes()
+        with probe(self.config.hub_run_lock):
+            result = self.revoke()
+        self.assertEqual(result.returncode, EXIT_REFUSED)
+        self.assertTrue(result.stderr.startswith("desk: revoke refused: "), result.stderr)
+        self.assertEqual(self.store.path.read_bytes(), before)
+
+    def test_a_lost_answer_edits_nothing_and_says_the_result_is_unknown(self):
+        before = self.store.path.read_bytes()
+        self.config.operator_socket.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.bind(str(self.config.operator_socket))
+        listener.listen(1)
+
+        def take_the_request_and_hang_up():
+            conn, _ = listener.accept()
+            with conn:
+                conn.recv(4096)
+        threading.Thread(target=take_the_request_and_hang_up, daemon=True).start()
+        # The run lock is free: only the lost answer keeps the file untouched.
+        result = self.revoke("--token", self.tokens[0].token_id)
+        self.assertEqual(result.returncode, EXIT_UNKNOWN)
+        self.assertIn("nothing was edited here", result.stderr)
+        self.assertIn(f"llm-switchboard desk revoke --token {self.tokens[0].token_id}", result.stderr)
+        self.assertEqual(self.store.path.read_bytes(), before)
+
+    def test_an_unreadable_file_is_emptied_by_revoke_all_and_refused_by_id(self):
+        self.store.path.write_text("{not json")
+        result = self.revoke("--token", self.tokens[0].token_id)
+        self.assertEqual((result.returncode, result.stderr.strip()),
+                         (EXIT_REFUSED, f"desk: revoke refused: {Refusal.TOKEN_STORE_UNREADABLE}"))
+        self.assertEqual(self.store.path.read_text(), "{not json")
+        result = self.revoke()
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(),
+                         f"{self.store.path}: was unreadable; replaced with no pairings (no hub running)")
+        self.assertEqual(self.store.load(), [])
+
+    def test_a_failed_write_says_so_with_the_exact_command(self):
+        # The write routine's temp name taken by a directory: the write fails.
+        (self.store.path.parent / f".{self.store.path.name}.tmp").mkdir()
+        token_id = self.tokens[0].token_id
+        result = self.revoke("--token", token_id)
+        self.assertEqual((result.returncode, result.stderr.strip()),
+                         (EXIT_REFUSED, f"desk: {Refusal.REVOKE_NOT_STORED}. Run again: "
+                                        f"llm-switchboard desk revoke --token {token_id}"))
+        self.assertEqual(self.store.load(), self.tokens)
+
+
+class FailingStore(TokenStore):
+    fail = False
+
+    def write(self, tokens):
+        if self.fail:
+            raise TokenStoreError("token file unwritable")
+        super().write(tokens)
+
+
+class OnlineRevokeTest(HubCase):
+    def start_hub(self, **options):
+        self.store = FailingStore(desk_config(self.home).token_file)
+        return super().start_hub(token_store=self.store, **options)
+
+    def test_not_stored_names_the_exact_command_with_its_token(self):
+        bearer = activate_in_process(self.hub.state, pair_in_process(self.hub.state))
+        keep = pair_in_process(self.hub.state)
+        token_id = hashlib.sha256(bearer.partition(".")[0].encode()).hexdigest()[:TOKEN_ID_LENGTH]
+        self.store.fail = True
+        result = run_desk_cli(self.home, "revoke", "--token", token_id)
+        self.assertEqual((result.returncode, result.stdout), (EXIT_REFUSED, ""))
+        self.assertEqual(result.stderr.strip(), f"desk: {Refusal.REVOKE_NOT_STORED}. Run again: "
+                                                f"llm-switchboard desk revoke --token {token_id}")
+        # Revoked for this run all the same; the other tablet untouched.
+        self.assertFalse(self.hub.state.authenticate(bearer))
+        self.assertEqual(self.hub.state.check_token(keep), hashlib.sha256(keep.encode()).hexdigest())
+
+    def test_not_stored_and_not_settled_are_both_printed_with_exit_4(self):
+        bearer = activate_in_process(self.hub.state, pair_in_process(self.hub.state))
+        token_id = hashlib.sha256(bearer.partition(".")[0].encode()).hexdigest()[:TOKEN_ID_LENGTH]
+        self.hub.state.revoke_wait_seconds = 0.3
+        self.store.fail = True
+        command = f"llm-switchboard desk revoke --token {token_id}"
+        with self.hub.state.token_in_use(bearer):
+            result = run_desk_cli(self.home, "revoke", "--token", token_id)
+        self.assertEqual(result.returncode, EXIT_UNKNOWN)
+        self.assertEqual(result.stderr.strip().splitlines(), [
+            f"desk: {Refusal.REVOKE_NOT_STORED}. Run again: {command}",
+            f"desk: {Refusal.REVOKE_IN_PROGRESS}; run `{command}` again to wait for it",
+        ])
+
+
+class CapAndStatusTest(HubCase):
+    def test_desk_pair_at_the_cap_is_refused_and_evicts_nothing(self):
+        self.assertTrue(Refusal.TABLETS_FULL.startswith(f"{MAX_TOKENS} tablets"))
+        for _ in range(MAX_TOKENS):
+            pair_in_process(self.hub.state)
+        ids = [t["token_id"] for t in self.hub.state.status()["tokens"]]
+        secret = secrets.token_hex(32)
+        status, _, started = self.call("POST", "/desk/pair/start",
+                                       {"secret_hash": hashlib.sha256(secret.encode()).hexdigest()})
+        self.assertEqual(status, 200, started)
+        result = run_desk_cli(self.home, "pair", started["code"])
+        self.assertEqual((result.returncode, result.stderr.strip()), (EXIT_REFUSED, f"desk: {Refusal.TABLETS_FULL}"))
+        self.assertEqual([t["token_id"] for t in self.hub.state.status()["tokens"]], ids)
+
+    def test_a_claim_confirmed_below_the_cap_is_refused_once_it_is_reached(self):
+        secret = secrets.token_hex(32)
+        started = self.hub.state.pair_start(hashlib.sha256(secret.encode()).hexdigest())
+        self.hub.state.pair_confirm(started["code"])
+        for _ in range(MAX_TOKENS):
+            pair_in_process(self.hub.state)
+        status, _, body = self.call("POST", "/desk/pair/claim", {"pair_id": started["pair_id"], "secret": secret,
+                                                                "build": self.hub.http.page_build})
+        self.assertEqual((status, body), (409, {"error": Refusal.TABLETS_FULL}))
+
+    def test_status_lists_ids_and_times_never_a_hash(self):
+        pair_in_process(self.hub.state)
+        result = run_desk_cli(self.home, "status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        status = json.loads(result.stdout)
+        (entry,) = status["tokens"]
+        self.assertEqual(set(entry), {"token_id", "created"})
+        self.assertEqual(len(entry["token_id"]), TOKEN_ID_LENGTH)
+        self.assertIsInstance(entry["created"], int)
+        self.assertIsNone(status["token_store_error"])
+        self.assertIsNone(_HEX64.search(result.stdout))
+
+
+if __name__ == "__main__":
+    unittest.main()
