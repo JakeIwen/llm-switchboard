@@ -142,7 +142,8 @@
       api("POST", "/desk/api/startup/ack", { session_id: s.session_id, digest: s.digest }, call).then(function (r) {
         var why = (r.data && r.data.error) || "HTTP " + r.status;
         if (r.status === 200 && r.data && r.data.sent === true) answered(OUTCOME.sent(label));
-        else if (r.status === 200 || (r.data && r.data.delivery === "unknown")) answered(OUTCOME.unknown(label, "tmux did not confirm the Enter."));
+        // The hub's catch-all 500 (refusals.py INTERNAL_ERROR) can follow the typed Enter, so like an unknown delivery it proves nothing.
+        else if (r.status === 200 || (r.data && (r.data.delivery === "unknown" || (r.status === 500 && r.data.error === "internal error")))) answered(OUTCOME.unknown(label, "tmux did not confirm the Enter."));
         // A 5xx shares its status with the outcome that may have typed the
         // key, so without its body it can't show that nothing was typed.
         else if (r.status >= 500 && !r.data) answered(OUTCOME.unknown(label, "the hub's answer (" + why + ") could not be read."));

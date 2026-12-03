@@ -332,6 +332,7 @@ test("voice send: its own 412 settles it as not sent at the status line, and a b
   const h = await voiceOpen();
   const body = await h.headers(PATH.SEND, 412);
   assert.match(h.state(), new RegExp(REASON.NOT_SENT));
+  assert.match(h.state(), /not sent: stale page/);
   assert.equal(h.reloads, 1);
   await h.advance(L.LIMITS.SEND_DEADLINE_MS + 1000);
   await body.arrive(STALE);
@@ -342,7 +343,7 @@ test("voice send: its own 412 settles it as not sent at the status line, and a b
 test("acknowledgement: its own 412 settles it as not typed at the status line, and a body held past the deadline changes nothing", async () => {
   const h = await ackOpen();
   const body = await h.headers(ACK, 412);
-  assert.match(h.$("startup-outcomes").textContent, /^Not sent to label s1: .*Nothing was typed this time\.$/);
+  assert.match(h.$("startup-outcomes").textContent, /^Not sent to label s1: stale page\. Nothing was typed this time\.$/);
   assert.equal(h.reloads, 1);
   await h.advance(60000);
   await body.arrive(STALE);
@@ -387,6 +388,33 @@ test("acknowledgement: a 503 with no body stays unknown and keeps the page", asy
   const h = await ackOpen();
   await h.answer(ACK, 503);
   assert.match(h.$("startup-outcomes").textContent, /^Result unknown/);
+  await unrelated412(h);
+  warned(h);
+});
+
+// ---- The hub's catch-all 500 proves nothing about delivery ----------------
+
+test("acknowledgement: a 500 internal error is unknown, stays unresolved, and a following 412 warns", async () => {
+  const h = await ackOpen();
+  await h.answer(ACK, 500, { error: "internal error" });
+  assert.match(h.$("startup-outcomes").textContent, /^Result unknown/);
+  assert.doesNotMatch(h.$("startup-outcomes").textContent, /Nothing was typed/);
+  await unrelated412(h);
+  warned(h);
+});
+
+test("tap send: a 500 internal error is unknown and keeps the page", async () => {
+  const h = await tapOpen();
+  await h.answer(PATH.SEND, 500, { error: "internal error" });
+  assert.match(h.$("send-result").textContent, /^Delivery unknown/);
+  await unrelated412(h);
+  warned(h);
+});
+
+test("voice send: a 500 internal error is unknown and keeps the page", async () => {
+  const h = await voiceOpen();
+  await h.answer(PATH.SEND, 500, { error: "internal error" });
+  assert.match(h.state(), new RegExp(REASON.UNKNOWN));
   await unrelated412(h);
   warned(h);
 });

@@ -9,13 +9,17 @@
   // tap flow and the voice flow both classify through classifySend. Any
   // other words, or none, leave the outcome open. It decides only what the
   // screen says; the page speaks after none of them.
+  // The one refusal a 412 carries on this hub; hub_api.js answers a call's
+  // own 412 with it, since that answer never waits for the body.
+  var STALE_PAGE = "stale page";
+
   var NOT_SENT = Object.freeze([
     "ambiguous", "bad confirm", "bad json", "bad request", "bad ticket", "body too large", "busy",
     "channel identity unusable; not sent", "content type must be application/json", "control character",
     "conversation grant not current", "conversation grant not for this target", "empty", "invalid character",
     "leading or trailing whitespace", "length required", "lock file full", "method not allowed",
     "not enrolled", "not registered", "request not pending", "sends off", "stale epoch", "stale generation",
-    "stale page",
+    STALE_PAGE,
     "starts with a command character", "target changed; not sent", "ticket expired", "token store unreadable", "too long",
     "too long for a voice send", "too many outstanding requests", "truncated body", "unauthorized",
     "unknown ticket", "voice confirm off", "wrong host", "wrong origin"
@@ -54,7 +58,7 @@
     }
     // The hub answers 412 for a stale page only, before it creates a request.
     if (r.status === 412) {
-      return { outcome: "not_sent", tone: "bad", text: "Not sent: stale page." };
+      return { outcome: "not_sent", tone: "bad", text: "Not sent: " + STALE_PAGE + "." };
     }
     if (r.status >= 400 && err !== null && NOT_SENT.indexOf(err) !== -1) {
       return { outcome: "not_sent", tone: "bad", text: "Not sent: " + err + "." };
@@ -162,7 +166,7 @@
   }
 
   var api = {
-    NOT_SENT: NOT_SENT, classifySend: classifySend, describeRequestState: describeRequestState,
+    NOT_SENT: NOT_SENT, STALE_PAGE: STALE_PAGE, classifySend: classifySend, describeRequestState: describeRequestState,
     freezeClear: freezeClear, waitingOver: waitingOver, clearStillValid: clearStillValid, pruneIds: pruneIds,
     destinationOf: destinationOf, badgeFor: badgeFor, canCompose: canCompose, formatTime: formatTime,
     PI: PI, keyOf: keyOf, sameTarget: sameTarget, findTarget: findTarget, requestsFor: requestsFor

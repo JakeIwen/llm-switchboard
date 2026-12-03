@@ -13,9 +13,10 @@
   // Once `retired()` (page_retire.js), a call sends nothing and a late
   // answer, its status line, body or failure, never settles: it is dropped.
   // A call other than a GET whose own status line retired the page (a 412)
-  // still answers its caller, at once with that status and no body: the
-  // status line alone proves the call was not accepted, so no deadline of
-  // the caller's may pass while a body is awaited. A read learns nothing
+  // still answers its caller, at once with that status and the hub's one
+  // 412 refusal (DeskLogic.STALE_PAGE), unread: the status line alone proves
+  // the call was not accepted, so no deadline of the caller's may pass
+  // while a body is awaited. A read learns nothing
   // from it. `onStatus` hears each call's status line the
   // moment it arrives, before and whatever becomes of the body, with the
   // call's own opts, the session() it started in and the credential it
@@ -48,7 +49,7 @@
       return fetch(path, init).then(function (res) {
         if (o.retired()) return never();
         o.onStatus(res.status, opts, started, credential);
-        if (o.retired()) return method !== "GET" ? { status: res.status, data: null } : never();
+        if (o.retired()) return method !== "GET" ? { status: res.status, data: { error: root.DeskLogic.STALE_PAGE } } : never();
         return res.text().then(function (raw) {
           try { return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
         }, function () {

@@ -303,6 +303,7 @@ test("a voice send's own 412 with no body yet settles it as not sent", async () 
   await h.headers(PATH.SEND, 412);
   assert.equal(h.reloads, 1);
   assert.match(h.state(), new RegExp(REASON.NOT_SENT));
+  assert.match(h.state(), /not sent: stale page/);
   assert.doesNotMatch(h.state(), new RegExp(REASON.UNKNOWN));
 });
 
@@ -313,7 +314,7 @@ test("an acknowledgement's own 412 with no body yet settles it as not sent, whil
   await settle();
   await h.headers(ACK, 412);
   warned(h);
-  assert.match(h.$("startup-outcomes").textContent, /^Not sent to label s1: HTTP 412\. Nothing was typed/);
+  assert.match(h.$("startup-outcomes").textContent, /^Not sent to label s1: stale page\. Nothing was typed/);
   assert.doesNotMatch(h.$("startup-list").textContent, /Sending Enter/);
 });
 
