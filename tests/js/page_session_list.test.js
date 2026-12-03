@@ -9,8 +9,8 @@ const { POLL, settle, page, snap, paired } = require("./page_harness.js");
 const SESSIONS = "/desk/api/sessions";
 const ENROLL = "/desk/api/enroll";
 const STARTUP = "/desk/api/startup";
-const ENROLLED_NOTE = "Enrolled. It takes effect at the session's next launch with the desk flags: " +
-  "restart the session from the switchboard picker.";
+const ENROLLED_NOTE = "Enrolled. It takes effect at the session's next launch with the desk flags; " +
+  "a session that is already running is not restarted.";
 
 const row = (id, label, cwd) => ({ session_id: id, label, cwd });
 const list = (sessions, error) => ({ sessions, error: error || null });

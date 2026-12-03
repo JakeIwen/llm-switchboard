@@ -20,8 +20,8 @@
   // for the same fact (cli.py, `desk enroll`).
   var SESSIONS_PATH = "/desk/api/sessions";
   var SESSIONS_EMPTY = "No session to add.";
-  var LISTED_ENROLLED = "Enrolled. It takes effect at the session's next launch with the desk flags: " +
-    "restart the session from the switchboard picker.";
+  var LISTED_ENROLLED = "Enrolled. It takes effect at the session's next launch with the desk flags; " +
+    "a session that is already running is not restarted.";
   var MAC_HINT = "Launch it with claudep --desk on the Mac and press Enter at the warning there.";
   var LINK_UP = "up", LINK_DOWN = "down", VERIFIER_UNAVAILABLE = "verifier_unavailable";
   var VERSION_CODE = "version";
