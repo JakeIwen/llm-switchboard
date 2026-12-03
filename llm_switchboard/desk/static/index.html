@@ -37,6 +37,16 @@
 <section id="settings" class="panel" hidden>
   <h2>Enrollment</h2>
   <ul id="enroll-list" class="plain"></ul>
+  <div id="session-list-area" hidden>
+    <div class="row">
+      <h3>Sessions you can enroll</h3>
+      <button id="session-refresh" type="button" class="btn quiet" data-testid="session-refresh">Refresh</button>
+    </div>
+    <ul id="session-list" class="plain"></ul>
+    <p id="session-list-empty" class="note" data-testid="session-list-empty" hidden></p>
+    <p id="session-list-error" class="note" data-testid="session-list-error" role="status"></p>
+    <p id="session-list-note" class="note" data-testid="session-list-note" role="status"></p>
+  </div>
   <form id="enroll-form" class="row">
     <select id="enroll-host" class="host-choice" data-testid="enroll-host" aria-label="Host"></select>
     <input id="enroll-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Session id to enroll" aria-label="Session id to enroll">

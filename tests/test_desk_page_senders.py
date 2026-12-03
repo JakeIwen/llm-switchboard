@@ -21,7 +21,7 @@ FETCH_KINDS = {
 # Every "/desk/api/..." literal in the page's scripts. "/desk/api/" alone is
 # desk_hosts.js's prefix for the enrollment routes.
 PATHS = {
-    "/desk/api/state": READS, "/desk/api/startup": READS,
+    "/desk/api/state": READS, "/desk/api/sessions": READS, "/desk/api/startup": READS,
     "/desk/api/activation": CONTROL, "/desk/api/activate": CONTROL, "/desk/api/ticket": CONTROL,
     "/desk/api/clear": CONTROL, "/desk/api/conversation": CONTROL, "/desk/api/conversation/beat": CONTROL,
     "/desk/api/conversation/end": CONTROL, "/desk/api/": CONTROL,

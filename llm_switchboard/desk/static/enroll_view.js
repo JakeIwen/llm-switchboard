@@ -5,7 +5,7 @@
 // enroll, from a candidate or the form, waits for the Enroll now
 // confirmation: enrolling a running Mac session takes effect at once. Every
 // edit goes through the page's one `api` (hub_api.js), keyed by
-// (host, session_id). Text only ever goes through textContent.
+// (host, session_id); the list of Pi sessions to enroll is read the same way. Text only ever goes through textContent.
 (function (root) {
   "use strict";
 
@@ -144,6 +144,71 @@
       if (pending && pending.from === "form") $("enroll-form-confirm").appendChild(confirmBox());
     }
 
+    // The Pi's kept sessions that can be enrolled, asked of the hub on demand
+    // (opening Settings, Refresh, never the state loop) and only while the
+    // page is paired and activated. An answer from before a reset is dropped
+    // by `era`, like an edit's.
+    var listed = [];
+    var loading = false;
+
+    function renderListed(problem) {
+      var list = $("session-list");
+      empty(list);
+      listed.forEach(function (s) {
+        var row = el("li", { "data-testid": "session-row", "data-session": s.session_id }, [
+          el("span", { "class": "name", text: s.label || s.session_id }),
+          el("span", { "class": "folder", text: s.cwd || "" })
+        ]);
+        var b = button("session-enroll", "Enroll", function () { enrollListed(s.session_id, b); });
+        row.appendChild(b);
+        list.appendChild(row);
+      });
+      $("session-list-error").textContent = problem || "";
+      $("session-list-empty").textContent = Hosts.SESSIONS_EMPTY;
+      $("session-list-empty").hidden = !!problem || listed.length > 0;
+    }
+
+    function listAnswered(r) {
+      var problem = Hosts.sessionsProblem(r);
+      listed = problem ? [] : r.data.sessions;
+      renderListed(problem);
+    }
+
+    function loadListed() {
+      if (loading) return;
+      loading = true;
+      var mine = era;
+      $("session-list-note").textContent = "";
+      function done(r) {
+        if (mine !== era) return;
+        loading = false;
+        listAnswered(r);
+      }
+      o.api("GET", Hosts.SESSIONS_PATH).then(done, function () { done(null); });
+    }
+
+    // Enrolling goes through the existing enroll route, as the typed form does.
+    function enrollListed(sessionId, btn) {
+      var mine = era;
+      var req = Hosts.enrollRequest("enroll", Logic.PI, sessionId);
+      btn.disabled = true;
+      function said(r) {
+        if (mine !== era) return;
+        var ok = !!r && r.status === 200;
+        if (ok) listed = listed.filter(function (s) { return s.session_id !== sessionId; });
+        $("session-list-note").textContent = ok ? Hosts.LISTED_ENROLLED : Hosts.enrollOutcome(r, "enroll", Logic.PI);
+        renderListed($("session-list-error").textContent);
+      }
+      o.api("POST", req.path, req.body).then(said, function () { said(null); });
+    }
+
+    // Called when Settings opens, when the page is activated and by Refresh.
+    function sessionsWanted() {
+      var on = o.paired();
+      $("session-list-area").hidden = !on;
+      if (on && !$("settings").hidden) loadListed();
+    }
+
     function submitted() {
       var id = $("enroll-input").value.trim();
       if (!id || !o.paired()) return;
@@ -157,11 +222,17 @@
       pending = null;
       $("settings-note").textContent = "";
       $("candidates-note").textContent = "";
+      listed = [];
+      loading = false;
+      $("session-list-note").textContent = "";
+      $("session-list-area").hidden = true;
+      renderListed("");
       render(null);
     }
 
     $("enroll-form").addEventListener("submit", function (e) { e.preventDefault(); submitted(); });
-    return { render: render, reset: reset };
+    $("session-refresh").addEventListener("click", sessionsWanted);
+    return { render: render, reset: reset, sessionsWanted: sessionsWanted };
   }
 
   root.DeskEnrollView = { create: create };

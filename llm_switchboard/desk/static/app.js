@@ -679,6 +679,7 @@
     pairing = window.DeskPageSession.create({ $: $, win: window, api: api, errorText: errorText, onActive: function () {
       $("desk").hidden = false;
       audio.forgetReplies();
+      enrollView.sessionsWanted();
       startStateLoop();
       startup.start();
     } });
@@ -695,6 +696,7 @@
       var open = $("settings").hidden;
       $("settings").hidden = !open;
       $("settings-toggle").setAttribute("aria-expanded", String(open));
+      enrollView.sessionsWanted();
     });
     $("draft").addEventListener("input", function () {
       resetAfterResult();

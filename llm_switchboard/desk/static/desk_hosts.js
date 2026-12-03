@@ -15,6 +15,13 @@
   var ENROLL_NOW_NOTICE = "Enroll now: this running Mac session becomes reachable from the desk immediately";
   // A phase 1 hub answers the host-qualified routes 404; the CLI says the same.
   var OLDER_HUB = "The running desk hub is older and can't enroll Mac sessions; nothing changed.";
+  // The Pi sessions Settings offers to enroll (GET, never part of the state
+  // poll) and what the list says; the restart sentence is the CLI's wording
+  // for the same fact (cli.py, `desk enroll`).
+  var SESSIONS_PATH = "/desk/api/sessions";
+  var SESSIONS_EMPTY = "No session to add.";
+  var LISTED_ENROLLED = "Enrolled. It takes effect at the session's next launch with the desk flags: " +
+    "restart the session from the switchboard picker.";
   var MAC_HINT = "Launch it with claudep --desk on the Mac and press Enter at the warning there.";
   var LINK_UP = "up", LINK_DOWN = "down", VERIFIER_UNAVAILABLE = "verifier_unavailable";
   var VERSION_CODE = "version";
@@ -96,6 +103,16 @@
     return "Failed: " + (r.data && r.data.error ? r.data.error : "HTTP " + r.status) + ".";
   }
 
+  // What replaces the session list when its answer is no list: r is
+  // {status, data}, or null when no answer came. A 200 with `error` set
+  // shows the hub's own text; "" means the list is usable.
+  function sessionsProblem(r) {
+    if (!r) return "Could not reach the hub.";
+    if (r.status !== 200) return "Failed: " + (r.data && r.data.error ? r.data.error : "HTTP " + r.status) + ".";
+    if (!r.data || !Array.isArray(r.data.sessions)) return "Failed: the hub's answer was not a session list.";
+    return typeof r.data.error === "string" && r.data.error ? r.data.error : "";
+  }
+
   // The hosts a target's unenroll buttons name. An id two hosts own routes
   // nowhere, and the snapshot doesn't say which hosts those are, so each
   // host the page knows is offered; an unenroll from a host that doesn't
@@ -110,7 +127,8 @@
   }
 
   var api = {
-    ENROLL_NOW: ENROLL_NOW, ENROLL_NOW_NOTICE: ENROLL_NOW_NOTICE, OLDER_HUB: OLDER_HUB, MAC_HINT: MAC_HINT,
+    SESSIONS_PATH: SESSIONS_PATH, SESSIONS_EMPTY: SESSIONS_EMPTY, LISTED_ENROLLED: LISTED_ENROLLED,
+    sessionsProblem: sessionsProblem, ENROLL_NOW: ENROLL_NOW, ENROLL_NOW_NOTICE: ENROLL_NOW_NOTICE, OLDER_HUB: OLDER_HUB, MAC_HINT: MAC_HINT,
     hostLabel: hostLabel, isMac: isMac, linkFor: linkFor, linkLine: linkLine, refusalLine: refusalLine,
     refusalLines: refusalLines, hostChoices: hostChoices, macHint: macHint, enrollRequest: enrollRequest,
     enrollOutcome: enrollOutcome, unenrollHosts: unenrollHosts, candidates: candidates
