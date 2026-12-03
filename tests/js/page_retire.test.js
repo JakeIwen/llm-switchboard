@@ -331,3 +331,20 @@ test("a 412 answering the state poll leaves the connection line at Stopped", asy
   await h.advance(60000);
   assert.equal(h.$("conn").textContent, "Stopped");
 });
+
+test("a 412 during a voice hand-off closes the conversation overlay, so the warning and its Reload are what shows", async () => {
+  const h = await paired();
+  await converse(h);
+  await voiceSend(h, "check the logs");
+  await h.answer(PATH.SEND, 200, { request_id: "v1", state: "handed_off" });
+  assert.equal(h.$("conv-overlay").hidden, false);
+  assert.equal(h.$("page").inert, true);
+  await h.answer(POLL, 412, STALE);
+  warned(h);
+  // Closed, not covering the warning, and no later render brings it back.
+  await h.advance(60000);
+  assert.equal(h.$("conv-overlay").hidden, true, "the overlay still covers the warning");
+  assert.equal(h.$("page").inert, false);
+  h.$("retired-reload").click();
+  assert.equal(h.reloads, 1);
+});

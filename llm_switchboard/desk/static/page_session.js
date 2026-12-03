@@ -279,6 +279,9 @@
         if (opts.bare) return token;
         return activation ? token + "." + activation : null;
       },
+      // Whether `sent`, the credential a call carried, is this token's: a 401
+      // drops only the token it refused.
+      carries: function (sent) { return !!token && (sent === token || (!!activation && sent === token + "." + activation)); },
       // The store message for a 503 on a protected call, or null.
       storeText: storeText,
       // A 401 refused the token: it goes from memory and, if still the one

@@ -7,7 +7,7 @@
 
   function NetworkError(message) { this.message = message; }
 
-  // o: {credential(opts), session(), onStatus(status, opts, session),
+  // o: {credential(opts), session(), onStatus(status, opts, session, sent),
   // onBodyLost(opts, session), retired()}. `credential(opts)` is the bearer a
   // call sends (opts.auth false: none), or null when there is none yet.
   // Once `retired()` (page_retire.js), a call sends nothing and a late
@@ -16,7 +16,9 @@
   // hands its answer to its caller, which learns from it that it was not
   // sent; a read learns nothing from it. `onStatus` hears each call's status line the
   // moment it arrives, before and whatever becomes of the body, with the
-  // call's own opts and the session() it started in. `onBodyLost` hears a
+  // call's own opts, the session() it started in and the credential it
+  // sent. A protected call with no credential is never sent: it rejects
+  // with NetworkError at once, as no answer came. `onBodyLost` hears a
   // 200 whose body read failed (nothing usable was received, whether the
   // connection broke or the page aborted the read), before the caller does:
   // that 200 did not establish its call's success.
@@ -34,6 +36,7 @@
       if (o.retired()) return never();
       var headers = {};
       var credential = opts.auth === false ? null : o.credential(opts);
+      if (opts.auth !== false && !credential) return Promise.reject(new NetworkError("no credential"));
       if (credential) headers.Authorization = "Bearer " + credential;
       if (body !== undefined) headers["Content-Type"] = "application/json";
       var init = { method: method, headers: headers, cache: "no-store", credentials: "omit" };
@@ -42,7 +45,7 @@
       var started = o.session();
       return fetch(path, init).then(function (res) {
         if (o.retired()) return never();
-        o.onStatus(res.status, opts, started);
+        o.onStatus(res.status, opts, started, credential);
         var retiredByThis = o.retired();
         return res.text().then(function (raw) {
           try { return raw ? JSON.parse(raw) : null; } catch (e) { return null; }

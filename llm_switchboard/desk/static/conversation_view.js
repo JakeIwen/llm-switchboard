@@ -91,7 +91,15 @@
       if (!back || doc.activeElement !== back) $("detail-title").focus();
     }
 
-    return { render: render };
+    // A retired page's warning sits behind the overlay, which closes as on
+    // Close once the conversation has ended (app.js ends it first).
+    function close() {
+      if (!last || last.v.active) return;
+      closed = last.v.serial;
+      render(last.v, last.blocker);
+    }
+
+    return { render: render, close: close };
   }
 
   var exported = { create: create };

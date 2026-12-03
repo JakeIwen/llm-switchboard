@@ -6,7 +6,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const nodeCrypto = require("node:crypto");
-const { PATH, POLL, settle, page, snap, paired } = require("./page_harness.js");
+const { G } = require("./grant_ids.js");
+const { L, PATH, POLL, settle, page, snap, paired } = require("./page_harness.js");
 
 const KEY = "desk.token";
 const ACTIVATION = "/desk/api/activation";
@@ -271,4 +272,31 @@ test("the pairing id and its revoke command show in Settings", async () => {
     "This tablet's pairing: " + id + ". To end it, on the Pi run: llm-switchboard desk revoke --token " + id);
   await h.answer("/desk/api/startup", 401, { error: "unauthorized" });
   assert.equal(h.$("pairing-id").textContent, "");
+});
+
+test("a grant that returns while the page pairs again is not released without a credential, and the new token stays", async () => {
+  const h = await paired();
+  // A Start whose grant request is given up on at the step deadline.
+  h.$("conv-start").click();
+  await settle();
+  await h.answer(PATH.STATE, 200, snap());
+  const grant = h.pending(PATH.GRANT)[0];
+  await h.advance(L.LIMITS.STEP_MS);
+  // A 401 on another call drops the token, and pairing starts again.
+  await h.answer("/desk/api/startup", 401, { error: "unauthorized" });
+  assert.equal(h.$("pairing").hidden, false);
+  // The abandoned request answers with a grant while the page is unpaired.
+  grant.answer(200, { grant: G.g1, expires_in: 15 });
+  await settle();
+  h.claimToken = "tok2";
+  await h.advance(2000);
+  assert.equal(h.$("pairing").hidden, true);
+  assert.deepEqual(protectedCalls(h).filter((c) => !c.auth).map((c) => c.path), [],
+    "a protected call went out without its credential");
+  // Whatever went out with no credential is refused only now.
+  for (const c of h.pending(PATH.RELEASE)) c.answer(401, { error: "unauthorized" });
+  await settle();
+  assert.deepEqual(h.store, { [KEY]: "tok2" });
+  assert.equal(h.$("pairing").hidden, true);
+  assert.equal(h.all("/desk/pair/start").length, 2);
 });

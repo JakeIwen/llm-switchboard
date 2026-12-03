@@ -72,13 +72,13 @@
   // first the conversation's gate (conversation.js, hubStatus), whichever
   // call it answers and whether or not its caller still wants it; then a
   // 401 on any protected request drops the token and returns to pairing,
-  // unless the page has paired again since the call began.
-  function statusArrived(status, opts, startedIn) {
+  // only while that token is the one the call carried (`sent`).
+  function statusArrived(status, opts, startedIn, sent) {
     // A 412 on a call of the current token: this load's activation was
     // replaced (a hub restart, a newer load). Decided and silenced first.
     if (status === 412 && opts.auth !== false && startedIn === pairing.session()) retirement.retire(opts);
     try { conv.hubStatus(status, opts.call); } catch (e) { pageFault(e); }
-    if (status === 401 && opts.auth !== false && startedIn === pairing.session()) {
+    if (status === 401 && opts.auth !== false && pairing.carries(sent)) {
       dropToken("The hub no longer accepts this tablet.");
     }
   }
@@ -700,7 +700,8 @@
     retirement = window.DeskPageRetire.create({
       senders: [tapUnresolved, function (opts) { return conv.unresolved(opts.call); }, startup.unresolved],
       snapshot: function () { return state; }, silence: retireLocally,
-      warn: function (text) { $("retired-text").textContent = text; $("banner-retired").hidden = false; },
+      // The conversation overlay would cover the warning and its Reload.
+      warn: function (text) { convView.close(); $("retired-text").textContent = text; $("banner-retired").hidden = false; },
       reload: function () { window.location.reload(); }
     });
     $("retired-reload").addEventListener("click", function () { window.location.reload(); });
