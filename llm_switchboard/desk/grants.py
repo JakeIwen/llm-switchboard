@@ -14,8 +14,8 @@ current, unexpired grant for that token (and, for a send, that target),
 asked through the page's current activation. A revoked token ends its
 grant, since every check asks whether the grant's token is still paired,
 and a newer page load of that token ends it too (`activate`). While a grant
-is live, pairing
-claims are refused. Grants live in memory and die with the epoch.
+is live, pairing claims are refused. Grants live in memory and die with the
+epoch.
 
 This is a mixin of `HubState`: every method here runs under the state's
 mutex and uses its token, routing and registration helpers, so a grant check

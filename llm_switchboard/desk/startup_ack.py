@@ -228,8 +228,9 @@ class StartupAck:
 
     def acknowledge(self, session_id, digest, authorize: Callable[[], ContextManager]) -> dict:
         """One Enter in the session's pane, only if everything the digest was
-        issued for still holds. `authorize()` is a context that raises (401)
-        when the caller's token stopped being valid and holds off its revoke
+        issued for still holds. `authorize()` is a context that raises (401,
+        or 412 for a replaced page) when the caller's bearer stopped being
+        current and holds off a revoke of its token
         until the Enter is out; the operator socket passes a no-op."""
         _check_session_id(session_id)
         if not isinstance(digest, str) or not SHA256_HEX_PATTERN.fullmatch(digest):

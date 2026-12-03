@@ -25,6 +25,7 @@ from .refusals import Refusal
 from .run_lock import RunLockHeld, RunLockUnusable, probe, run_lock_refusal
 from .token_store import TokenStore
 
+
 def run_revoke(config: DeskConfig, token_id: str | None) -> int:
     command = " ".join(["llm-switchboard desk revoke", *(["--token", token_id] if token_id else [])])
     try:
