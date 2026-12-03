@@ -151,13 +151,14 @@
       var secretBytes = new Uint8Array(32);
       crypto.getRandomValues(secretBytes);
       var secret = toHex(secretBytes);
+      function again(n) { startPairing(undefined, n); }
       sha256Hex(secret).then(function (secretHash) {
         return api("POST", "/desk/pair/start", { secret_hash: secretHash }, { auth: false });
       }).then(function (r) {
         if (mySession !== session) return;
         if (r.status === 503 && r.data && r.data.error === "token store unreadable") {
           // The operator may fix the store and restart the hub: keep asking.
-          retry(mySession, TEXT.STORE_UNREADABLE, failures || 0, function (n) { startPairing(undefined, n); });
+          retry(mySession, TEXT.STORE_UNREADABLE, failures || 0, again);
           return;
         }
         if (r.status !== 200 || !r.data || !r.data.code) {
@@ -170,7 +171,8 @@
         var deadline = Date.now() + (r.data.expires_in || 300) * 1000;
         pollClaim(mySession, r.data.pair_id, secret, deadline);
       }).catch(function () {
-        if (mySession === session) pairProblem("Cannot reach the hub.");
+        // A stopped hub is part of the same repair (a restart), so it keeps the backoff.
+        if (mySession === session) retry(mySession, TEXT.UNREACHABLE, failures || 0, again);
       });
     }
 

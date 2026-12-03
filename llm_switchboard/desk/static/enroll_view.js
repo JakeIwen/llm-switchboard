@@ -49,6 +49,7 @@
       function said(r) {
         if (mine !== era) return;
         $(noteId).textContent = Hosts.enrollOutcome(r, kind, host);
+        if (kind === "enroll" && !Hosts.isMac(host) && r && r.status === 200) piEnrolled(sessionId);
         render(state);
       }
       o.api("POST", req.path, req.body).then(said, function () { said(null); });
@@ -172,6 +173,14 @@
       $("session-list-empty").hidden = !!problem || listed.length > 0;
     }
 
+    // Every successful Pi enrollment, from the list or the typed form: a list
+    // answer requested before it is stale, and the row goes.
+    function piEnrolled(sessionId) {
+      enrolled++;
+      listed = listed.filter(function (s) { return s.session_id !== sessionId; });
+      renderListed($("session-list-error").textContent);
+    }
+
     function listAnswered(r) {
       var problem = Hosts.sessionsProblem(r);
       listed = problem ? [] : r.data.sessions;
@@ -200,10 +209,7 @@
       function said(r) {
         if (mine !== era) return;
         var ok = !!r && r.status === 200;
-        if (ok) {
-          enrolled++;
-          listed = listed.filter(function (s) { return s.session_id !== sessionId; });
-        }
+        if (ok) piEnrolled(sessionId);
         $("session-list-note").textContent = ok ? Hosts.LISTED_ENROLLED : Hosts.enrollOutcome(r, "enroll", Logic.PI);
         renderListed($("session-list-error").textContent);
       }

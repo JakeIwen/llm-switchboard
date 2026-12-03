@@ -190,3 +190,25 @@ test("a Refresh answered after a successful Enroll does not put the enrolled row
   await h.answer(SESSIONS, 200, list([row("b2", "Two", "/y")]));
   assert.equal(rows(h).length, 1);
 });
+
+test("a typed Pi Enroll completing while the list GET is pending keeps its row off the list", async () => {
+  const h = await listed([row("a1", "One", "/x"), row("b2", "Two", "/y")]);
+  h.$("session-refresh").click();
+  await settle();
+  h.$("enroll-input").value = "a1";
+  h.$("enroll-form").dispatch("submit");
+  await settle();
+  await h.answer(ENROLL, 200, { ok: true });
+  assert.deepEqual(rows(h).map((r) => r.getAttribute("data-session")), ["b2"]);
+  await h.answer(SESSIONS, 200, list([row("a1", "One", "/x"), row("b2", "Two", "/y")]));
+  assert.deepEqual(rows(h).map((r) => r.getAttribute("data-session")), ["b2"]);
+});
+
+test("a refused typed Pi Enroll leaves the list as it was", async () => {
+  const h = await listed([row("a1", "One", "/x")]);
+  h.$("enroll-input").value = "a1";
+  h.$("enroll-form").dispatch("submit");
+  await settle();
+  await h.answer(ENROLL, 409, { error: "unknown session" });
+  assert.equal(rows(h).length, 1);
+});

@@ -343,6 +343,76 @@ test("a retry of pair/start that fires after a newer attempt does nothing", asyn
   assert.equal(h.all("/desk/pair/start").length, 2, "the stale retry started a second attempt");
 });
 
+const UNREADABLE = { error: "token store unreadable" };
+const PAIRED = { pair_id: "p1", code: "ABC-DEF", expires_in: 300 };
+
+test("an unreadable store, then a stopped hub, then the restarted hub: the page pairs", async () => {
+  const h = page({ manualStart: true });
+  await settle();
+  await h.answer("/desk/pair/start", 503, UNREADABLE);
+  await h.advance(1000);
+  h.pending("/desk/pair/start")[0].fail();
+  await settle();
+  assert.equal(h.$("boot-status").textContent, "Cannot reach the hub; retrying.");
+  await h.advance(2000);
+  assert.equal(h.all("/desk/pair/start").length, 3);
+  await h.answer("/desk/pair/start", 200, PAIRED);
+  assert.equal(h.$("pair-code").textContent, "ABC-DEF");
+  assert.equal(h.$("pairing").hidden, false);
+});
+
+test("a stopped hub on pair/start keeps the backoff going at its intervals", async () => {
+  const h = page({ manualStart: true });
+  await settle();
+  await h.answer("/desk/pair/start", 503, UNREADABLE);
+  let seen = 1;
+  for (const wait of [1000, 2000, 4000, 8000, 10000, 10000]) {
+    await h.advance(wait - 1);
+    assert.equal(h.all("/desk/pair/start").length, seen, "tried before its interval");
+    await h.advance(1);
+    seen += 1;
+    assert.equal(h.all("/desk/pair/start").length, seen);
+    h.pending("/desk/pair/start")[0].fail();
+    await settle();
+  }
+});
+
+test("a first pair/start that meets a stopped hub retries until the hub answers", async () => {
+  const h = page({ manualStart: true });
+  await settle();
+  h.pending("/desk/pair/start")[0].fail();
+  await settle();
+  await h.advance(1000);
+  assert.equal(h.all("/desk/pair/start").length, 2);
+  h.pending("/desk/pair/start")[0].fail();
+  await settle();
+  await h.advance(2000);
+  await h.answer("/desk/pair/start", 200, PAIRED);
+  assert.equal(h.$("pair-code").textContent, "ABC-DEF");
+});
+
+test("a real refusal on a pair/start retry ends the recovery", async () => {
+  const h = page({ manualStart: true });
+  await settle();
+  await h.answer("/desk/pair/start", 503, UNREADABLE);
+  await h.advance(1000);
+  await h.answer("/desk/pair/start", 429, { error: "too many pairings" });
+  assert.equal(h.$("pair-new").hidden, false);
+  await h.advance(60000);
+  assert.equal(h.all("/desk/pair/start").length, 2);
+});
+
+test("a pair/start retry after the page moved on does nothing", async () => {
+  const h = page({ manualStart: true });
+  await settle();
+  h.pending("/desk/pair/start")[0].fail();
+  await settle();
+  h.$("pair-new").click();
+  await settle();
+  await h.advance(5000);
+  assert.equal(h.all("/desk/pair/start").length, 2, "the stale retry started another attempt");
+});
+
 test("a tab waiting for the lock is inert: Settings stays shut and hiding it touches no speech", async () => {
   const h = await load({ lockBusy: true });
   h.$("settings-toggle").click();
