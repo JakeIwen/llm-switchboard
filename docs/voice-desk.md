@@ -27,20 +27,26 @@ conversation mode has not been qualified for driving.
 | `desk/text_rule.py` | rules | The prompt text rule (`check_text`, `normalize_text`); mirrored by `static/text_rule.js` over `text_rule_cases.json` |
 | `desk/model.py` | model | `RequestState`, `Registration`, request/ticket/token/pairing records, limits |
 | `desk/refusals.py` | model | `Refusal`: every reason the hub's HTTPS API and operator socket refuse with (hub, state, grants, HTTP layer) and the text rule's reasons, declared once, each with its `Delivery` class (whether a send refused with it was certainly not handed off) and `NOT_SENT`; `tests/test_desk_refusals.py` fails on a refusal raised in those modules without it. The startup acknowledgement keeps its own `StartupRefusal` |
-| `desk/hub_state.py` | rules | The hub's in-memory state machine; clock and randomness injected, no I/O |
-| `desk/locks.py` | adapter | The target lock file (fsync before handoff; refuses on unreadable, oversize, malformed or full) |
+| `desk/hub_state.py` | rules | The hub's in-memory state machine; clock and randomness injected, no file I/O of its own (the lock store and the token store are handed in) |
+| `desk/pairing_tokens.py` | rules | Pairing, tokens and page activations (a `HubState` mixin): pair start, confirm and claim, token issue and revoke, `activation` and `activate`, and the checks every token-bearing request runs under the state's mutex (`resolve_bearer`, `authorized`, `token_in_use`) |
+| `desk/token_store.py` | adapter | `TokenStore`: `config_dir/tokens.json`, the SHA-256 hash and pairing time of each paired token; strict validation, a missing file is the empty set, an unreadable one raises `TokenStoreError`; every change rewrites the whole file through `durable_write` |
+| `desk/durable_write.py` | adapter | `write_durably`: the desk's one crash-durable whole-file replace (0700 directory, 0600 `O_EXCL` temp file, fsync, rename, fsync of the directory); used by the lock store and the token store |
+| `desk/hub_pairing.py` | runtime | Pairing, activation and revoke on the hub (a `Hub` mixin): the HTTP routes and operator ops that reach `pairing_tokens.py`, and the two credential checks the HTTP layer runs before reading a body (`check_token` for the bare stored token, `check_bearer` for `<token>.<activation>`) |
+| `desk/token_revoke.py` | entry | `desk revoke [--token ID]`: through the hub when one answers, else the offline edit of `tokens.json` under the run lock's probe; its messages and exit codes |
+| `desk/session_list.py` | adapter | `GET /desk/api/sessions`: the kept sessions a tablet can enroll, from one bounded read of the switchboard's store, labelled through `labels.py` |
+| `desk/locks.py` | adapter | The target lock file (written through `durable_write`, so it is synced before handoff; refuses on unreadable, oversize, malformed or full) |
 | `desk/enrollment.py` | adapter | `enrolled.json` and `desk-settings.json` (`sends_enabled`, `voice_confirm_enabled`): read through `bounded_read`, written and locked through `JsonFile`; `FailedReads` logs a broken file once when it breaks and once when it reads again or is gone |
 | `desk/grants.py` | rules | Conversation grants (a `HubState` mixin): the one-page rule, grant, beat and end, the voice-send checks at `begin_send` and `hand_off`, the voice gate's in-memory copy; refusal reasons |
 | `desk/page_build.py` | adapter | `PageFiles`: the page files read once at hub start and served from memory, and their build id (`<meta name="desk-build">`), which a pairing claim must match |
 | `desk/bounded_read.py` | adapter | `read_bounded`: one non-blocking open, no link followed, a regular file only, at most N bytes (absent vs. unreadable); shared by enrollment and `startup_registry` |
-| `desk/labels.py` | adapter | Target labels from a bounded, cached read of each transcript's head and tail |
+| `desk/labels.py` | adapter | Target labels from a bounded, cached read of each transcript's head and tail; `has_transcript` tells a session with a transcript from one without |
 | `desk/peer.py` | rules + adapter | Channel identity: peer PID from the socket, `/proc` walk, session-file check and recheck; `process_presence` (whether a pid and start time still run), shared with locks and the startup acknowledgement |
 | `desk/startup_identity.py` | rules | Launch identity for the startup acknowledgement: `StartupRefusal` (reasons and statuses), argv, foreground and session-file rules, the view digest |
 | `desk/startup_ack.py` | adapter | The startup acknowledgement: reads the supervisor's tmux panes and `/proc`, lists blocked sessions, sends the one guarded Enter; one Enter per view; rate limits |
 | `desk/startup_registry.py` | adapter | Claude's `sessions/<pid>.json` for the acknowledgement, through `read_bounded` (absent vs. unreadable) |
 | `desk/channel.py` | runtime | The channel server: MCP over stdio plus the hub socket client |
 | `desk/hub.py` | runtime | Wires the state, the channel socket, the operator socket and HTTPS |
-| `desk/http_server.py` | adapter | HTTPS (stdlib `ssl` + `ThreadingHTTPServer`), Host/Origin/token guards, long-poll |
+| `desk/http_server.py` | adapter | HTTPS (stdlib `ssl` + `ThreadingHTTPServer`), Host/Origin/credential guards (bare token or bearer, per route), long-poll |
 | `desk/operator.py` | adapter | The 0600 operator socket and its client (`pair`, `revoke`, `sends`, `voice`, `status`, `clear`, `enroll`, `unenroll`, `startup_view`, `startup_ack`) |
 | `desk/cli.py` | entry | `llm-switchboard desk serve|pair|revoke|status|enroll|unenroll|sends|voice|ack|flags|install-config` |
 | `launcher.py`, `supervisor.py` | runtime | Start a kept Pi session through `claudepd`, adding desk flags only if enrolled at launch |
@@ -64,6 +70,7 @@ All 0600 in 0700 directories.
 | --- | --- | --- |
 | `config_dir/enrolled.json` | `{"sessions": {<session id>: {"since": <unix s>}}}` and nothing else; an unreadable file (anything but a regular file, such as a FIFO or a link, or over 64 KiB, counts as unreadable and is never waited on), or any key or record of another shape (a `null` record, an extra field), makes the whole file malformed: the hub publishes no Pi or Mac enrollment, the supervisor launches without desk flags, and the startup acknowledgement, enroll and Pi unenroll refuse (503). An enroll needs both enrollment files readable; Pi unenroll needs only this file, and Mac unenroll needs only `enrolled-hosts.json` | 64 sessions, 64 KiB |
 | `config_dir/desk-settings.json` | `{"sends_enabled": false, "voice_confirm_enabled": false}`, both switches off by default; read the same bounded way, and anything unreadable reads as both off. `desk sends` and `desk voice` each change one key in one locked read-modify-write that keeps the other (a file holding only one key keeps it; a broken file is replaced, and the other switch then reads as off); any other key is dropped | fixed, 64 KiB |
+| `config_dir/tokens.json` | `{"version": 1, "tokens": [{"hash": "<64 lowercase hex>", "created": <unix s>}]}`, exact keys only, no hash twice: the SHA-256 of each paired token and when it was paired. It holds no bearer; a token is 256 random bits, so its hash can't be turned back into it. A missing file is the empty set. A file that is not a regular file, is over 4 KiB, or fails any check above is **unreadable**. Written only by the hub when a claim issues a token or a revoke runs, and by the offline `desk revoke` (below), always through `durable_write`; read once, when the hub starts | 4 entries, under 1 KiB |
 | `config_dir/mcp.json` | The pinned MCP config (`desk install-config` writes it) | fixed |
 | `config_dir/tls/leaf.pem`, `leaf.key` | The hub's TLS leaf (from `scripts/desk-ca.sh`) | fixed |
 | `state_dir/locks.json` | Target locks, no prompt or reply content | 64 entries, 64 KiB |
@@ -190,21 +197,109 @@ retention.
   most 3 pending, at most 10 starts a minute. The operator's `desk pair
   <code>` confirms it. `pair_claim(pair_id, secret)` hands out the token once,
   only when `sha256(secret) == secret_hash` and it is confirmed; 5 wrong
-  secrets kill the pairing.
-- **Tokens**: 32 random bytes, base64url; the hub keeps only their SHA-256.
-  Expire after 7 days, at most 4 (pairing a fifth drops the oldest). Each has a
-  short id for `desk status` and `desk revoke --token <id>`. A revoked or
-  dropped token's long-polls return 401 at once. A revoke deletes the
-  tokens, then waits (at most `STARTUP_REVOKE_WAIT_SECONDS`, 8 s) for every
-  startup acknowledgement still running on a matching token that is no
-  longer valid, including one whose token an earlier revoke deleted (so a
-  second revoke during the first one's wait waits too). In-flight
-  acknowledgements are counted apart from the valid tokens for this. Only a
-  revoke whose wait finished reports success, and then no Enter can follow
-  on those tokens; when the wait runs out it answers `{"ok": false, "error":
-  "revoked for new requests; an acknowledgement is still in progress",
-  "revoked": <n>, "in_progress": true}` (`desk revoke` exits 4). There is no
-  HTTP revoke route.
+  secrets kill the pairing. A pairing is made once per tablet: the token it
+  hands out lasts until `desk revoke` (see Tokens).
+- **Tokens**: 32 random bytes, base64url; the hub keeps only their SHA-256,
+  in memory and in `config_dir/tokens.json` (Files), which holds no bearer.
+  A token **never expires**: it ends only by `desk revoke`, so it survives
+  a page reload, a browser restart, a hub restart and a Pi reboot. At most 4
+  are paired (`MAX_TOKENS`); at the cap nothing is evicted. `desk pair
+  <code>` is refused (409 `4 tablets are already paired; revoke one first`)
+  and a claim is refused the same way, so a confirmation made below the cap
+  still can't take a fifth slot; revoke one first. Each token has a short
+  id (the first 8 hex digits of its hash) for `desk status` and
+  `desk revoke --token <id>`.
+  - **The store is known or unreadable.** *Known*: the hub holds the set it
+    read when it started or has decided since. *Unreadable*: the file exists
+    but could not be read or failed validation. The hub then does not know
+    who is paired, which is different from knowing nobody is: every
+    token-bearing request and every pairing call (`pair/start`, `desk pair`,
+    `pair/claim`) answers 503 `token store unreadable`, never 401 (so the
+    tablet keeps its token), nothing is issued, and a targeted revoke is
+    refused. The file is read once, at hub start, and never again by a
+    running hub. An unreadable store becomes known only by a hub restart
+    that reads the file cleanly, or by `desk revoke` with no id, which makes
+    the store known and empty in memory at once, whether or not its write
+    succeeds.
+  - **Issue** (a claim, store known) writes the new set to `tokens.json`
+    under the state's mutex, and only after the write returned adds the
+    token to memory, deletes the pairing and answers it. A failed write
+    answers 503 `token store error`, leaves memory and the confirmed
+    pairing as they were (the page's next claim poll tries again) and sets
+    `token_store_error` (shown by `desk status`) until a later write
+    succeeds.
+  - **Revoke** deletes the matching tokens and their activations from
+    memory first (it takes effect at once, whatever the disk does), then
+    always writes the remaining set to `tokens.json`, matched or not, so a
+    revoke that reports success has made the absence durable itself. A
+    revoke with no id also deletes every pending pairing, confirmed or not,
+    so a code confirmed before it can't be claimed after it. A revoked
+    token's long-polls return 401 at once. The revoke then waits (at most
+    `STARTUP_REVOKE_WAIT_SECONDS`, 8 s) for every startup acknowledgement
+    still running on a matching token that is no longer valid, including
+    one whose token an earlier revoke deleted (so a second revoke during
+    the first one's wait waits too, and can't write a set older than the
+    first's). In-flight acknowledgements are counted apart from the valid
+    tokens for this. The result carries two facts apart: `settled` (the
+    wait finished, so no Enter can follow on those tokens) and `stored`
+    (the file was written). When the wait runs out the operator answer is
+    `{"ok": false, "error": "revoked for new requests; an acknowledgement
+    is still in progress", "revoked": <n>, "settled": false, "stored":
+    <bool>, "in_progress": true}`; when the write failed the error is
+    `revoked for this run; the token file could not be written, so a
+    revoked token may return at the next hub restart` (see "Operator
+    socket and CLI" for what `desk revoke` prints). There is no HTTP revoke
+    route.
+  - **A token nobody holds.** If a claim's answer is lost after the write
+    (the connection drops, the tab dies), or the file's replace succeeded
+    but the directory fsync failed and the hub restarted, the file lists a
+    token no page has. It is harmless as a credential (the raw token is
+    gone) but takes a slot, and while more than one token is paired the hub
+    refuses a conversation grant (409 `another page is paired; revoke its token
+    first`). Recovery is by id: the tablet's Settings shows the id to keep,
+    `desk status` lists every id, and `desk revoke --token <id>` removes
+    one. Nothing is evicted by guess, and a token is not called an orphan
+    merely because the tablet in hand shows another id. When the operator
+    can't tell which is which (for example an unpaired tablet refused at
+    the cap, which has no id to show), `desk revoke` with no id and then
+    pairing again is the recovery.
+- **Activation** (per page load). A stored token alone can only activate;
+  every other protected call also needs the page load's current
+  *activation*. The hub keeps, per token and in memory only, a count of
+  activations in this hub run and the current activation (16 random bytes,
+  hex). Both die with the hub run, so a page from before a hub restart holds
+  an activation the new run never issued, and everything it sends is 412.
+  Activating takes two calls (HTTPS API): the first reads `prior`, an opaque
+  string made of this run's epoch and the token's count, and the second
+  sends it back unchanged. In one hold of the state's mutex the hub checks
+  the token is still paired, the page's build, and that `prior` is exactly
+  the token's present epoch and count; only then does it add one to the
+  count, replace the activation, end a grant that token holds, wake the
+  token's long-polls and answer the new activation. A page destroyed after
+  it sent `activate` can't read `prior` again, so if its request runs after
+  a newer page has activated (or in a later hub run) `prior` no longer
+  matches and the request changes nothing: it can never take over from the
+  newer page or end its grant.
+  - **What the fence stops.** A replaced activation gains no new authority:
+    a new grant, a ticket's use, a send's admission or its hand-off, an
+    enrollment edit, a clear, an acknowledgement's admission. A request an
+    earlier page load had already sent, even one the hub had fully read and
+    that was waiting for the mutex, finds its activation replaced when it
+    runs and is refused with no effect. A send rechecks its bearer at
+    hand-off, on the path that already handles a token revoked in flight, so
+    an activation replaced between begin and hand-off ends the send as not
+    handed off. A long-poll under a replaced activation is answered 412 at
+    once, as a revoked token's is answered 401 at once.
+  - **What it does not undo.** An effect already admitted: a hand-off that
+    has begun writing finishes, the cleanup after a committed unenroll
+    finishes, and a startup Enter already counted in `_tokens_in_use` may
+    still follow. A recheck made after a hand-off never answers 412 or "not
+    sent". A startup acknowledgement in flight when its page is replaced may
+    still press Enter: activation doesn't wait for it the way a revoke does.
+- **Grant expiry is not token lifetime.** A conversation grant is a 15 s
+  lease renewed by beats (Conversation mode, "Hub side"); it ends with the
+  lease, a revoke of its token, or a newer page load activating that token.
+  None of that touches the token, which stays paired.
 
 ## Text rule
 
@@ -229,13 +324,17 @@ Origin and sends no referrer anywhere else) and
 base-uri 'none'; form-action 'none'`. No CORS headers, ever. POST bodies are
 JSON (`Content-Type: application/json`), at most 16 KiB, and need `Origin:
 https://localhost:<port>` exactly (`null` is refused). Errors are
-`{"error": "<reason>"}` with 400 (bad input), 401 (no or bad token), 403
-(refused: sends off, wrong origin), 404, 409 (state conflict: busy, stale
-ticket or generation, not enrolled, delivery in progress, the session's
-channel still running, a startup acknowledgement whose checks fail), 413,
-429 (rate limit, or another startup acknowledgement in progress) or 503
-(lock store error, enrollment file unreadable, the session's channel or
-process can't be checked, tmux didn't answer). A 503 whose body also has
+`{"error": "<reason>"}` with 400 (bad input), 401 (no, unknown or revoked
+token), 403 (refused: sends off, wrong origin, a page build that isn't this
+hub's), 404, 409 (state conflict: busy, stale ticket or generation, not
+enrolled, delivery in progress, the session's channel still running, a
+startup acknowledgement whose checks fail, a lost activation race, the
+cap of paired tablets), 412 (a paired token whose activation is missing or
+replaced; used for nothing else), 413, 429 (rate limit, or another startup
+acknowledgement in progress) or 503 (lock store error, token store
+unreadable or unwritable, enrollment file unreadable, the session's channel
+or process can't be checked, tmux didn't answer). A 401 always carries
+`WWW-Authenticate: Bearer`. A 503 whose body also has
 `"delivery": "unknown"` (only from the startup acknowledgement) means tmux
 may have typed the key; every other error means nothing was typed.
 
@@ -262,14 +361,46 @@ Unauthenticated:
   the page (`STATIC_ROUTES`), read once at hub start and served from
   memory; `/desk` carries the build id.
 - `POST /desk/pair/start {secret_hash}` -> `{pair_id, code, expires_in}`.
-- `POST /desk/pair/claim {pair_id, secret, build}` -> `{token, expires_at}`; 409
+- `POST /desk/pair/claim {pair_id, secret, build}` -> `{"token": "<43
+  characters, base64url>"}`, once, with no expiry; 409
   `{"error": "not confirmed"}` while waiting (the page polls every 2 s); 403
   `page out of date; reload it` when `build` isn't this hub's page build; 409
-  `a conversation is in progress` while a conversation grant is live.
+  `a conversation is in progress` while a conversation grant is live; 409
+  `4 tablets are already paired; revoke one first` at the cap, with nothing
+  evicted; 400 `bad pair_id or secret`; 404 `no such pairing`; 403
+  `wrong secret`; 503 `token store error` when the token file could not be
+  written (the confirmed pairing stays; poll again); 503 `token store
+  unreadable`. `pair/start` also answers 503 `token store unreadable`
+  while the store is unreadable, and 400 `bad secret_hash`, 429 `too many
+  pairing attempts` or `too many pending pairings`.
 
-Protected (`Authorization: Bearer <token>`; checked before the body is read
-and again inside the state's lock with each mutation, so a token revoked
-while its request was in flight changes nothing):
+A paired token takes two credential forms, each only on its own routes. A
+stored token alone is refused (412) on every protected route except the two
+that activate it.
+
+Stored token (`Authorization: Bearer <token>`; checked before the body is
+read; the body is a JSON object like every POST):
+- `POST /desk/api/activation {}` -> `{"prior": "<epoch>.<count>"}`, an opaque
+  string naming where the token's activations stand in this hub run. 401
+  `unauthorized` (also for an unknown, revoked or `<token>.<activation>`
+  bearer); 503 `token store unreadable`.
+- `POST /desk/api/activate {build, prior}` -> `{"activation": "<32 hex>"}`,
+  `prior` sent back unchanged. 401 `unauthorized` (checked first, so a
+  revoked tablet hears 401, not 403); 403 `page out of date; reload it` when
+  `build` isn't this hub's page build; 409 `activation raced` when `prior`
+  is missing or no longer exact (nothing changed: read `prior` again and
+  activate again); 503 `token store unreadable`. It replaces the token's
+  activation and ends a grant that token holds (Hub state, Activation).
+
+Protected (`Authorization: Bearer <token>.<activation>`, the stored token and
+the page load's current activation; checked before the body is read and
+again inside the state's lock with each mutation, so a token revoked or an
+activation replaced while its request was in flight changes nothing. 401
+`unauthorized` for no header or an unknown or revoked token; 412 `stale
+page` for a paired token whose activation is missing, replaced, or from an
+earlier hub run, and for the bare stored token alone; 503 `token store
+unreadable` while the store is unreadable. A long-poll whose bearer stops
+being current is answered 401 or 412 at once):
 - `GET /desk/api/state?after=<version>`: returns at once when the state
   version differs from `after` (or `after` is absent), else holds up to 25 s
   and returns the unchanged state. Body:
@@ -277,8 +408,9 @@ while its request was in flight changes nothing):
   `Target = {host: "pi", session_id, label, cwd, enrolled, registration:
   "replied"|"registered"|"none"|"ambiguous", generation, lock: {lock_id,
   request_id, since, earlier_run} | null}`. `label` is the session's title
-  from its transcript, else its folder name, else the id's first 8
-  characters; the hub works it out in its 5 s loop and on registration from
+  from its transcript (the custom title, else the AI title, else the
+  summary, else the session's first prompt cut to one line), else its
+  folder name, else the id's first 8 characters; the hub works it out in its 5 s loop and on registration from
   the transcript's first 64 KiB and last 256 KiB, rereading only when the
   file's inode, size or mtime changed, never while answering this request
   (a custom title only in the middle of a larger file is missed; a record
@@ -301,6 +433,41 @@ while its request was in flight changes nothing):
   the conversation grant (see "Conversation mode").
 - `POST /desk/api/clear {session_id, lock_id}` -> `{cleared: true}`.
 - `POST /desk/api/enroll {session_id}`, `POST /desk/api/unenroll {session_id}`.
+- `GET /desk/api/sessions` (no body, no query) -> `{"sessions":
+  [{session_id, label, cwd}], "error": null | "<text>"}`: the Pi sessions
+  the tablet can enroll, answered on demand and never part of the
+  long-polled state. It also answers 401, 412 and 503 as above.
+  - *Source.* The enabled records of the switchboard's store
+    (`paths.STORE_FILE`), read by one bounded open (at most 1 MiB, nesting
+    at most 4) and never through `Store.load()`. A record whose id is not a
+    session id, that is not an object, whose `updated_at` is not a finite
+    number (absent counts as 0) or whose `title` or `cwd` is not a string
+    is skipped. Every id the published enrollment view lists (enrolled on
+    any host) and every conflicted id is left out. A missing store is an
+    empty list with `error: null`.
+  - *Order and limits.* `updated_at` newest first, at most 64, and the cut
+    comes before any label is read, so a long store costs at most 64 label
+    reads. `label` is cut to 80 characters and `cwd` to 120; a lone
+    surrogate is replaced, never a 500.
+  - *Label and `cwd`.* The same ones the targets list would show for the
+    session: the transcript's current title and folder through `labels.py`
+    when a transcript exists (a session renamed or moved since it was kept
+    shows its current name and folder), and the store's `title` (one line,
+    else the folder name of its `cwd`, else the id's first 8 characters)
+    and `cwd` only for a session that has not written a transcript yet. The
+    store's `name`, the Remote Control alias, is never used. As for
+    targets, an unnamed session's label can be its first prompt cut to one
+    line: it is the prompt's text, which is never logged (log lines carry
+    the exception class and the id's first 8 characters only) and leaves
+    the Pi only in this answer to the paired page.
+  - *`error`.* An unreadable or invalid store answers 200 with `sessions:
+    []` and one of `kept sessions could not be read` (open or read failed,
+    not a regular file, over 1 MiB) or `kept sessions file is not valid`
+    (not UTF-8, not JSON, nested deeper than 4, or the wrong shape). The
+    hub checks the bearer again after the label reads, so an activation
+    replaced meanwhile is 412, not an answer.
+  - The tablet enrolls a listed session with `POST /desk/api/enroll
+    {session_id}`.
 - `GET /desk/api/startup` -> `{sessions: [Blocked]}`: the enrolled sessions
   whose supervisor pane shows the development-channel warning. `Blocked =
   {session_id, capture, digest, refusal}`: `capture` is the pane's text
@@ -340,12 +507,17 @@ while its request was in flight changes nothing):
 
 `llm-switchboard desk <command>` runs as `pi` and talks to the hub over
 `operator.sock` (same framing as the channel socket, request `{op, ...}`,
-response `{ok, ...}`): `pair <code>`, `revoke [--token <id>]` (all tokens when
-no id; exits 4 with **revoked for new requests; an acknowledgement is still
-in progress** when its bounded wait for one ran out, and running it again
-waits again), `status` (epoch, registrations, locks, token ids and expiry, sends
+response `{ok, ...}`): `pair <code>` (at the cap of 4 paired tablets: stderr
+`desk: 4 tablets are already paired; revoke one first`, exit 1, nothing
+evicted; while the token store is unreadable: `desk: token store
+unreadable`, exit 1), `revoke [--token <id>]` (all tokens when no id; see
+"Revoking a pairing" below), `status` (epoch, registrations, locks,
+`tokens: [{token_id, created}]` oldest first with `created` in unix
+seconds and never a hash, `token_store_error`, `pending_pairings`, sends
 flag, voice flag, and the live conversation's session, generation and
-token id or `null`), `clear <session id> <lock id>`, `sends on|off` and `voice
+token id or `null`; `token_store_error` is `null`, the reason the token
+file was unreadable, or the last failed write's reason until a write
+succeeds), `clear <session id> <lock id>`, `sends on|off` and `voice
 on|off` (persisted in `desk-settings.json`), `enroll|unenroll <session id>`
 (the hub edits `enrolled.json` and publishes it under its policy lock;
 unenroll drops the session's registrations at once). `sends`, `voice`,
@@ -366,6 +538,50 @@ same checks as the page. `flags` (prints the launch flags) and
 `install-config` (writes `mcp.json`) never need the hub.
 `serve` runs the hub. A request line is at most 4 KiB; at most 4 connections
 are served at once, and another gets `{"ok": false, "error": "busy"}` at once.
+
+### Revoking a pairing
+
+`desk revoke [--token <id>]` is the off switch for a tablet: a pairing has
+no expiry, so this is the only way one ends. With no id it removes every
+pairing and every pending pairing code (a code confirmed before it can't be
+claimed after it); with an id it removes that one. It is what to run when
+the tablet is lent, lost or replaced.
+
+- **With a hub answering**, the hub revokes (Hub state, Revoke) and says
+  whether the file was written (`stored`) and the acknowledgement wait
+  finished (`settled`). Success prints the JSON `{"revoked": <n>}` and
+  exits 0. The operator answer on failure is `{"ok": false, "error": ...,
+  "revoked", "settled", "stored", "in_progress"}`; a targeted revoke while
+  the store is unreadable answers `{"ok": false, "error": "token store
+  unreadable"}`.
+  - *Not stored* (the token is revoked for this run, but a revoked token may
+    return at the next hub restart): stderr `desk: revoked for this run; the
+    token file could not be written, so a revoked token may return at the
+    next hub restart. Run again: llm-switchboard desk revoke[ --token ID]`,
+    naming the exact command that was run, with its `--token <id>` when one
+    was given (a bare `desk revoke` would drop every other tablet). Exit 1.
+  - *Not settled* (an acknowledgement is still running): stderr `desk:
+    revoked for new requests; an acknowledgement is still in progress; run
+    `<command>` again to wait for it`. Exit 4. Both lines print when both
+    failed.
+  - Any other refusal prints `desk: <error>`, exit 1.
+- **With no hub listening** (the operator client proved nothing was sent to
+  any hub) and the run lock's probe on `hub.lock` held, so no hub can start
+  meanwhile, the command edits `tokens.json` itself, always writing it,
+  matched or not. It works with the hub stopped, and prints `<path>:
+  removed <R> of <N> pairings (no hub running)`, or `<path>: was unreadable;
+  replaced with no pairings (no hub running)`, exit 0. An unreadable file is
+  replaced by the empty set for a revoke with no id and refused for a
+  targeted one (`desk: revoke refused: token store unreadable`, exit 1). A
+  hub starting or stopping holds the run lock: `desk: revoke refused:
+  <reason>` (the same advice as the link commands' offline refusals), exit
+  1, and nothing is edited. A failed write prints the not-stored line
+  above, exit 1.
+- **When the answer is lost** (the connection dropped or timed out after the
+  request reached a hub), the command edits nothing: the hub may already
+  have revoked and written the file. It prints `desk: <reason>; nothing was
+  edited here. Check it before running `<command>` again` and exits 4;
+  `desk status` shows what is left.
 
 ## Channel identity
 
@@ -404,6 +620,42 @@ The adb unit is restarted when the serial, `bin/desk-adb-link`'s checksum
 unit file changed, enabled if active but disabled, and disabled and stopped
 when `DESK_ADB_SERIAL` is empty. Each action is printed.
 
+## Pairing across restarts: install, rollback, restore and a lost tablet
+
+A pairing lives in `config_dir/tokens.json` (Files) until `desk revoke`
+removes it, so a hub restart, a Pi reboot and a restart of the tablet link
+need nothing. The Mac relay is unaffected: no link frame carries a token,
+and the relay needs no restart for a hub that keeps pairings.
+
+- **First start on this code.** The file doesn't exist yet, which reads as
+  nobody paired: a tablet paired under code that kept tokens in memory only
+  pairs once more, and then keeps its pairing.
+- **Going back to older code.** Code that keeps tokens in memory neither
+  reads nor clears `tokens.json`, so a later upgrade would admit the saved
+  pairings again. Before installing it, stop the hub and run `llm-switchboard
+  desk revoke` with no id (the offline form, Operator socket and CLI), which
+  empties the file.
+- **Restoring an SD image or the config directory.** A restored
+  `tokens.json` may list pairings revoked since it was taken, and the hub and
+  the tablet link start by themselves at boot. Keep the tablet unplugged
+  from the Pi, or the hub unit disabled (`systemctl --user disable
+  llm-switchboard-desk`), from before the restored system first boots until
+  `llm-switchboard desk revoke` with no id has succeeded against that
+  system's config directory, run by code that knows the token file. An
+  ordinary reboot or restart needs neither.
+- **A token nobody holds**: Hub state, Tokens. Recovery is by id.
+- **A lost or borrowed tablet.** The token is useful only where port 8796 is
+  reachable: through the Pi's USB link to this tablet, or on the Pi itself.
+  Away from the van it opens nothing. Plugged into the Pi and unlocked, the
+  tablet is the desk (whatever the sends and voice switches allow) until
+  `desk revoke`; the tablet's screen lock, which Android already requires for
+  the desk CA, is the only barrier. That is the accepted cost of a pairing
+  with no expiry (Jacob, 2026-12-02: "make the token not expire"; see "Who
+  the design defends against" for the same owner's decision about the Pi's
+  authority). `desk revoke` on the Pi is the off switch: it works with the
+  hub stopped, also cancels codes waiting to be claimed, and is what to run
+  when the tablet is lent, lost or replaced.
+
 ## Enrollment and launch
 
 For a kept Pi session, `llm-switchboard desk enroll <session id>` adds the
@@ -412,6 +664,8 @@ It does not restart a running session. `desk unenroll <session id>` stops hub
 routing immediately; the next launch omits the flags. If enrollment cannot
 be read, the supervisor launches normally without desk flags. The prompt-send
 switch (`desk sends on|off`) does not control enrollment or launching.
+The kept sessions that can still be enrolled are listed by `GET /desk/api/sessions`
+(HTTPS API); enrolling one is the same `enroll` call as typing its id.
 
 Claude waits at **Loading development channels** before Remote Control starts.
 The picker shows **Startup blocked**; expand the row for its attach command
@@ -647,7 +901,7 @@ flag opens it, and spoken text is never rewritten to make up for a leak.
   holding a token during a conversation, but a token count can't prove
   quiet: a revoked or disconnected page keeps its last snapshot and can
   still play a reply locally, an utterance already playing outlives a
-  revoke, and a closed tab's token stays valid for its seven days.
+  revoke, and a closed tab's token stays valid until `desk revoke`.
 
 ### Commands
 
@@ -677,7 +931,7 @@ and, once the current request's reply has come, the reply's full text. It
 is modal: focus moves to its End control, and the page behind it is inert
 (not reachable by keyboard) until Close, which returns focus to Start, or
 to the session's heading while Start is disabled. When the token goes (a
-401, a revoke, expiry), the overlay keeps only the end reason: the reply,
+401, a revoke), the overlay keeps only the end reason: the reply,
 the draft and the session's label are dropped with the snapshot they came
 from, also from an overlay already closed, and the page behind keeps
 nothing the hub sent.
@@ -1049,10 +1303,8 @@ follow the write) among them, leave delivery unknown.
   served route and its file, as read at hub start. A claim from another
   build is refused (403 `page out of date; reload it`), so a tab loaded
   before an install can't pair. A grant is given only to a token that is the
-  only valid token (409 `another page is paired; revoke its token first`);
-  expired tokens are deleted before that count, so a wall-clock step back
-  can't make one valid again during the grant. Closing a tab doesn't revoke
-  its token. While a grant is live, pairing
+  only paired token (409 `another page is paired; revoke its token first`).
+  Closing a tab doesn't revoke its token. While a grant is live, pairing
   claims are refused (409 `a conversation is in progress`).
 - **The grant** (`desk/grants.py`). `POST /desk/api/conversation {session_id,
   generation, epoch}` returns `{grant, expires_in: 15}`: a random id bound to
@@ -1068,8 +1320,8 @@ follow the write) among them, leave delivery unknown.
   end, `begin_send` and `hand_off` each require the exact current, unexpired
   grant for that token, checked under the state's lock (409 `conversation
   grant not current`): an expired grant is never revived by a late beat, and
-  a delayed end naming an old grant doesn't touch a newer one. Revoke, token
-  expiry and token eviction end the grant. Grants live in memory only and
+  a delayed end naming an old grant doesn't touch a newer one. A revoke of its token, and a newer
+  page load activating that token, end the grant. Grants live in memory only and
   die with the epoch.
 - **A voice send.** `POST /desk/api/send` with `confirm: "voice"` needs the
   voice gate on (403 `voice confirm off`), the current grant (409
@@ -2719,6 +2971,7 @@ rule carries the link's exception, in these words:
 | --- | --- | --- |
 | Pi, SD | `config_dir/enrolled-hosts.json` | 4 hosts, 64 sessions, 64 KiB; rewritten only on enroll and unenroll |
 | Pi, SD | `config_dir/link-signers` | 4 lines, 4 KiB; rewritten only by `link-authorize` and `link-revoke` |
+| Pi, SD | `config_dir/tokens.json` | 4 hashes, under 1 KiB (read bound 4 KiB); rewritten only by a claim that issues a token and by `desk revoke`, online or offline |
 | Pi, SD | `~/.ssh/authorized_keys` | one desk line per Mac, at most 4 (replaced, never appended twice) |
 | Pi, SD | `state_dir/locks.json` | unchanged: 64 entries, 64 KiB, Pi and Mac locks together (a Mac lock is about 100 bytes longer) |
 | Pi, SD | `runtime_dir/hub.lock` | one empty file, never written or deleted; holds only a `flock` |
@@ -2741,7 +2994,7 @@ rule carries the link's exception, in these words:
 `/home/pi/.local/state/llm-switchboard/desk` (1 MiB) and none for
 `/home/pi/.config/llm-switchboard/desk`, which phase 1 already writes
 (`enrolled.json`, `desk-settings.json`, `mcp.json`, the TLS leaf) and which
-gains `enrolled-hosts.json`, `link-signers` and the empty `run/hub.lock`:
+gains `enrolled-hosts.json`, `link-signers`, `tokens.json` (under 1 KiB) and the empty `run/hub.lock`:
 the same change adds
 `/home/pi/.config/llm-switchboard/desk:1` (a separate change in that repo).
 
@@ -2893,7 +3146,7 @@ the picker's HTTP stack:
 | `desk/link_hub.py` | Pi | `LinkHub`: admission, `LinkSession` objects and their writers, `RemoteChannel` proxies, presence queries, the signer check (housekeeping and `link_drop`, with its answer: the signer fingerprint it read and the live link, from one hold of the links lock), the handoff gate and its count, the unattributed refusals, the link-wait caps, candidates, link records, the fence check |
 | `desk/remote_enrollment.py` | Pi | `enrolled-hosts.json` under `enrolled.json`'s lock; the owners map, conflicts and the published view; the edit checks over both files and the locks, online and offline |
 | `desk/link_authorize.py` | Pi | `desk link-authorize` (and `--self-test`) / `link-revoke`: the Ed25519 check, the checks and the whole proposed `link-signers` validated by the hub's reader inside both locks, the `link-signers` line and the `authorized_keys` line in their order, both commands holding both locks across both edits, the `link_drop` confirmation against the answer's signer fingerprint, the no-hub outcomes under the run lock, idempotent steps and their report; the offline half of `link-fence` (under the run lock, through `inspect_lock_file`) |
-| `desk/run_lock.py` | both | A process-lifetime exclusive `flock` (`O_NOFOLLOW`, `O_CLOEXEC`, never released before exit; the hub's bounded start wait) and the non-blocking probe held for a block; used by `desk serve` before it constructs the hub and by the offline decisions (`hub.lock`), and by the relay and `relay-install --unload` (`relay.lock`) |
+| `desk/run_lock.py` | both | A process-lifetime exclusive `flock` (`O_NOFOLLOW`, `O_CLOEXEC`, never released before exit; the hub's bounded start wait) and the non-blocking probe held for a block (`run_lock_refusal` words the refusal when the probe finds the lock held); used by `desk serve` before it constructs the hub and by the offline decisions (`hub.lock`), and by the relay and `relay-install --unload` (`relay.lock`) |
 | `ssh_authorized_keys.py` | Pi | The marked-line edit and its lock, shared by `host_authorize` and `link_authorize` |
 | `desk/peer_mac.py` | Mac | macOS process facts through `ctypes` (loaded on first use, so the module imports on Linux for tests): the pinned-interpreter rule, the channel check, `procStart` and mtime rules, recheck, presence |
 | `desk/relay_channels.py` | Mac | The relay's channel socket: accept, uid, hello, verify, local ping/pong and idle, per-channel writers, the 5 s recheck, the refusal cache, local reply refusals |
@@ -2913,6 +3166,12 @@ the picker's HTTP stack:
 | `desk/shallow_json.py` | both | Bounds JSON nesting before decoding |
 | `desk/enrollment_views.py` | Pi | Hub enrollment ownership, conflict checks and candidate views |
 | `desk/grants.py` | Pi | Hub conversation grants and voice-send checks |
+| `desk/pairing_tokens.py` | Pi | Pairing, paired tokens and page activations in `HubState` (a mixin), with the credential checks every token-bearing request runs |
+| `desk/token_store.py` | Pi | `tokens.json`: the paired tokens' hashes and times, strictly validated, rewritten whole |
+| `desk/durable_write.py` | Pi | The one crash-durable whole-file replace, used by the lock store and the token store |
+| `desk/hub_pairing.py` | Pi | Hub pairing, activation and revoke routes and ops, and the bare-token and bearer checks |
+| `desk/token_revoke.py` | Pi | `desk revoke`: online through the hub, offline by editing `tokens.json` under the run lock's probe |
+| `desk/session_list.py` | Pi | `GET /desk/api/sessions`: the kept sessions a tablet can enroll |
 | `desk/hub_enrollment.py` | Pi | Hub enrollment edits, routing revocation and operator-only `clear_stopped` |
 | `desk/hub_link_ops.py` | Pi | Hub handlers for `link_drop` and `link_fence` |
 | `desk/labels.py` | Pi | Reads and caches local session labels and working folders |
