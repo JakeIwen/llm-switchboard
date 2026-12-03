@@ -15,22 +15,6 @@
   // A send's success from desk_logic.classifySend, as a reducer event.
   var SEND_EVENT = { handed_off: EV.SEND_OK, answered: EV.SEND_OK };
 
-  // The send refusals that prove nothing was handed off: refusals.py's
-  // NOT_SENT (`Delivery.NOT_SENT`), which tests/test_desk_conversation_js.py
-  // holds this list equal to. It decides only what the screen says; the
-  // page speaks after none of them.
-  var NOT_SENT = Object.freeze([
-    "ambiguous", "bad confirm", "bad json", "bad request", "bad ticket", "body too large", "busy",
-    "channel identity unusable; not sent", "content type must be application/json", "control character",
-    "conversation grant not current", "conversation grant not for this target", "empty", "invalid character",
-    "leading or trailing whitespace", "length required", "lock file full", "method not allowed",
-    "not enrolled", "not registered", "request not pending", "sends off", "stale epoch", "stale generation",
-    "stale page",
-    "starts with a command character", "target changed; not sent", "ticket expired", "token store unreadable", "too long",
-    "too long for a voice send", "too many outstanding requests", "truncated body", "unauthorized",
-    "unknown ticket", "voice confirm off", "wrong host", "wrong origin"
-  ]);
-
   function detail(r) {
     return r && r.data && typeof r.data.error === "string" ? r.data.error : "HTTP " + (r ? r.status : "?");
   }
@@ -62,10 +46,10 @@
 
   // A send answer proves nothing was handed off when it is a 401 (the token
   // is checked before anything else), a 412 (a stale page, used for nothing
-  // else), with or without its body, or a refusal on NOT_SENT. Words the
+  // else), with or without its body, or a refusal on desk_logic's NOT_SENT. Words the
   // page doesn't know leave delivery unknown.
   function notSent(r) {
-    return r.status === 401 || r.status === 412 || (r.status >= 400 && NOT_SENT.indexOf(refusalOf(r)) !== -1);
+    return r.status === 401 || r.status === 412 || (r.status >= 400 && D.NOT_SENT.indexOf(refusalOf(r)) !== -1);
   }
 
   // A send's answer as a reducer event.
@@ -76,7 +60,7 @@
   }
 
   var api = {
-    NOT_SENT: NOT_SENT, detail: detail, grantOf: grantOf, renewed: renewed, ticketOf: ticketOf, sendEvent: sendEvent
+    detail: detail, grantOf: grantOf, renewed: renewed, ticketOf: ticketOf, sendEvent: sendEvent
   };
   root.DeskConversationAnswers = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

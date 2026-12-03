@@ -40,7 +40,7 @@ process.stdout.write(JSON.stringify({
   paths: C.PATH,
   confirm: L.CONFIRM, request: L.REQUEST_STATE, registration: L.REGISTRATION, limits: L.LIMITS,
   tooLong: L.draftProblem("a".repeat(L.LIMITS.MAX_DRAFT_BYTES + 1)), refusals: D.REFUSALS,
-  notSent: A.NOT_SENT, grantId: L.GRANT_ID.source,
+  notSent: D.NOT_SENT, grantId: L.GRANT_ID.source,
 }));
 """
 

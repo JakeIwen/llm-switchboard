@@ -18,6 +18,22 @@
     "conversation grant not for this target", "too long for a voice send"
   ];
 
+  // The send refusals that prove nothing was handed off: refusals.py's
+  // NOT_SENT (`Delivery.NOT_SENT`), which tests/test_desk_conversation_js.py
+  // holds this list equal to. It decides only what the screen says; the
+  // page speaks after none of them.
+  var NOT_SENT = Object.freeze([
+    "ambiguous", "bad confirm", "bad json", "bad request", "bad ticket", "body too large", "busy",
+    "channel identity unusable; not sent", "content type must be application/json", "control character",
+    "conversation grant not current", "conversation grant not for this target", "empty", "invalid character",
+    "leading or trailing whitespace", "length required", "lock file full", "method not allowed",
+    "not enrolled", "not registered", "request not pending", "sends off", "stale epoch", "stale generation",
+    "stale page",
+    "starts with a command character", "target changed; not sent", "ticket expired", "token store unreadable", "too long",
+    "too long for a voice send", "too many outstanding requests", "truncated body", "unauthorized",
+    "unknown ticket", "voice confirm off", "wrong host", "wrong origin"
+  ]);
+
   // The Pi's own sessions' host (model.HOST).
   var PI = "pi";
 
@@ -159,7 +175,7 @@
   }
 
   var api = {
-    REFUSALS: REFUSALS, classifySend: classifySend, describeRequestState: describeRequestState,
+    REFUSALS: REFUSALS, NOT_SENT: NOT_SENT, classifySend: classifySend, describeRequestState: describeRequestState,
     freezeClear: freezeClear, waitingOver: waitingOver, clearStillValid: clearStillValid, pruneIds: pruneIds,
     destinationOf: destinationOf, badgeFor: badgeFor, canCompose: canCompose, formatTime: formatTime,
     PI: PI, keyOf: keyOf, sameTarget: sameTarget, findTarget: findTarget, requestsFor: requestsFor
