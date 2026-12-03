@@ -460,6 +460,24 @@ class FailedReadLogTest(unittest.TestCase):
         self.assertEqual(self.logged([read] * 5),
                          [f"INFO desk: {path.name} is gone; defaults apply"])
 
+    def test_the_recovery_line_says_what_the_read_found_not_what_the_path_holds_afterward(self):
+        from llm_switchboard.desk import enrollment
+        path = self.config.settings_file
+        read = lambda: DeskSettings(path).sends_enabled()
+        restore = corrupt_keeping_stat_key(path)
+        try:
+            self.logged([read])
+        finally:
+            restore()
+        real = enrollment.read_bounded
+
+        def read_then_remove(target, limit):
+            data = real(target, limit)
+            Path(target).unlink()  # gone between the read and anything after it
+            return data
+        with mock.patch.object(enrollment, "read_bounded", read_then_remove):
+            self.assertEqual(self.logged([read]), [f"INFO desk: {path.name} reads again"])
+
 
 class HubFailedReadLogTest(MacTargetCase):
     def test_the_hub_s_rereads_of_a_file_that_stays_broken_log_once(self):

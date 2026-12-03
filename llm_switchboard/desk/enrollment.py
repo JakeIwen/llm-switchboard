@@ -131,14 +131,16 @@ class FailedReads:
             self._failing[key] = how
         log.warning("desk: %s %s; treating it as empty", path.name, how)
 
-    def read(self, path: Path) -> None:
+    def read(self, path: Path, existed: bool) -> None:
         key = os.path.abspath(path)
         with self._lock:
             if self._failing.pop(key, None) is None:
                 return
         # A removed file also reads cleanly (as empty); say which it is, since
-        # a gone file means the defaults apply and sends stay off.
-        if path.exists():
+        # a gone file means the defaults apply and sends stay off. `existed` is
+        # what that read found: a second look at the path could disagree with
+        # it, or raise outside the read's handler.
+        if existed:
             log.info("desk: %s reads again", path.name)
         else:
             log.info("desk: %s is gone; defaults apply", path.name)
@@ -166,19 +168,23 @@ class ValidatedJson:
     def _load(self) -> tuple[dict, bool]:
         """The content, and whether it failed to read (then empty)."""
         try:
-            data = self._read_json()
+            data, existed = self._read_json_found()
         except (OSError, ValueError, RecursionError):
             FAILED_READS.failed(self.file.path, "unreadable")
             return {}, True
         if not isinstance(data, dict) or not self._valid(data):
             FAILED_READS.failed(self.file.path, "malformed")
             return {}, True
-        FAILED_READS.read(self.file.path)
+        FAILED_READS.read(self.file.path, existed)
         return data, False
 
     def _read_json(self):
+        return self._read_json_found()[0]
+
+    def _read_json_found(self) -> tuple[object, bool]:
+        """The parsed content ({} for no file) and whether the file existed."""
         raw = read_bounded(self.file.path, MAX_DESK_FILE_BYTES)
-        return {} if raw is None else loads_shallow(raw, MAX_DESK_FILE_DEPTH)
+        return ({}, False) if raw is None else (loads_shallow(raw, MAX_DESK_FILE_DEPTH), True)
 
     def _load_for_edit(self) -> dict:
         try:
