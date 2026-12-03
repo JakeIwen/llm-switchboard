@@ -337,7 +337,8 @@ unreadable or unwritable, enrollment file unreadable, the session's channel
 or process can't be checked, tmux didn't answer). A 401 always carries
 `WWW-Authenticate: Bearer`. A 503 whose body also has
 `"delivery": "unknown"` (only from the startup acknowledgement) means tmux
-may have typed the key; every other error means nothing was typed.
+may have typed the key, and so does the catch-all 500 `internal error`;
+every other error means nothing was typed.
 
 The page acts on an answer's status line as soon as it arrives: a 401 on
 any protected request drops its token (and the stored copy, see "The page's
@@ -574,12 +575,15 @@ the tablet is lent, lost or replaced.
     the file may still list the pairing, and a hub restarted now would read
     it and admit it again. stderr `desk: the running hub revoked it in
     memory but did not confirm it on disk; it is probably older than this
-    command. Do not restart it: stop it, revoke while it is stopped (see
-    that succeed), then start it:` and the three commands `systemctl
-    --user stop llm-switchboard-desk`, `<command>` (the same `--token <id>`,
-    or none when every pairing was targeted; the offline form below) and
-    `systemctl --user start llm-switchboard-desk`. Exit 1, and the command
-    never edits the file behind a running hub.
+    command. Do not restart it. Run this one line, which stops the hub,
+    revokes while it is stopped and starts it only if both succeed:` and the
+    line `systemctl --user stop llm-switchboard-desk && <command> &&
+    systemctl --user start llm-switchboard-desk`, where `<command>` is the
+    offline form below with the same `--token <id>`, or none when every
+    pairing was targeted. The `&&` joins keep a failed stop or a failed
+    revoke from reaching the start, and the line then exits with that
+    failure's status. Exit 1, and the command never edits the file behind a
+    running hub.
   - *Not settled* (`in_progress: true`; an acknowledgement is still
     running): stderr `desk: revoked for new requests; an acknowledgement is
     still in progress; run `<command>` again to wait for it`, repeated
@@ -753,10 +757,13 @@ Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
     `pair/start`, on a first attempt or during this recovery, shows
     "Cannot reach the hub; retrying." and continues the same growing delay.
     On the state poll a banner shows the same text until a snapshot comes.
-    A claim polls every two seconds, whatever it is answered; one answered
-    503 `token store error` keeps polling the same claim until the code's
-    own deadline, with "The desk could not save the
-    pairing; retrying."
+    A claim polls every two seconds until the code's own deadline (5 s
+    past its expiry). A 200 with the token ends it with a pairing, and any
+    answer other than the retryable ones ends it with "The code expired or
+    was refused". The retryable answers keep polling the same claim: 409
+    `not confirmed`, a 503 `token store error` (shown as "The desk could
+    not save the pairing; retrying.") or `token store unreadable`, and a
+    connection that failed or gave no answer.
   - A lost connection or any other status on activation: "Cannot reach the
     hub; retrying." (or the hub's answer), retried with a growing delay
     from 1 s to 10 s, the stored token kept.
