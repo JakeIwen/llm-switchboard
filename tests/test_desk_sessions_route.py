@@ -78,6 +78,11 @@ class RouteContentTest(SessionsCase):
                           KEPT_4: record(1.0, title=7)})
         self.assertEqual([s["session_id"] for s in self.sessions()["sessions"]], [KEPT_3])
 
+    def test_an_integer_too_large_for_a_float_rejects_its_record_not_the_request(self):
+        self.store_file.write_text('{"sessions": {"%s": {"enabled": true, "updated_at": %s}, "%s": {"enabled": true, "updated_at": 2}}}'
+                                   % (KEPT_1, "1" + "0" * 400, KEPT_2))
+        self.assertEqual([s["session_id"] for s in self.sessions()["sessions"]], [KEPT_2])
+
 
 class CapTest(unittest.TestCase):
     def test_the_cap_applies_before_any_label_is_read(self):

@@ -82,9 +82,13 @@ def _enabled(record) -> bool:
 
 def _updated_at(record: dict) -> float | None:
     value = record.get("updated_at", 0.0)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    try:
+        number = float(value)  # an integer past float range raises here, not in isfinite
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _row(session_id: str, record: dict, labels: SessionLabels) -> dict:
