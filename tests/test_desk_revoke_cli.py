@@ -123,35 +123,71 @@ class OfflineRevokeTest(unittest.TestCase):
         self.assertIn("Run again: llm-switchboard desk revoke", result.stderr)
 
 
-class OlderHubRevokeTest(unittest.TestCase):
-    """A running hub from before the token file answers `{ok: true, revoked}`
-    with no `stored`: that is no proof the file changed."""
+class ScriptedHubRevokeTest(unittest.TestCase):
+    """A running hub answers with one scripted line. A hub from before the
+    token file answers `{ok: true, revoked}` or, with an acknowledgement
+    unsettled, `{ok: false, error, revoked, in_progress: true}`, never with
+    `stored`; the file on disk still holds the pairing."""
 
-    def test_an_answer_without_stored_is_not_success_and_edits_nothing(self):
-        home = make_home(self)
-        config = desk_config(home)
-        store = TokenStore(config.token_file)
-        store.write([made_up(1)])
-        before = store.path.read_bytes()
-        config.operator_socket.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    def setUp(self):
+        self.home = make_home(self)
+        self.config = desk_config(self.home)
+        self.store = TokenStore(self.config.token_file)
+        self.store.write([made_up(1)])
+        self.token_id = made_up(1).token_id
+        self.config.operator_socket.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def revoke_against(self, answer: dict, *args):
+        before = self.store.path.read_bytes()
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.addCleanup(listener.close)
-        listener.bind(str(config.operator_socket))
+        self.config.operator_socket.unlink(missing_ok=True)
+        listener.bind(str(self.config.operator_socket))
         listener.listen(1)
 
-        def answer_like_an_older_hub():
+        def answer_once():
             conn, _ = listener.accept()
             with conn:
                 conn.recv(4096)
-                conn.sendall(b'{"ok":true,"revoked":1}\n')
-        threading.Thread(target=answer_like_an_older_hub, daemon=True).start()
-        token_id = made_up(1).token_id
-        result = run_desk_cli(home, "revoke", "--token", token_id)
-        self.assertEqual((result.returncode, result.stdout), (EXIT_REFUSED, ""))
+                conn.sendall(json.dumps(answer).encode() + b"\n")
+        threading.Thread(target=answer_once, daemon=True).start()
+        result = run_desk_cli(self.home, "revoke", *args)
+        # A running hub's answer never makes the command edit the file.
+        self.assertEqual(self.store.path.read_bytes(), before)
+        return result
+
+    def assert_stop_offline_start(self, stderr: str, command: str):
+        stop, start = (f"systemctl --user {verb} llm-switchboard-desk" for verb in ("stop", "start"))
+        stop_at, start_at = stderr.index(stop), stderr.index(start)
+        offline_at = stderr.index(command, stop_at)
+        self.assertLess(stop_at, offline_at)
+        self.assertLess(offline_at, start_at)
+        self.assertNotIn("systemctl --user restart", stderr)
+
+    def test_ok_without_stored_says_stop_then_offline_revoke_then_start_and_exits_1(self):
+        for target in ((), ("--token", self.token_id)):
+            with self.subTest(target=target):
+                command = " ".join(["llm-switchboard desk revoke", *target])
+                result = self.revoke_against({"ok": True, "revoked": 1}, *target)
+                self.assertEqual((result.returncode, result.stdout), (EXIT_REFUSED, ""))
+                self.assertIn("did not confirm", result.stderr)
+                self.assert_stop_offline_start(result.stderr, command)
+                self.assertEqual(result.stderr.count(command), 1)
+
+    def test_in_progress_without_stored_reports_both_facts_and_exits_4(self):
+        command = f"llm-switchboard desk revoke --token {self.token_id}"
+        answer = {"ok": False, "error": Refusal.REVOKE_IN_PROGRESS, "revoked": 1, "in_progress": True}
+        result = self.revoke_against(answer, "--token", self.token_id)
+        self.assertEqual((result.returncode, result.stdout), (EXIT_UNKNOWN, ""))
+        wait = f"desk: {Refusal.REVOKE_IN_PROGRESS}; run `{command}` again to wait for it"
+        self.assertEqual(result.stderr.splitlines()[0], wait)
         self.assertIn("did not confirm", result.stderr)
-        self.assertIn("restart", result.stderr)
-        self.assertIn(f"llm-switchboard desk revoke --token {token_id}", result.stderr)
-        self.assertEqual(store.path.read_bytes(), before)
+        self.assert_stop_offline_start(result.stderr, command)
+
+    def test_a_refusal_with_no_revoke_fields_prints_its_error_and_exits_1(self):
+        result = self.revoke_against({"ok": False, "error": Refusal.TOKEN_STORE_UNREADABLE}, "--token", self.token_id)
+        self.assertEqual((result.returncode, result.stdout, result.stderr.strip()),
+                         (EXIT_REFUSED, "", f"desk: {Refusal.TOKEN_STORE_UNREADABLE}"))
 
 
 class FailingStore(TokenStore):
@@ -191,9 +227,19 @@ class OnlineRevokeTest(HubCase):
             result = run_desk_cli(self.home, "revoke", "--token", token_id)
         self.assertEqual(result.returncode, EXIT_UNKNOWN)
         self.assertEqual(result.stderr.strip().splitlines(), [
-            f"desk: {Refusal.REVOKE_NOT_STORED}. Run again: {command}",
             f"desk: {Refusal.REVOKE_IN_PROGRESS}; run `{command}` again to wait for it",
+            f"desk: {Refusal.REVOKE_NOT_STORED}. Run again: {command}",
         ])
+
+    def test_unsettled_but_stored_prints_only_the_wait_and_exits_4(self):
+        bearer = activate_in_process(self.hub.state, pair_in_process(self.hub.state))
+        token_id = hashlib.sha256(bearer.partition(".")[0].encode()).hexdigest()[:TOKEN_ID_LENGTH]
+        self.hub.state.revoke_wait_seconds = 0.3
+        with self.hub.state.token_in_use(bearer):
+            result = run_desk_cli(self.home, "revoke", "--token", token_id)
+        self.assertEqual(result.returncode, EXIT_UNKNOWN)
+        self.assertEqual(result.stderr.strip(), f"desk: {Refusal.REVOKE_IN_PROGRESS}; run "
+                         f"`llm-switchboard desk revoke --token {token_id}` again to wait for it")
 
 
 class OnlineRevokeStoredTest(HubCase):

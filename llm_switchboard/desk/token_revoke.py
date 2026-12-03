@@ -28,9 +28,13 @@ from .token_store import TokenStore
 
 
 BAD_TOKEN_ID_MESSAGE = "--token must be a pairing id from `desk status` (8 lowercase hex characters); nothing was revoked"
-# A hub from before the token file revokes in memory only and says no more.
+HUB_UNIT = "llm-switchboard-desk"
+# A hub from before the token file revokes in memory only and says no more. A restarted hub
+# would read the file and admit the pairing again, so the file is edited while no hub runs.
 HUB_DID_NOT_CONFIRM = ("the running hub revoked it in memory but did not confirm it on disk; it is probably "
-                       "older than this command, so restart it, then run `{command}` again")
+                       "older than this command. Do not restart it: stop it, revoke while it is stopped "
+                       "(see that succeed), then start it:\n"
+                       "  systemctl --user stop {unit}\n  {command}\n  systemctl --user start {unit}")
 OFFLINE_NOT_CONFIRMED = ("the token file could not be written, so the revocation is not confirmed and the "
                          "pairing may still be valid. Run again: {command}")
 
@@ -50,22 +54,24 @@ def run_revoke(config: DeskConfig, token_id: str | None) -> int:
         print(f"desk: {exc}; nothing was edited here. Check it before running `{command}` again",
               file=sys.stderr)
         return EXIT_UNKNOWN
-    if response.pop("ok", None):
-        if response.get("stored") is not True:
-            print(f"desk: {HUB_DID_NOT_CONFIRM.format(command=command)}", file=sys.stderr)
-            return EXIT_REFUSED
+    stored = response.get("stored") is True
+    if response["ok"] and stored:
+        response.pop("ok")
         print(json.dumps(response, indent=2))
         return 0
-    if "stored" not in response:
+    # An older hub's in-progress answer has `in_progress` and no `stored`.
+    unsettled = response.get("in_progress") is True
+    if not response["ok"] and not unsettled and response.get("stored") is not False:
         print(f"desk: {response.get('error', 'refused')}", file=sys.stderr)
         return EXIT_REFUSED
-    if response.get("stored") is not True:
-        print(f"desk: {Refusal.REVOKE_NOT_STORED}. Run again: {command}", file=sys.stderr)
-    if response.get("settled") is not True:
-        # The tokens are gone, but an Enter authorized before may still follow.
+    if unsettled:
+        # The tokens are gone, but an Enter authorized before may still follow: wait first.
         print(f"desk: {Refusal.REVOKE_IN_PROGRESS}; run `{command}` again to wait for it", file=sys.stderr)
-        return EXIT_UNKNOWN
-    return EXIT_REFUSED
+    if "stored" not in response:
+        print(f"desk: {HUB_DID_NOT_CONFIRM.format(unit=HUB_UNIT, command=command)}", file=sys.stderr)
+    elif not stored:
+        print(f"desk: {Refusal.REVOKE_NOT_STORED}. Run again: {command}", file=sys.stderr)
+    return EXIT_UNKNOWN if unsettled else EXIT_REFUSED
 
 
 def _revoke_offline(config: DeskConfig, token_id: str | None, command: str) -> int:
