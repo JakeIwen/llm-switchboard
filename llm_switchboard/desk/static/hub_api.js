@@ -12,8 +12,9 @@
   // call sends (opts.auth false: none), or null when there is none yet.
   // Once `retired()` (page_retire.js), a call sends nothing and a late
   // answer, its status line, body or failure, never settles: it is dropped.
-  // The call whose own status line retired the page still hands its body to
-  // its caller, which learns from it that its send was not sent. `onStatus` hears each call's status line the
+  // A call other than a GET whose own status line retired the page still
+  // hands its answer to its caller, which learns from it that it was not
+  // sent; a read learns nothing from it. `onStatus` hears each call's status line the
   // moment it arrives, before and whatever becomes of the body, with the
   // call's own opts and the session() it started in. `onBodyLost` hears a
   // 200 whose body read failed (nothing usable was received, whether the
@@ -49,7 +50,7 @@
           if (res.status === 200 && !o.retired()) o.onBodyLost(opts, started);
           return null;
         }).then(function (data) {
-          if (o.retired() && !retiredByThis) return never();
+          if (o.retired() && !(retiredByThis && method !== "GET")) return never();
           return { status: res.status, data: data };
         });
       }, function () {

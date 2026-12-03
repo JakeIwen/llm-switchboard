@@ -6,9 +6,10 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const vm = require("node:vm");
 const { G } = require("./grant_ids.js");
 const {
-  L, PATH, POLL, settle, snap, rq, paired, converse, voiceSend, tapTicket, tapRefresh
+  L, PATH, POLL, REASON, settle, snap, target, rq, voiceRq, paired, converse, voiceSend, tapTicket, tapRefresh
 } = require("./page_harness.js");
 const R = require("../../llm_switchboard/desk/static/page_retire.js");
 
@@ -194,4 +195,139 @@ test("the last snapshot's outstanding request alone keeps the page", async () =>
   const h = await paired(snap({ requests: [rq("r1", "handed_off")] }));
   await h.answer(POLL, 412, STALE);
   warned(h);
+});
+
+// Each sender keeps what it handed off, or could not learn, until that
+// operation's own outcome arrives: whatever the selection, the
+// conversation's phase, the tab's visibility or a display timer says.
+
+async function hide(h) {
+  h.document.visibilityState = "hidden";
+  await h.fire("visibilitychange");
+}
+
+test("a voice send handed off, then the tab hidden, then an unrelated 412 before any snapshot lists it", async () => {
+  const h = await paired();
+  await converse(h);
+  await voiceSend(h, "check the logs");
+  await h.answer(PATH.SEND, 200, { request_id: "v1", state: "handed_off" });
+  await hide(h);
+  assert.match(h.state(), new RegExp(REASON.HIDDEN));
+  await h.answer(POLL, 412, STALE);
+  warned(h);
+});
+
+test("a voice send hidden while its POST was out and handed off after, then an unrelated 412", async () => {
+  const h = await paired();
+  await converse(h);
+  await voiceSend(h, "check the logs");
+  await hide(h);
+  await h.answer(PATH.SEND, 200, { request_id: "v1", state: "handed_off" });
+  await h.answer(POLL, 412, STALE);
+  warned(h);
+});
+
+test("a voice hand-off a snapshot shows answered after the tab was hidden no longer keeps the page", async () => {
+  const h = await paired();
+  await converse(h);
+  await voiceSend(h, "check the logs");
+  await h.answer(PATH.SEND, 200, { request_id: "v1", state: "handed_off" });
+  await hide(h);
+  await h.answer(POLL, 200, snap({ requests: [voiceRq("v1", "answered", "Done.")] }));
+  await h.answer(POLL, 412, STALE);
+  assert.equal(h.reloads, 1);
+});
+
+// Two targets, s1 selected, and a tap send to it left open.
+async function tapSendThenSwitch() {
+  const two = snap({ targets: [target("s1"), target("s2")] });
+  const h = await paired(two);
+  h.target("s1").click();
+  await tapSend(h);
+  h.target("s2").click();
+  await h.answer(PATH.SEND, 200, { request_id: "t1", state: "handed_off" });
+  return { h, two };
+}
+
+test("a tap send handed off after the selection moved to another target, then an unrelated 412", async () => {
+  const { h } = await tapSendThenSwitch();
+  await h.answer(POLL, 412, STALE);
+  warned(h);
+});
+
+test("a tap hand-off answered after a target switch no longer keeps the page once a snapshot shows it answered", async () => {
+  const { h, two } = await tapSendThenSwitch();
+  await h.answer(POLL, 200, Object.assign({}, two, { version: two.version + 1, requests: [rq("t1", "answered", "ok")] }));
+  await h.answer(POLL, 412, STALE);
+  assert.equal(h.reloads, 1);
+});
+
+// "Result unknown." on the startup view, and no listing since. The page's
+// Date.now (the outcome's minute) follows the harness clock.
+async function unknownEnter() {
+  const h = await paired();
+  const PageDate = vm.runInContext("Date", h.win);
+  const base = PageDate.now() - h.t;
+  PageDate.now = () => base + h.t;
+  await h.answer(STARTUP, 200, { sessions: [{ session_id: "s1", digest: "d1", capture: "warning" }] });
+  h.$("startup-list").all((k) => k.getAttribute("data-testid") === "startup-ack")[0].click();
+  await settle();
+  await h.answer(ACK, 200, { sent: false });
+  return h;
+}
+
+test("\"Result unknown.\" still on screen after a polling outage longer than its minute, then a 412", async () => {
+  const h = await unknownEnter();
+  await h.advance(61000);
+  assert.match(h.$("startup-outcomes").textContent, /^Result unknown/);
+  await h.answer(POLL, 412, STALE);
+  warned(h);
+});
+
+test("an unknown Enter no longer keeps the page once a listing shows its session gone", async () => {
+  const h = await unknownEnter();
+  await h.answer(STARTUP, 200, { sessions: [] });
+  await h.advance(61000);
+  await h.answer(POLL, 412, STALE);
+  assert.equal(h.reloads, 1);
+});
+
+// A call's own 412 proves that call was not accepted, from its status line
+// alone; only a read gets nothing back once it retired the page.
+
+test("a tap send's own 412 with its body lost shows not sent, while another request keeps the page", async () => {
+  const h = await paired(snap({ requests: [elsewhere()] }));
+  await tapSend(h);
+  await h.headers(PATH.SEND, 412).then((b) => b.lose());
+  warned(h);
+  assert.equal(h.$("send-result").textContent, "Not sent: stale page.");
+});
+
+test("a voice send's own 412 with its body lost settles it as not sent", async () => {
+  const h = await paired();
+  await converse(h);
+  await voiceSend(h, "check the logs");
+  await h.headers(PATH.SEND, 412).then((b) => b.lose());
+  assert.equal(h.reloads, 1);
+  assert.match(h.state(), new RegExp(REASON.NOT_SENT));
+  assert.doesNotMatch(h.state(), new RegExp(REASON.UNKNOWN));
+});
+
+test("an acknowledgement's own 412 with its body lost settles it as not sent, while another request keeps the page", async () => {
+  const h = await paired(snap({ requests: [elsewhere()] }));
+  await h.answer(STARTUP, 200, { sessions: [{ session_id: "s1", digest: "d1", capture: "warning" }] });
+  h.$("startup-list").all((k) => k.getAttribute("data-testid") === "startup-ack")[0].click();
+  await settle();
+  await h.headers(ACK, 412).then((b) => b.lose());
+  warned(h);
+  assert.match(h.$("startup-outcomes").textContent, /^Not sent to label s1: HTTP 412\. Nothing was typed/);
+  assert.doesNotMatch(h.$("startup-list").textContent, /Sending Enter/);
+});
+
+test("a 412 answering the state poll leaves the connection line at Stopped", async () => {
+  const h = await paired(snap({ requests: [elsewhere()] }));
+  await h.headers(POLL, 412).then((b) => b.arrive(STALE));
+  warned(h);
+  await h.advance(60000);
+  assert.equal(h.$("conn").textContent, "Stopped");
 });

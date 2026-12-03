@@ -61,10 +61,11 @@
   }
 
   // A send answer proves nothing was handed off when it is a 401 (the token
-  // is checked before anything else) or a refusal on NOT_SENT. Words the
+  // is checked before anything else), a 412 (a stale page, used for nothing
+  // else), with or without its body, or a refusal on NOT_SENT. Words the
   // page doesn't know leave delivery unknown.
   function notSent(r) {
-    return r.status === 401 || (r.status >= 400 && NOT_SENT.indexOf(refusalOf(r)) !== -1);
+    return r.status === 401 || r.status === 412 || (r.status >= 400 && NOT_SENT.indexOf(refusalOf(r)) !== -1);
   }
 
   // A send's answer as a reducer event.

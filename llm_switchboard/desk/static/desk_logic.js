@@ -49,6 +49,10 @@
     if (r.status === 401) {
       return { outcome: "not_sent", tone: "bad", text: "Not sent: this tablet is not authorised." };
     }
+    // The hub answers 412 for a stale page only, before it creates a request.
+    if (r.status === 412) {
+      return { outcome: "not_sent", tone: "bad", text: "Not sent: stale page." };
+    }
     if (r.status >= 400 && r.status < 500 && err !== null && REFUSALS.indexOf(err) !== -1) {
       return { outcome: "not_sent", tone: "bad", text: "Not sent: " + err + "." };
     }

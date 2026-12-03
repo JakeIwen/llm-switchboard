@@ -281,10 +281,10 @@
     // it (`from`, a SNAPSHOT_FROM): a 200 with none silences; a running
     // conversation's reducer takes one in version order, an older one or
     // one from an earlier pairing only for the target problem it shows,
-    // never as state; and only one that shows the target usable leaves a
-    // closing cue playing. The poll's alone can end the wait for an
-    // abandoned grant request, by showing a new hub epoch. Only a usable
-    // one waits for the timers already due (heard).
+    // never as state, and an ended one only to settle its hand-offs; only
+    // one that shows the target usable leaves a closing cue playing. The
+    // poll's alone can end the wait for an abandoned grant request, by
+    // showing a new hub epoch. Only a usable one waits for the timers already due (heard).
     function snapshot(state, from) {
       var usable = !!state && !(c.dest && L.targetProblem(c.dest, state));
       clock.heard(!usable, function () { took(state, from || SNAPSHOT_FROM.POLL); });
@@ -295,8 +295,8 @@
         forgetStraggler(straggler.id);
       }
       if (!state) return silence(REASON.UNUSABLE);
-      if (active()) return dispatch({ type: EV.SNAPSHOT, snapshot: state, earlier: from === SNAPSHOT_FROM.EARLIER_PAIRING });
-      var why = closing && L.targetProblem(c.dest, state);
+      var why = !active() && closing && L.targetProblem(c.dest, state);
+      dispatch({ type: EV.SNAPSHOT, snapshot: state, earlier: from === SNAPSHOT_FROM.EARLIER_PAIRING });
       if (why) silence(why);
     }
 

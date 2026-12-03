@@ -49,6 +49,9 @@
     // a key (sent or unknown): its button stays disabled until a listing
     // shows that session with another view.
     var attempted = {};
+    // The same for each acknowledgement whose result was unknown, kept for a
+    // 412's decision whatever is on screen, and across a new pairing.
+    var unknownViews = {};
 
     function el(tag, props, text) {
       var node = document.createElement(tag);
@@ -112,6 +115,7 @@
       delete pending[s.session_id];
       delete calls[s.session_id];
       if (outcome.typed) attempted[s.session_id] = s.digest;
+      if (outcome.unknown) unknownViews[s.session_id] = s.digest;
       outcomes[s.session_id] = { tone: outcome.tone, text: outcome.text, unknown: !!outcome.unknown };
       render();
       poll(false);
@@ -152,9 +156,11 @@
     function dropStaleAttempts() {
       var current = {};
       sessions.forEach(function (s) { current[s.session_id] = s.digest; });
-      Object.keys(attempted).forEach(function (id) {
-        var listed = Object.prototype.hasOwnProperty.call(current, id);
-        if (!listed || (current[id] != null && current[id] !== attempted[id])) delete attempted[id];
+      [attempted, unknownViews].forEach(function (views) {
+        Object.keys(views).forEach(function (id) {
+          var listed = Object.prototype.hasOwnProperty.call(current, id);
+          if (!listed || (current[id] != null && current[id] !== views[id])) delete views[id];
+        });
       });
     }
 
@@ -193,17 +199,18 @@
       },
       refresh: function () { shownKey = null; },
       // A 412 retired the page: polling stops and the screen stays as it is.
+      // The run goes on, so an acknowledgement that 412 answered still
+      // settles (hub_api.js drops every other answer).
       halt: function () {
-        run++;
         if (timer) clearTimeout(timer);
         timer = null;
       },
       // Its part of a 412's decision (page_retire.js): an acknowledgement in
-      // flight other than the call the 412 answered, or "Result unknown."
-      // still shown.
+      // flight other than the call the 412 answered, "Result unknown." still
+      // shown, or an unknown result whose view no listing has shown gone.
       unresolved: function (opts) {
         return Object.keys(calls).some(function (id) { return calls[id] !== opts; }) ||
-          liveOutcomes().some(function (o) { return o.unknown; });
+          liveOutcomes().some(function (o) { return o.unknown; }) || Object.keys(unknownViews).length > 0;
       }
     };
   }

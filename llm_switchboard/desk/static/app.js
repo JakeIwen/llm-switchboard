@@ -25,6 +25,12 @@
   // `compose`, which a target change replaces while the POST is still out:
   // Start waits for them, and a 412 on another call keeps the page for them.
   var tapSendCalls = [];
+  // What a 412's decision counts of the tap sends, whatever the selection,
+  // the compose or the result on screen since: each hand-off
+  // ({request_id, ackSeq}) until a snapshot shows its wait over, and whether
+  // a delivery was ever unknown, which nothing settles.
+  var tapHandedOff = [];
+  var tapUnknown = false;
   var retirement = null; // page_retire.js: a 412's one-way retirement, created in wire()
   var startup = null; // startup.js's blocked-session view, created in wire()
   var linkView = null; // link_view.js: the Mac link's lines and host badges, created in wire()
@@ -225,6 +231,9 @@
     if (selected !== null && !findTarget(selected)) selected = null;
     if (epochChanged) voidCompose("The hub restarted: the review was discarded.");
     else validateCompose();
+    tapHandedOff = tapHandedOff.filter(function (h) {
+      return !Logic.waitingOver(h.request_id, next, null, startSeq, h.ackSeq);
+    });
     expireWaitingResult(next, startSeq);
     if (clearFrozen && !Logic.clearStillValid(clearFrozen, findTarget(clearFrozen))) clearFrozen = null;
   }
@@ -501,8 +510,11 @@
     function settled(r) {
       clearTimeout(timer);
       tapSendCalls.splice(tapSendCalls.indexOf(call), 1);
+      var result = Logic.classifySend(r);
+      if (result.outcome === "handed_off") tapHandedOff.push({ request_id: result.request_id, ackSeq: pollSeq });
+      if (result.outcome === "unknown") tapUnknown = true;
       if (seq !== compose.seq || compose.phase !== "sending") return render();
-      settleSend(Logic.classifySend(r));
+      settleSend(result);
     }
     api("POST", "/desk/api/send", { ticket: ticket, text: text }, call)
       .then(settled, function () { settled(null); });
@@ -640,10 +652,10 @@
   // ---- Retirement (page_retire.js) ---------------------------------------
 
   // The tap compose's part of a 412's decision: a send POST in flight other
-  // than the call the 412 answered, a hand-off whose "waiting" result is on
-  // screen (listed by a snapshot yet or not), or a delivery shown as unknown.
+  // than the call the 412 answered, a hand-off whose wait no snapshot has
+  // shown over (listed by one yet or not), or a delivery that was unknown.
   function tapUnresolved(opts) {
-    return tapSendCalls.some(function (call) { return call !== opts; }) || !!sentRequestId || compose.phase === "unknown";
+    return tapSendCalls.some(function (call) { return call !== opts; }) || tapHandedOff.length > 0 || tapUnknown;
   }
 
   // Local silence only: the hub is told nothing and the stored token stays.

@@ -89,7 +89,12 @@
       // After an end at a status line of the conversation's own call: the
       // conversation as it was then, which that call's answer is replayed on
       // to settle the cause.
-      replay: null
+      replay: null,
+      // Kept across starts for a 412's decision (unresolved): the request
+      // ids this page's voice sends handed off, each until a snapshot lists
+      // it as no longer outstanding, and whether a send's delivery stayed
+      // open or unknown when a start replaced it, which nothing settles.
+      handedOff: {}, lostSend: false
     };
   }
 
@@ -350,8 +355,8 @@
 
   // The token is gone: what the conversation kept from the hub (the
   // snapshot, and with it the reply; the request ids; the draft; the
-  // session's label, also in its frozen dest) goes with it. The phase and
-  // the end reason stay.
+  // session's label, also in its frozen dest) goes with it. The phase, the
+  // end reason and what a 412's decision counts stay.
   function forget(c) {
     var next = copy(c);
     next.snap = null;
@@ -372,8 +377,18 @@
     return !c.snap || snap.epoch !== c.snap.epoch || snap.version >= c.snap.version;
   }
 
+  // A hand-off's outcome is learned once a snapshot lists its request as
+  // no longer outstanding; ids carry their hub's epoch, so any snapshot can.
+  function settleHandoffs(c, snap) {
+    if (!requestsReadable(snap)) return;
+    snap.requests.forEach(function (rq) {
+      if (c.handedOff[rq.request_id] && !OUTSTANDING[rq.state]) delete c.handedOff[rq.request_id];
+    });
+  }
+
   function onSnapshot(c, fx, ev) {
     var snap = ev.snapshot;
+    settleHandoffs(c, snap);
     // An older snapshot answering late, or one from an earlier pairing, is
     // never state (a request "gone" from it may only not have existed yet),
     // but the target problem it shows ends the conversation, as it cuts a
@@ -506,6 +521,7 @@
     if (c.phase !== PHASE.SENDING) return;
     if (!ACCEPTED[ev.state] || typeof ev.request_id !== "string") return finish(c, fx, REASON.UNKNOWN);
     c.own[ev.request_id] = true;
+    c.handedOff[ev.request_id] = true;
     c.current = ev.request_id;
     c.posted = false;
     if (c.evidence && evidenceForeign(c)) return finish(c, fx, REASON.FOREIGN);
@@ -518,7 +534,7 @@
     fx.push({ fx: FX.SAY, text: CUE.SENT, kind: SAY.SENT },
       timer(TIMER.ACK, LIMITS.ACK_WAIT_MS), timer(TIMER.REPLY, LIMITS.REPLY_WAIT_MS));
     // The answer may already be in the latest snapshot (it can beat the POST).
-    if (c.snap) recheck(c, fx);
+    if (c.snap) { settleHandoffs(c, c.snap); recheck(c, fx); }
   }
 
   // Only the utterance each phase is waiting for moves it on.
@@ -667,6 +683,7 @@
       compose(c);
     }
     c.deliveryWords = false;
+    if (deliveryOf(ev) === DELIVERY.HANDED_OFF) c.handedOff[ev.request_id] = true;
     settleDelivery(c, deliveryOf(ev), ev.reason);
   }
 
@@ -695,6 +712,7 @@
     Object.keys(c).forEach(function (k) { next[k] = c[k]; });
     next.history = Object.assign({}, c.history);
     next.own = Object.assign({}, c.own);
+    next.handedOff = Object.assign({}, c.handedOff);
     next.evidence = c.evidence && { requests: Object.assign({}, c.evidence.requests), locks: Object.assign({}, c.evidence.locks) };
     return next;
   }
@@ -709,7 +727,15 @@
       c0.serial = (prev.serial || 0) + 1;
       c0.dest = ev.dest;
       c0.label = ev.dest.label;
+      // The controller stops listening for an earlier send's answer here.
+      c0.handedOff = Object.assign({}, prev.handedOff);
+      c0.lostSend = prev.lostSend || sendUnsettled(prev, false);
       return { c: c0, fx: [{ fx: FX.SNAPSHOT }] };
+    }
+    if (!active(prev) && ev.type === EV.SNAPSHOT) {
+      var seen = copy(prev);
+      settleHandoffs(seen, ev.snapshot);
+      return { c: seen, fx: [] };
     }
     var handler = HANDLERS[ev.type];
     if (!active(prev) && lateEvent(prev, ev)) {
@@ -736,17 +762,21 @@
     return { c: c, fx: fx };
   }
 
-  // The conversation's part of a 412's decision (page_retire.js): whether
-  // it holds an outcome the hub has not settled on this screen. A voice send
-  // posted and unanswered, unless the 412 answered that very send
-  // (`ownCall`), which proves it was not sent; a prompt handed off and still
-  // waiting for its reply; a delivery shown as unknown, by the send's own
-  // answer or by an end.
-  function unresolved(c, ownCall) {
+  // This conversation's send: posted and unanswered, unless a 412 answered
+  // that very send (`ownCall`), which proves it was not sent; or its
+  // delivery shown as unknown, by its own answer or by an end.
+  function sendUnsettled(c, ownCall) {
     if (c.phase === PHASE.SENDING && c.posted && !ownCall) return true;
-    if (c.phase === PHASE.WAITING && c.current && !c.pendingReply) return true;
     if (c.delivery === DELIVERY.OPEN && !ownCall) return true;
     return c.delivery === DELIVERY.UNKNOWN || (typeof c.cause === "string" && c.cause.indexOf(REASON.UNKNOWN) === 0);
+  }
+
+  // The conversation's part of a 412's decision (page_retire.js): whether
+  // it holds an outcome the hub has not settled on this screen. Its send
+  // unsettled, a prompt handed off whose outcome no snapshot has shown yet
+  // (whatever the phase since), or an earlier conversation's send lost.
+  function unresolved(c, ownCall) {
+    return c.lostSend || Object.keys(c.handedOff).length > 0 || sendUnsettled(c, ownCall);
   }
 
   var api = {
