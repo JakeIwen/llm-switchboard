@@ -7,9 +7,13 @@ import hashlib
 import json
 import re
 import secrets
+import shutil
 import socket
+import subprocess
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 from desk_fixtures import HubCase, activate_in_process, desk_config, make_home, pair_in_process, run_desk_cli
 
@@ -173,6 +177,45 @@ class ScriptedHubRevokeTest(unittest.TestCase):
                 self.assertIn("did not confirm", result.stderr)
                 self.assert_stop_offline_start(result.stderr, command)
                 self.assertEqual(result.stderr.count(command), 1)
+
+    def pasted_line(self, *target, fail_on=""):
+        """Run the procedure line exactly as printed, with `systemctl` and `llm-switchboard`
+        stand-ins that log their arguments and exit 1 when the call contains `fail_on`.
+        Returns (exit status, calls in order)."""
+        result = self.revoke_against({"ok": True, "revoked": 1}, *target)
+        line = result.stderr.splitlines()[-1].strip()
+        self.assertEqual(line.count("&&"), 2)
+        bin_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, bin_dir)
+        log = bin_dir / "calls.log"
+        for name in ("systemctl", "llm-switchboard"):
+            script = bin_dir / name
+            script.write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\n'
+                              f'[ -n "$FAIL_ON" ] && case "$*" in *"$FAIL_ON"*) exit 1;; esac\nexit 0\n')
+            script.chmod(0o755)
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "FAIL_ON": fail_on}
+        done = subprocess.run(["/bin/sh", "-c", line], env=env)
+        return done.returncode, log.read_text().splitlines()
+
+    def test_the_printed_line_never_starts_the_hub_after_a_failed_revoke(self):
+        status, calls = self.pasted_line("--token", self.token_id, fail_on="desk revoke")
+        self.assertNotEqual(status, 0)
+        self.assertEqual(calls, ["systemctl --user stop llm-switchboard-desk",
+                                 f"llm-switchboard desk revoke --token {self.token_id}"])
+
+    def test_the_printed_line_runs_nothing_after_a_failed_stop(self):
+        status, calls = self.pasted_line(fail_on="stop")
+        self.assertNotEqual(status, 0)
+        self.assertEqual(calls, ["systemctl --user stop llm-switchboard-desk"])
+
+    def test_the_printed_line_runs_stop_revoke_start_in_order_with_its_target(self):
+        for target in ((), ("--token", self.token_id)):
+            with self.subTest(target=target):
+                status, calls = self.pasted_line(*target)
+                self.assertEqual(status, 0)
+                self.assertEqual(calls, ["systemctl --user stop llm-switchboard-desk",
+                                         " ".join(["llm-switchboard desk revoke", *target]),
+                                         "systemctl --user start llm-switchboard-desk"])
 
     def test_in_progress_without_stored_reports_both_facts_and_exits_4(self):
         command = f"llm-switchboard desk revoke --token {self.token_id}"

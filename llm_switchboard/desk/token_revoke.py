@@ -31,10 +31,12 @@ BAD_TOKEN_ID_MESSAGE = "--token must be a pairing id from `desk status` (8 lower
 HUB_UNIT = "llm-switchboard-desk"
 # A hub from before the token file revokes in memory only and says no more. A restarted hub
 # would read the file and admit the pairing again, so the file is edited while no hub runs.
+# One `&&` line, not three commands: pasted separately, a failed offline revoke would still reach
+# the start, and the restarted hub would admit the pairing again.
 HUB_DID_NOT_CONFIRM = ("the running hub revoked it in memory but did not confirm it on disk; it is probably "
-                       "older than this command. Do not restart it: stop it, revoke while it is stopped "
-                       "(see that succeed), then start it:\n"
-                       "  systemctl --user stop {unit}\n  {command}\n  systemctl --user start {unit}")
+                       "older than this command. Do not restart it. Run this one line, which stops the hub, "
+                       "revokes while it is stopped and starts it only if both succeed:\n"
+                       "  systemctl --user stop {unit} && {command} && systemctl --user start {unit}")
 OFFLINE_NOT_CONFIRMED = ("the token file could not be written, so the revocation is not confirmed and the "
                          "pairing may still be valid. Run again: {command}")
 
