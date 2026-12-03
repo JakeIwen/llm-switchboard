@@ -10,7 +10,7 @@ import unittest
 
 from desk_fixtures import make_home
 
-from llm_switchboard.desk.model import MAX_TOKEN_FILE_BYTES, MAX_TOKENS, TOKEN_ID_LENGTH, Token, TokenStoreError
+from llm_switchboard.desk.model import MAX_TOKEN_CREATED, MAX_TOKEN_FILE_BYTES, MAX_TOKENS, TOKEN_ID_LENGTH, Token, TokenStoreError
 from llm_switchboard.desk.token_store import TokenStore
 
 
@@ -84,6 +84,7 @@ class TokenStoreTest(unittest.TestCase):
             "created negative": {"version": 1, "tokens": [{**good, "created": -1}]},
             "created a float": {"version": 1, "tokens": [{**good, "created": 1.5}]},
             "created a bool": {"version": 1, "tokens": [{**good, "created": True}]},
+            "created past any real time": {"version": 1, "tokens": [{**good, "created": MAX_TOKEN_CREATED + 1}]},
             "a duplicate hash": {"version": 1, "tokens": [good, {**good, "created": 5}]},
             "nested too deep": b"[" * 64 + b"]" * 64,
             "too large": b" " * (MAX_TOKEN_FILE_BYTES + 1),
@@ -98,6 +99,15 @@ class TokenStoreTest(unittest.TestCase):
         self.store.path.mkdir(parents=True)
         with self.assertRaises(TokenStoreError):
             self.store.load()
+
+    def test_a_write_the_reader_would_refuse_is_refused_before_the_disk_is_touched(self):
+        self.store.write([token(1)])
+        before = self.store.path.read_bytes()
+        too_big = Token("a" * TOKEN_ID_LENGTH, "a" * 64, 10 ** 4100)
+        with self.assertRaises(TokenStoreError):
+            self.store.write([token(2), too_big])
+        self.assertEqual(self.store.path.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["tokens.json"])
 
     def test_a_failed_write_raises_and_keeps_the_old_file(self):
         self.store.write([token(1)])

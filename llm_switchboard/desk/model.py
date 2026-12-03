@@ -73,6 +73,9 @@ TOKEN_ID_LENGTH = 8
 ACTIVATION_BYTES = 16
 # tokens.json: MAX_TOKENS hashes and times are well under 1 KiB.
 MAX_TOKEN_FILE_BYTES = 4096
+# A pairing time past this is no clock's; it also keeps a rewrite under the cap.
+MAX_TOKEN_CREATED = 2**63 - 1
+TOKEN_ID_PATTERN = re.compile(rf"[0-9a-f]{{{TOKEN_ID_LENGTH}}}")
 
 # Runtime cadence and HTTP bounds.
 RECHECK_SECONDS = 5

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .bounded_read import read_bounded
 from .durable_write import write_durably
-from .model import MAX_TOKEN_FILE_BYTES, MAX_TOKENS, SHA256_HEX_PATTERN, TOKEN_ID_LENGTH, Token, TokenStoreError
+from .model import MAX_TOKEN_CREATED, MAX_TOKEN_FILE_BYTES, MAX_TOKENS, SHA256_HEX_PATTERN, TOKEN_ID_LENGTH, Token, TokenStoreError
 from .shallow_json import loads_shallow
 
 __all__ = ["TokenStore", "TokenStoreError"]
@@ -50,6 +50,8 @@ class TokenStore:
         """Returns only after the file holding exactly `tokens` is fsynced."""
         entries = [{"hash": token.token_hash, "created": token.created} for token in tokens]
         payload = json.dumps({"version": FILE_VERSION, "tokens": entries}, indent=1).encode() + b"\n"
+        if len(payload) > MAX_TOKEN_FILE_BYTES:
+            raise TokenStoreError("token file too large")
         try:
             write_durably(self.path, payload)
         except OSError as exc:
@@ -78,7 +80,7 @@ def _parse_entry(entry) -> Token:
     token_hash, created = entry["hash"], entry["created"]
     if not isinstance(token_hash, str) or not SHA256_HEX_PATTERN.fullmatch(token_hash):
         raise ValueError("bad hash")
-    if not _is_int(created) or created < 0:
+    if not _is_int(created) or not 0 <= created <= MAX_TOKEN_CREATED:
         raise ValueError("bad created")
     return Token(token_hash[:TOKEN_ID_LENGTH], token_hash, created)
 
