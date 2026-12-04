@@ -40,6 +40,7 @@ from typing import Callable
 
 from ..session_id import is_session_id
 from ..tmux import Tmux
+from .activity import ActivityPoller, ActivitySources
 from .config import DeskConfig
 from .enrollment import DeskSettings, Enrollment, ensure_private_dir
 from .hub_enrollment import HubEnrollment
@@ -137,7 +138,8 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps):
                  token_bytes: Callable[[int], bytes] = secrets.token_bytes, lock_store=None, token_store=None,
                  recheck_seconds: float = RECHECK_SECONDS, heartbeat_seconds: float = HEARTBEAT_SECONDS,
                  idle_timeout_seconds: float = IDLE_TIMEOUT_SECONDS, long_poll_seconds: float | None = None,
-                 tmux: Tmux | None = None, link_options: dict | None = None):
+                 tmux: Tmux | None = None, link_options: dict | None = None,
+                 activity_sources: ActivitySources | None = None):
         self.config = config
         self._peer = peer
         self._now = now
@@ -157,6 +159,7 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps):
         self.state = HubState(lock_store or LockStore(config.lock_file),
                               token_store=token_store or TokenStore(config.token_file), now=now, elapsed=elapsed,
                               token_bytes=token_bytes)
+        self.activity = ActivityPoller(self.state, activity_sources or ActivitySources.production(), elapsed)
         self.labels = SessionLabels(config)
         self.startup = StartupAck(config, self.enrollment, tmux or Tmux(timeout=STARTUP_TMUX_TIMEOUT_SECONDS),
                                   self.state.epoch, now=now)
@@ -208,8 +211,10 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps):
         except BaseException:
             self.close()
             raise
-        for target, name in ((self._accept_channels, "desk-channel-accept"), (self._housekeeping, "desk-recheck")):
-            thread = threading.Thread(target=target, name=name, daemon=True)
+        for target, name, args in ((self._accept_channels, "desk-channel-accept", ()),
+                                   (self._housekeeping, "desk-recheck", ()),
+                                   (self.activity.run, "desk-activity", (self._stopping,))):
+            thread = threading.Thread(target=target, name=name, args=args, daemon=True)
             thread.start()
             self._threads.append(thread)
         log.info("desk hub up: epoch %s, https on 127.0.0.1:%d", self.epoch[:8], self.http.port)

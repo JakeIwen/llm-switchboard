@@ -236,7 +236,7 @@ def write_fake_process(proc_dir: Path, pid: int, start: str) -> None:
 def run_desk_cli(home, *args, env=None, input=None):
     """`llm-switchboard desk ...` as a separate process under this HOME;
     `input` makes its stdin a pipe (never the terminal the suite runs in)."""
-    environ = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": "", "XDG_STATE_HOME": "",
+    environ = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": "", "XDG_STATE_HOME": "", "XDG_DATA_HOME": str(home / "data"),
                "XDG_RUNTIME_DIR": "", "LLM_SWITCHBOARD_DESK_PORT": "", **(env or {})}
     return subprocess.run([sys.executable, "-m", "llm_switchboard", "desk", *args], cwd=REPO, env=environ,
                           capture_output=True, text=True, timeout=30, input=input)
@@ -271,10 +271,14 @@ class HubCase(unittest.TestCase):
         self.tls = client_context(self.cert)
 
     def start_hub(self, **options):
+        from llm_switchboard.desk.activity import ActivitySources
         from llm_switchboard.desk.hub import Hub
         from llm_switchboard.tmux import Tmux
         # Never the supervisor's tmux server: a socket name no server uses.
         options.setdefault("tmux", Tmux(socket=f"desk-test-none-{os.getpid()}", timeout=5))
+        (self.home / "sessions").mkdir(exist_ok=True)
+        options.setdefault("activity_sources", ActivitySources(self.home / "sessions", self.config.proc_dir,
+                                                                self.home / "hosts"))
         hub = Hub(self.config, peer=self.peer, recheck_seconds=3600, long_poll_seconds=self.long_poll_seconds,
                   **options)
         hub.start()

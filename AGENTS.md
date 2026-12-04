@@ -93,6 +93,7 @@ Sharing the socket would let its supervisor close the real windows.
 | `llm_switchboard/search_api.py`, `search_cli.py` | Search routes (plus Mac title/folder matches) and the `search` / `index` commands (light imports; `__main__` dispatches them before cli.py) |
 | `llm_switchboard/desk/` | The voice desk (tablet page -> enrolled Claude sessions through per-session MCP channels); standard library only, never imports the HTTP stack; module map, files, API and state rules in `docs/voice-desk.md` |
 | `llm_switchboard/desk/hub.py`, `desk/hub_state.py`, `desk/model.py` | `desk serve`: wiring of the channel socket, operator socket, HTTPS and the 5 s recheck; the state machine (tickets, requests, locks) and its records and limits; pairing and tokens are in `pairing_tokens.py` |
+| `llm_switchboard/desk/activity.py`, `desk/activity_pi.py`, `desk/activity_hosts.py` | Display-only `Activity`, the Pi polling thread, bounded registry scan, and read-only host snapshot reader (digest parse reuse and monotonic freshness); `HubState` publishes dated readings only in page targets |
 | `llm_switchboard/desk/pairing_tokens.py`, `desk/hub_pairing.py` | Pairing, paired tokens and page activations: the `HubState` mixin (pair start, confirm and claim, issue, revoke, `activation` and `activate`, `resolve_bearer`, `authorized`, `token_in_use`; a token never expires, the cap of 4 evicts nothing) and the `Hub` mixin that reaches it from the HTTP routes and operator ops (`check_token` for the bare stored token, `check_bearer` for `<token>.<activation>`) |
 | `llm_switchboard/desk/token_store.py`, `desk/durable_write.py` | `TokenStore`, the strictly validated `tokens.json` (hashes and times, never a bearer; a missing file is empty, an unreadable one is `TokenStoreError`); `write_durably`, the one crash-durable whole-file replace, shared with `locks.py` |
 | `llm_switchboard/desk/token_revoke.py` | `desk revoke [--token ID]`: through the hub (`settled`, `stored`), or with no hub and the `hub.lock` probe held, an edit of `tokens.json` itself; its messages and exit codes |
@@ -131,6 +132,7 @@ Sharing the socket would let its supervisor close the real windows.
 | `llm_switchboard/desk/peer_credentials.py` | A Unix socket peer's uid on Linux (`SO_PEERCRED`) and macOS (`LOCAL_PEERCRED`), for the Mac link's sockets |
 | `llm_switchboard/desk/private_socket.py` | Shared by the hub and relay: binds a 0600 Unix socket in a 0700 directory, replacing a leftover socket only when nothing listens there; `desk/operator.py` also exports `bind_private_socket` and `SocketInUse` |
 | `llm_switchboard/desk/static/conversation_vocabulary.js`, `conversation_logic.js`, `conversation_answers.js`, `conversation_timers.js`, `conversation_fetches.js`, `conversation_recognition.js`, `conversation.js`, `conversation_view.js` | Conversation mode on the tablet page: its vocabulary (phases, cues, end reasons, limits, Start's blockers); the pure reducer, which re-exports it; what the hub's answers to its calls establish; its timers, each limit kept as the time it is due, and the one order an outside event is applied in (one that silences before any overdue timer); the controller's fetches, their kinds and own limits, those in flight and the answers an end still listens for; the conversation's one speech recognizer; the controller that owns every mic, sound and send effect, and the gate every status line the hub sends reaches; the Start control and overlay (render only). Node tests in `tests/js/` |
+| `llm_switchboard/desk/static/activity_view.js`, `desk/static/stable_dom.js` | Tablet activity chips and poll freshness; keep unchanged target, Play and settings controls by comparing markup |
 | `llm_switchboard/desk/static/sound_tracker.js` | The tablet page's own sound as far as it can be known: every utterance it submitted until its end, error or the page's own cancel, when the last one ended, uncertain periods and the overdue watchdog; owned by the conversation controller |
 | `llm_switchboard/desk/static/hub_api.js` | The tablet page's one way to the hub: the `api` every call of the page goes through, with the status line reported as it arrives |
 | `llm_switchboard/desk/static/page_session.js` | The tablet page's credential: the `desk-page` Web Lock (one live page per browser), the token kept in `localStorage` (memory only when the lock or storage is unavailable), pairing, each load's activation and the `<token>.<activation>` bearer, the session counter that stops an earlier token's loops, the pairing id in Settings |
@@ -299,6 +301,11 @@ the report instead of leaving it silently stale.
   to any log, to the host exchange or to the Pi's disk, and adds nothing to
   the exchange's frames. A desk exchange is part of the session's
   transcript on the Mac, which these rules cover like any Mac session's.
+
+  A lock is not evidence of session activity: the activity display must
+  never gate a send or clear, and reads each watched host's snapshot with
+  one bounded read-only open per poll, never through a `Hosts` method
+  that locks or writes.
 
   A transcript is uploaded to the Pi only through `fork-pi` (mac_uploads.py).
   Search text may reach the Mac's own browser through `host-search` on

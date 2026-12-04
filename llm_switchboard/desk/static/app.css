@@ -6,6 +6,8 @@
   --line: #d3d8de;
   --accent: #1f5fbf;
   --accent-text: #ffffff;
+  --working: #5140a0;
+  --working-bg: #ece7fc;
   --ok: #1d7a3a;
   --ok-bg: #dff3e4;
   --warn: #8a5a00;
@@ -25,6 +27,8 @@
     --line: #353c44;
     --accent: #5b9bff;
     --accent-text: #0b1220;
+    --working: #c1b1ff;
+    --working-bg: #30284a;
     --ok: #6fd28a;
     --ok-bg: #173824;
     --warn: #f0c35a;
@@ -75,6 +79,15 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 .links [data-tone="bad"] { color: var(--bad); }
 .detail { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; }
 .detail-head { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+.activity { display: inline-flex; align-items: center; align-self: flex-start; gap: .35em; padding: .1em .5em; border-radius: var(--radius); background: var(--neutral-bg); color: var(--muted); font-size: .8rem; }
+.activity:empty { display: none; }
+.activity > span { width: .55em; height: .55em; border-radius: 50%; background: currentColor; }
+.activity[data-activity="working"] { background: var(--working-bg); color: var(--working); }
+.activity[data-activity="idle"] { background: var(--ok-bg); color: var(--ok); }
+@media (prefers-reduced-motion: no-preference) {
+  .activity[data-activity="working"] > span { animation: working-pulse 1.6s ease-in-out infinite; }
+  @keyframes working-pulse { 50% { opacity: .35; } }
+}
 .detail-head h2 { overflow-wrap: anywhere; }
 .row { display: flex; gap: .7rem; flex-wrap: wrap; align-items: center; margin: .6rem 0; }
 .btn { min-height: var(--tap); min-width: var(--tap); padding: 0 1.2rem; font: inherit; font-weight: 600; background: var(--surface); color: var(--text); border: 2px solid var(--line); border-radius: var(--radius); }

@@ -10,6 +10,7 @@
   "use strict";
 
   var Hosts = root.DeskHosts || require("./desk_hosts.js");
+  var Stable = root.DeskStableDom || require("./stable_dom.js");
   var Logic = root.DeskLogic || require("./desk_logic.js");
 
   // o: {doc: the page's document, api: the page's api, hostBadge(host): an
@@ -101,7 +102,7 @@
     }
 
     function renderCandidates() {
-      var list = $("candidate-list");
+      var list = doc.createElement("ul");
       var shown = Hosts.candidates(state);
       shown.forEach(function (c) {
         var item = el("li", { "data-testid": "candidate", "data-host": c.host, "data-session": c.session_id }, [
@@ -115,6 +116,7 @@
         }, "btn primary"));
         list.appendChild(item);
       });
+      Stable.replaceIfChanged($("candidate-list"), list);
       // Kept up while its note says how the last Enroll now went, though
       // that candidate has left the list.
       $("candidates").hidden = !shown.length && !$("candidates-note").textContent;
@@ -126,8 +128,9 @@
       var select = $("enroll-host");
       var chosen = select.value;
       var choices = Hosts.hostChoices(state);
-      empty(select);
-      choices.forEach(function (host) { select.appendChild(el("option", { value: host, text: Hosts.hostLabel(host) })); });
+      var fresh = doc.createElement("select");
+      choices.forEach(function (host) { fresh.appendChild(el("option", { value: host, text: Hosts.hostLabel(host) })); });
+      Stable.replaceIfChanged(select, fresh);
       select.value = choices.indexOf(chosen) === -1 ? Logic.PI : chosen;
     }
 
@@ -136,13 +139,13 @@
       // A candidate's confirmation lasts only while the hub still lists it.
       if (pending && pending.from === "candidate" &&
           !Hosts.candidates(state).some(function (c) { return Logic.sameTarget(c, pending); })) pending = null;
-      empty($("enroll-list"));
-      empty($("candidate-list"));
-      empty($("enroll-form-confirm"));
-      renderTargets($("enroll-list"));
+      var list = doc.createElement("ul"), confirm = doc.createElement("div");
+      renderTargets(list);
+      Stable.replaceIfChanged($("enroll-list"), list);
       renderCandidates();
       renderHostChoice();
-      if (pending && pending.from === "form") $("enroll-form-confirm").appendChild(confirmBox());
+      if (pending && pending.from === "form") confirm.appendChild(confirmBox());
+      Stable.replaceIfChanged($("enroll-form-confirm"), confirm);
     }
 
     // The Pi's kept sessions that can be enrolled, asked of the hub on demand

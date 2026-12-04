@@ -46,6 +46,7 @@ from .model import (
     ChannelProcess, Registration, RegistrationState, Reply, ReplyRefusal, Request, RequestState, Ticket, Token,
     is_desk_host, valid_channel_identity,
 )
+from .activity import Activity
 from .enrollment_views import EnrollmentViews
 from .grants import ConversationGrants
 from .link_views import LinkViews
@@ -78,6 +79,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
         self._lock_store = lock_store
         self._version = 1
         self._closed = False
+        self._activity: dict[str, tuple[str, Activity, float]] = {}
         self._generation = 0
         self._registrations: dict[int, Registration] = {}
         self._tickets: dict[str, Ticket] = {}
@@ -110,6 +112,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
     # -- internal helpers (caller holds the mutex) ---------------------------
 
     def _bump(self) -> None:
+        self._prune_activity()
         self._version += 1
         self._changed.notify_all()
 
@@ -528,6 +531,58 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
         with self._mutex:
             return self._target_ids()
 
+    # -- display-only activity; never used in a routing or lock decision ----
+
+    def _target_host(self, session_id, registrations, locks):
+        if len(registrations) == 1:
+            return registrations[0].host
+        return locks[0].host if locks else self._enrollment.get(session_id, HOST)
+
+    def _activity_host(self, session_id):
+        return self._target_host(session_id, self._registrations_for(session_id), self._locks_for(session_id))
+
+    def activity_targets(self):
+        with self._mutex:
+            return self._version, [(self._activity_host(sid), sid) for sid in sorted(self._target_ids())]
+
+    def _activity_allowed(self, sid, host, value, targets):
+        return (sid in targets and host == self._activity_host(sid)
+                and (value is not Activity.CLOSED or not self._registrations_for(sid)))
+
+    def _prune_activity(self):
+        if self._activity:
+            targets = self._target_ids()
+            for sid, (host, value, _) in list(self._activity.items()):
+                if not self._activity_allowed(sid, host, value, targets):
+                    del self._activity[sid]
+
+    def _emitted_activity(self):
+        # All stored readings match the current targets; conflicts hide them.
+        return {sid: value for sid, (_, value, _) in self._activity.items() if sid not in self._conflicts}
+
+    def _settle_activity(self):
+        before = self._emitted_activity()
+        now = self._elapsed()
+        self._activity = {sid: reading for sid, reading in self._activity.items() if reading[2] > now}
+        if before != self._emitted_activity():
+            self._bump()
+
+    def set_activity(self, version, readings):
+        with self._mutex:
+            before = self._emitted_activity()
+            if version == self._version:
+                now, targets = self._elapsed(), self._target_ids()
+                self._activity = {sid: (host, value, deadline) for host, sid, value, deadline in readings
+                                  if value is not Activity.UNKNOWN and deadline > now
+                                  and self._activity_allowed(sid, host, value, targets)}
+            else:
+                # An older observation can withdraw evidence but cannot renew it.
+                confirmed = {(host, sid, value) for host, sid, value, _ in readings}
+                self._activity = {sid: reading for sid, reading in self._activity.items()
+                                  if (reading[0], sid, reading[1]) in confirmed}
+            if before != self._emitted_activity():
+                self._bump()
+
     def wait_for_change(self, after, bearer, timeout: float) -> None:
         """Sleep until the version differs from `after`, the bearer stops being
         current (a revoke, a newer page load), the hub closes, or `timeout`
@@ -552,6 +607,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
                 self._bump()
             locked_requests = {lock.request_id for lock in self._locks.values()}
             self._writer_done &= locked_requests
+            self._settle_activity()
 
     def close(self) -> None:
         with self._mutex:
@@ -570,6 +626,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
         with self._mutex:
             if bearer is not None:
                 self._resolve(bearer)
+            self._settle_activity()
             targets = [self._target(session_id) for session_id in sorted(self._target_ids())]
             requests = [self._request_view(r) for r in reversed(self._requests.values())]
             return {"version": self._version, "epoch": self.epoch, "sends_enabled": self._sends_enabled,
@@ -577,26 +634,31 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
                     "lock_store_error": self._store_error(), "targets": targets, "requests": requests,
                     **self._link_fields(), **self._candidate_fields(folders=True)}
 
+    @staticmethod
+    def _registration_state(found):
+        if not found:
+            return RegistrationState.NONE
+        if len(found) > 1:
+            return RegistrationState.AMBIGUOUS
+        return RegistrationState.REPLIED if found[0].replied else RegistrationState.REGISTERED
+
     def _target(self, session_id: str) -> dict:
         found = self._registrations_for(session_id)
-        if not found:
-            registration, generation = RegistrationState.NONE, None
-        elif len(found) > 1:
-            registration, generation = RegistrationState.AMBIGUOUS, None
-        else:
-            registration = RegistrationState.REPLIED if found[0].replied else RegistrationState.REGISTERED
-            generation = found[0].generation
+        registration = self._registration_state(found)
+        generation = found[0].generation if len(found) == 1 else None
         locks = self._locks_for(session_id)
         lock = None
         if locks:
             lock = {"lock_id": locks[0].lock_id, "request_id": locks[0].request_id,
                     "since": locks[0].since, "earlier_run": self._earlier_run(locks[0])}
         label, cwd = self._labels.get(session_id) or (session_id[:8], "")
-        host = found[0].host if len(found) == 1 else (locks[0].host if locks
-                                                      else self._enrollment.get(session_id, HOST))
+        host = self._target_host(session_id, found, locks)
+        reading = self._activity.get(session_id)
+        activity = reading[1] if reading and reading[0] == host and session_id not in self._conflicts else Activity.UNKNOWN
         return {"host": host, "session_id": session_id, "label": label, "cwd": cwd,
                 "enrolled": session_id in self._enrollment, "enrolled_on_two_hosts": session_id in self._conflicts,
-                "registration": registration.value, "generation": generation, "lock": lock}
+                "registration": registration.value, "generation": generation, "lock": lock,
+                "activity": activity.value}
 
     def _request_view(self, request: Request) -> dict:
         reply = self._replies.get(request.request_id)
@@ -616,7 +678,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
                 "lock_store_error": self._store_error(),
                 "registrations": [
                     {"host": r.host, "session_id": r.session_id, "generation": r.generation,
-                     "state": self._target(r.session_id)["registration"]}
+                     "state": self._registration_state(self._registrations_for(r.session_id)).value}
                     for r in sorted(self._registrations.values(), key=lambda r: r.generation)],
                 "locks": [self._lock_status(lock) for lock in sorted(self._locks.values(), key=lambda lock: lock.since)],
                 **self._token_status(),

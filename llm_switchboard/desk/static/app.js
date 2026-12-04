@@ -10,6 +10,8 @@
   var ANSWERED = window.DeskConversationLogic.REQUEST_STATE.ANSWERED;
   var TEST_TEXT = 'Desk test: reply with "desk OK" and nothing else.';
   var POLL_ABORT_MS = 35000;
+  var Activity = window.DeskActivityView, Stable = window.DeskStableDom;
+  var activity = Activity.create(document, POLL_ABORT_MS);
   var SEND_DEADLINE_MS = 20000;
   var BUSY_NOTE = "This target is busy.";
 
@@ -99,6 +101,7 @@
   // ---- Pairing ------------------------------------------------------------
 
   function dropToken(reason) {
+    activity.clear();
     pairing.drop();
     state = null;
     batch(function () {
@@ -144,8 +147,8 @@
       if (mySession !== pairing.session() || !pairing.active() || retirement.retired()) return;
       var ctl = new AbortController();
       var timer = setTimeout(function () { ctl.abort(); }, POLL_ABORT_MS);
-      var startSeq = ++pollSeq;
-      var path = "/desk/api/state" + (state ? "?after=" + encodeURIComponent(state.version) : "");
+      var startSeq = ++pollSeq, poll = activity.request();
+      var path = "/desk/api/state" + (state && !poll.immediate ? "?after=" + encodeURIComponent(state.version) : "");
       api("GET", path, undefined, { signal: ctl.signal }).then(function (r) {
         clearTimeout(timer);
         if (mySession !== pairing.session()) return snapshotAside(r, mySession);
@@ -153,6 +156,7 @@
         if (r.status === 200 && r.data) {
           failures = 0;
           setConn("online", "Connected");
+          activity.received(poll, ctl.signal.aborted);
           try { applyState(r.data, startSeq); } catch (e) { pageFault(e); }
           once();
         } else {
@@ -168,6 +172,7 @@
     }
     function retry() {
       if (mySession !== pairing.session()) return;
+      activity.invalidate();
       failures++;
       setConn("offline", "Disconnected, retrying");
       if (compose.phase === "edit" || compose.phase === "review") {
@@ -200,6 +205,7 @@
   // goes on: the next poll waits on the version already stored, so a fault
   // that repeats can't spin, and the next good snapshot shows Connected again.
   function pageFault(e) {
+    activity.invalidate();
     setConn("fault", "Page error; reload if this stays");
     if (window.console) window.console.error(e);
   }
@@ -292,7 +298,7 @@
   function render() {
     if (held) return;
     runAll([renderTargets, renderDetail, function () { enrollView.render(state); }, function () { linkView.render(state); },
-      function () { convView.render(conv.view(), startBlocker()); }]);
+      function () { convView.render(conv.view(), startBlocker(), state, activityFresh); }]);
   }
 
   // The controller's onChange and page_audio's changed: a fault in the
@@ -303,23 +309,33 @@
     try { render(); } catch (e) { pageFault(e); }
   }
 
+  function activityFresh() {
+    return activity.fresh() && !retirement.retired() && $("conn").getAttribute("data-state") === "online";
+  }
+
   function renderTargets() {
     var list = $("targets");
-    clear(list);
+    var fresh = document.createElement("ul");
     var targets = state ? state.targets : [];
     $("targets-empty").hidden = targets.length > 0;
     targets.forEach(function (t) {
-      var badge = Logic.badgeFor(t);
+      var badge = Logic.badgeFor(t), chip = el("span", { "class": "activity" });
+      Activity.write(chip);
       var btn = el("button", { type: "button", "class": "target", "data-testid": "target", "data-session": t.session_id,
         "data-host": t.host }, [
         el("span", { "class": "name", text: t.label || t.session_id }),
         el("span", { "class": "folder", text: folderOf(t) }),
         linkView.hostBadge(t.host),
-        el("span", { "class": "badge", "data-tone": badge.tone, text: badge.text })
+        el("span", { "class": "badge", "data-tone": badge.tone, text: badge.text }), chip
       ]);
       if (Logic.sameTarget(t, selected)) btn.setAttribute("aria-current", "true");
       btn.addEventListener("click", function () { selectTarget(Logic.keyOf(t)); });
-      list.appendChild(el("li", {}, [btn]));
+      fresh.appendChild(el("li", {}, [btn]));
+    });
+    Stable.replaceIfChanged(list, fresh);
+    var show = activityFresh();
+    Array.prototype.forEach.call(list.querySelectorAll("[data-activity]"), function (chip, index) {
+      Activity.write(chip, targets[index], show);
     });
   }
 
@@ -347,6 +363,7 @@
     var badge = Logic.badgeFor(t);
     $("detail-title").textContent = t.label || t.session_id;
     $("detail-folder").textContent = folderOf(t);
+    Activity.write($("detail-activity"), t, activityFresh());
     var b = $("detail-badge");
     b.textContent = badge.text;
     b.setAttribute("data-tone", badge.tone);
@@ -582,13 +599,11 @@
   // ---- Replies ------------------------------------------------------------
 
   function renderReplies(t) {
-    var list = $("replies");
-    clear(list);
+    var list = document.createElement("ul");
     var mine = Logic.requestsFor(state.requests, t);
     mine.reverse();
     if (!mine.length) {
       list.appendChild(el("li", { "class": "note", text: "No requests yet." }));
-      return;
     }
     mine.forEach(function (rq) {
       var li = el("li", { "data-testid": "request", "data-request": rq.request_id }, [
@@ -597,7 +612,8 @@
       ]);
       if (rq.reply) {
         li.appendChild(el("div", { "class": "reply-text", "data-testid": "reply-text", text: rq.reply.text }));
-        var play = el("button", { type: "button", "class": "btn quiet", "data-testid": "play", text: "Play" });
+        var play = el("button", { type: "button", "class": "btn quiet", "data-testid": "play",
+          "data-spoken": JSON.stringify(rq.reply.spoken), text: "Play" });
         play.disabled = conv.holds();
         play.addEventListener("click", function () { audio.speak(rq.reply.spoken); });
         var row = el("div", { "class": "row" }, [play]);
@@ -606,6 +622,7 @@
       }
       list.appendChild(li);
     });
+    Stable.replaceIfChanged($("replies"), list);
   }
 
   function describeState(rq) {
@@ -663,6 +680,7 @@
   // Local silence only: the hub is told nothing and the stored token stays.
   // What was on screen stays, out of reach of taps.
   function retireLocally() {
+    activity.invalidate();
     batch(function () {
       conv.pageExit();
       audio.stopDictation();

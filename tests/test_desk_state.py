@@ -4,6 +4,7 @@ handoff, replies, locks across restarts, pairing, tokens and caps."""
 import hashlib
 import json
 import secrets
+import threading
 import unittest
 
 from desk_fixtures import (
@@ -11,6 +12,7 @@ from desk_fixtures import (
     SESSION_A, SESSION_B, Clock, FakeIdentity, desk_config, make_home, request_id, token_for,
 )
 
+from llm_switchboard.desk.activity import Activity
 from llm_switchboard.desk.hub_state import CHANNEL_STILL_RUNNING, CHANNEL_UNVERIFIABLE, HubState
 from llm_switchboard.desk.token_store import TokenStore
 from llm_switchboard.desk.locks import LockStore
@@ -592,6 +594,117 @@ class TokenTest(StateCase):
         self.assertTrue(self.state.authenticate(tokens[1]))
         self.assertEqual(self.state.revoke(), Revoked(MAX_TOKENS - 1, settled=True, stored=True))
         self.assertFalse(any(self.state.authenticate(t) for t in tokens))
+
+class ActivityStateTest(StateCase):
+    def value(self):
+        return self.target(self.state, SESSION_A)["activity"]
+
+    def readings(self, value, *, host="pi", seconds=20):
+        return [(host, SESSION_A, value, self.clock() + seconds)]
+
+    def push(self, value, **opts):
+        version, _ = self.state.activity_targets()
+        self.state.set_activity(version, self.readings(value, **opts))
+
+    def test_reads_only_for_current_host_and_nonconflicting_target(self):
+        self.assertEqual(self.value(), "unknown")
+        version, targets = self.state.activity_targets()
+        self.assertCountEqual(targets, [("pi", SESSION_A), ("pi", SESSION_B)])
+        self.push(Activity.IDLE, host="mac")
+        self.assertEqual(self.state.snapshot()["version"], version)
+        self.push(Activity.IDLE)
+        self.assertEqual((self.value(), self.state.snapshot()["version"]), ("idle", version + 1))
+        self.push(Activity.IDLE)
+        self.assertEqual(self.state.snapshot()["version"], version + 1)
+        self.state.set_enrollment({}, {SESSION_A})
+        self.assertEqual(self.value(), "unknown")
+
+    def test_declined_deadline_and_registered_closed(self):
+        self.push(Activity.IDLE, seconds=0)
+        self.assertEqual(self.value(), "unknown")
+        self.state.register(1, SESSION_A, identity(SESSION_A))
+        self.push(Activity.CLOSED)
+        self.assertEqual(self.value(), "unknown")
+
+    def test_mutations_prune_without_any_intervening_view(self):
+        self.push(Activity.IDLE)
+        version, _ = self.state.activity_targets()
+        self.state.set_enrollment({SESSION_B: "pi"})
+        self.state.set_enrollment({SESSION_A: "pi", SESSION_B: "pi"})
+        self.state.set_activity(version, self.readings(Activity.IDLE))
+        self.assertEqual(self.value(), "unknown")
+        self.push(Activity.CLOSED)
+        version, _ = self.state.activity_targets()
+        self.state.register(1, SESSION_A, identity(SESSION_A))
+        self.state.drop_registration(1)
+        self.state.set_activity(version, self.readings(Activity.CLOSED))
+        self.assertEqual(self.value(), "unknown")
+
+    def test_mismatched_batch_can_confirm_but_never_extend_old_evidence(self):
+        self.push(Activity.IDLE)
+        version, _ = self.state.activity_targets()
+        self.clock.advance(5)
+        self.state.set_labels({SESSION_B: ("new", "/w")})
+        self.state.set_activity(version, self.readings(Activity.IDLE))
+        self.assertEqual(self.value(), "idle")
+        before = self.state.snapshot()["version"]
+        self.clock.advance(15)
+        self.assertEqual(self.value(), "unknown")
+        self.assertEqual(self.state.snapshot()["version"], before + 1)
+
+    def test_mismatched_batch_withdraws_absent_or_different_evidence_immediately(self):
+        self.state.set_enrollment({SESSION_A: "mac", SESSION_B: "pi"})
+        for i, unconfirmed in enumerate(([], self.readings(Activity.WORKING, host="mac"))):
+            version, _ = self.state.activity_targets()
+            self.state.set_activity(version, self.readings(Activity.IDLE, host="mac"))
+            version, _ = self.state.activity_targets()
+            self.state.set_labels({SESSION_B: (str(i), "/w")})
+            self.state.set_activity(version, unconfirmed)
+            self.assertEqual(self.value(), "unknown")
+
+    def test_expire_wakes_poll_and_bumps_once(self):
+        self.push(Activity.WORKING)
+        bearer = token_for(self.state)
+        version, _ = self.state.activity_targets()
+        done = threading.Event()
+
+        def poll():
+            self.state.wait_for_change(version, bearer, 5)
+            done.set()
+
+        thread = threading.Thread(target=poll)
+        thread.start()
+        self.addCleanup(thread.join, 6)
+        self.clock.advance(20)
+        self.state.expire()
+        self.assertTrue(done.wait(1))
+        self.state.expire()
+        self.assertEqual(self.state.snapshot()["version"], version + 1)
+        self.assertEqual(self.value(), "unknown")
+
+    def test_status_and_send_grant_clear_do_not_depend_on_activity(self):
+        for value in Activity:
+            with self.subTest(value=value):
+                self.config = desk_config(make_home(self))
+                state = self.new_state()
+                checked = state.status()
+                version, _ = state.activity_targets()
+                state.set_activity(version, self.readings(value))
+                self.assertEqual(state.status(), checked)
+                generation = state.register(1, SESSION_A, identity(SESSION_A))
+                # Closed evidence is incompatible with registration; retaining the online chip
+                # is not a precondition or a permission for any of these operations.
+                version, _ = state.activity_targets()
+                state.set_activity(version, self.readings(value))
+                state.set_voice_enabled(True)
+                token = token_for(state)
+                grant = state.grant_conversation(token, SESSION_A, generation, state.epoch)
+                state.end_grant(token, grant["grant"])
+                self.handed_off(state, 1, SESSION_A, generation)
+                lock = self.target(state, SESSION_A)["lock"]
+                state.clear_lock(SESSION_A, lock["lock_id"])
+                self.assertIsNone(self.target(state, SESSION_A)["lock"])
+
 
 if __name__ == "__main__":
     unittest.main()

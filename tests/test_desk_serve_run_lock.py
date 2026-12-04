@@ -30,6 +30,7 @@ def serve_env(home: Path) -> dict:
     """`desk serve` in a child, isolated: this HOME, an ephemeral port, and
     a tmux socket no server uses (never the supervisor's)."""
     return {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": "", "XDG_STATE_HOME": "", "XDG_RUNTIME_DIR": "",
+            "XDG_DATA_HOME": str(home / "data"),
             PORT_ENV: "0", "LLM_SWITCHBOARD_TMUX_SOCKET": f"desk-test-none-{os.getpid()}"}
 
 

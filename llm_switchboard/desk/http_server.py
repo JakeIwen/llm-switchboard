@@ -50,6 +50,8 @@ _JSON = "application/json"
 # The only files the page may load: URL path -> (file, content type).
 STATIC_ROUTES = {
     "/desk": (STATIC_DIR / "index.html", _HTML),
+    "/desk/activity_view.js": (STATIC_DIR / "activity_view.js", _JS),
+    "/desk/stable_dom.js": (STATIC_DIR / "stable_dom.js", _JS),
     "/desk/app.js": (STATIC_DIR / "app.js", _JS),
     "/desk/app.css": (STATIC_DIR / "app.css", _CSS),
     "/desk/text_rule.js": (STATIC_DIR / "text_rule.js", _JS),

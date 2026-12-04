@@ -9,6 +9,8 @@
 
   var L = root.DeskConversationLogic || require("./conversation_logic.js");
   var PHASE = L.PHASE;
+  var Activity = root.DeskActivityView || require("./activity_view.js");
+  var Logic = root.DeskLogic || require("./desk_logic.js");
 
   // Each phase in plain words; the mic is open only while listening.
   var STATE_TEXT = {};
@@ -40,13 +42,13 @@
       // Close hides an ended conversation's overlay; a new Start brings a new serial.
       if (last && !last.v.active) closed = last.v.serial;
       taps.end();
-      if (last) render(last.v, last.blocker);
+      if (last) render(last.v, last.blocker, last.state, last.isFresh);
     });
 
     // v: the controller's view(). blocker: startBlocker() for the selected
     // target, or null when Start is offered.
-    function render(v, blocker) {
-      last = { v: v, blocker: blocker };
+    function render(v, blocker, snapshot, isFresh) {
+      last = { v: v, blocker: blocker, state: snapshot, isFresh: isFresh };
       $("conv-start").disabled = !!blocker;
       var why = $("conv-why");
       why.hidden = !blocker;
@@ -63,6 +65,9 @@
       // The full reply, the spoken summary's source, as text.
       $("conv-reply-area").hidden = !v.reply;
       $("conv-reply").textContent = v.reply ? v.reply.text : "";
+      var activity = $("conv-activity");
+      activity.hidden = !shown || !v.dest || v.phase === PHASE.ENDED;
+      if (!activity.hidden) Activity.write(activity, Logic.findTarget(snapshot, v.dest), isFresh ? isFresh() : false);
       if (!shown) return;
       var ended = v.phase === PHASE.ENDED;
       var state = $("conv-state");
@@ -96,7 +101,7 @@
     function close() {
       if (!last || last.v.active) return;
       closed = last.v.serial;
-      render(last.v, last.blocker);
+      render(last.v, last.blocker, last.state, last.isFresh);
     }
 
     return { render: render, close: close };

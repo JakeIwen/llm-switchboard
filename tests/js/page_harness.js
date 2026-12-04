@@ -22,17 +22,40 @@ const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) =
 
 // Just enough DOM for app.js: elements by id from index.html, children,
 // text, attributes and listeners.
+function escapeHtml(value) {
+  return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+}
+
 class El {
-  constructor(tag) {
+  constructor(tag, doc) {
+    this.ownerDocument = doc; this.nodeType = 1;
     this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {};
     this.hidden = false; this.disabled = false; this.inert = false; this.value = ""; this.className = ""; this.own = "";
   }
   get firstChild() { return this.children[0] || null; }
+  insertBefore(kid, first) { this.children.splice(first ? this.children.indexOf(first) : this.children.length, 0, kid); }
+  get innerHTML() { return this.children.map((k) => k.markup()).join("") + escapeHtml(this.own); }
+  markup() {
+    const attrs = { ...this.attrs };
+    if (this.className) attrs.class = this.className;
+    if (this.disabled) attrs.disabled = "";
+    if (this.hidden) attrs.hidden = "";
+    const tag = this.tagName.toLowerCase();
+    return `<${tag}${Object.entries(attrs).map(([k, v]) => ` ${k}="${escapeHtml(v)}"`).join("")}>${this.innerHTML}</${tag}>`;
+  }
+  focus() { if (!this.disabled) this.ownerDocument.activeElement = this; }
+  querySelectorAll(selector) { return this.all((k) => k.getAttribute(selector.slice(1, -1)) !== null); }
   appendChild(kid) { this.children.push(kid); return kid; }
-  removeChild(kid) { this.children.splice(this.children.indexOf(kid), 1); return kid; }
+  removeChild(kid) {
+    this.children.splice(this.children.indexOf(kid), 1);
+    const doc = this.ownerDocument;
+    if (doc.activeElement === kid || kid.all((k) => k === doc.activeElement).length) doc.activeElement = null;
+    return kid;
+  }
   set textContent(v) { this.own = String(v); this.children = []; }
   get textContent() { return this.own + this.children.map((k) => k.textContent).join(""); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
   dispatch(name) { (this.listeners[name] || []).forEach((fn) => fn({ preventDefault() {} })); }
@@ -63,12 +86,14 @@ function page(opts) {
   const document = {
     visibilityState: "visible", activeElement: null,
     getElementById: (id) => byId[id] || null,
-    createElement: (tag) => new El(tag),
+    createElement: (tag) => new El(tag, document),
+    querySelectorAll: (selector) => Object.values(byId).flatMap((el) =>
+      (el.getAttribute(selector.slice(1, -1)) !== null ? [el] : []).concat(el.querySelectorAll(selector))),
     querySelector: () => ({ getAttribute: () => "build-1" }),
     addEventListener: (name, fn) => { (docListeners[name] = docListeners[name] || []).push(fn); }
   };
   // Like a browser, a disabled control can't take focus.
-  for (const el of Object.values(byId)) el.focus = () => { if (!el.disabled) document.activeElement = el; };
+  for (const el of Object.values(byId)) el.ownerDocument = document;
   class Utterance {
     constructor(text) { this.text = text; this.listeners = {}; }
     addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
@@ -222,6 +247,7 @@ function page(opts) {
     h.t = end;
     await settle();
   };
+  h.jump = (ms) => { h.t += ms; }; // stall the page without running overdue callbacks
   h.fire = async (name) => { (docListeners[name] || []).forEach((fn) => fn({})); await settle(); };
   // When the newest timer still pending that was set for `ms` is due.
   h.dueOf = (ms) => {

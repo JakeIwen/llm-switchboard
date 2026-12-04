@@ -28,6 +28,9 @@ conversation mode has not been qualified for driving.
 | `desk/model.py` | model | `RequestState`, `Registration`, request/ticket/token/pairing records, limits |
 | `desk/refusals.py` | model | `Refusal`: every reason the hub's HTTPS API and operator socket refuse with (hub, state, grants, HTTP layer) and the text rule's reasons, declared once, each with its `Delivery` class (whether a send refused with it was certainly not handed off) and `NOT_SENT`; `tests/test_desk_refusals.py` fails on a refusal raised in those modules without it. The startup acknowledgement keeps its own `StartupRefusal` |
 | `desk/hub_state.py` | rules | The hub's in-memory state machine; clock and randomness injected, no file I/O of its own (the lock store and the token store are handed in) |
+| `desk/activity.py` | runtime + vocabulary | `Activity`, source roots and the hub's independent polling thread |
+| `desk/activity_pi.py` | adapter | Bounded Pi registry scan with `/proc` identity evidence |
+| `desk/activity_hosts.py` | adapter | Read-only host snapshots, digests and monotonic freshness |
 | `desk/pairing_tokens.py` | rules | Pairing, tokens and page activations (a `HubState` mixin): pair start, confirm and claim, token issue and revoke, `activation` and `activate`, and the checks every token-bearing request runs under the state's mutex (`resolve_bearer`, `authorized`, `token_in_use`) |
 | `desk/token_store.py` | adapter | `TokenStore`: `config_dir/tokens.json`, the SHA-256 hash and pairing time of each paired token; strict validation, a missing file is the empty set, an unreadable one raises `TokenStoreError`; every change rewrites the whole file through `durable_write` |
 | `desk/durable_write.py` | adapter | `write_durably`: the desk's one crash-durable whole-file replace (0700 directory, 0600 `O_EXCL` temp file, fsync, rename, fsync of the directory); used by the lock store and the token store |
@@ -52,7 +55,7 @@ conversation mode has not been qualified for driving.
 | `launcher.py`, `supervisor.py` | runtime | Start a kept Pi session through `claudepd`, adding desk flags only if enrolled at launch |
 | `screen.py`, `supervisor_state.py` | rules | Identify the complete development-channel dialog and its selected option, and report `startup_blocked` without restarting the session |
 | `tmux.py` | adapter | `Tmux.panes()` (pane id, pid, copy mode, by `@car_session`; raises when tmux fails rather than reading as no panes), `capture(..., check=True)`, and `send_enter_if(pane_id, PaneGuard)`, the server-side guarded Enter the acknowledgement uses |
-| `desk/static/` | page | The tablet page: plain HTML/CSS/JS, no build step, Chrome 119. Scripts, in load order: `text_rule.js` (the text rule's mirror), `desk_logic.js` (the tap flow's pure decisions), `desk_hosts.js` (the words and rules for hosts, the Mac link and the enrollment lists), `conversation_vocabulary.js` (conversation mode's vocabulary, declared once: phases, commands, cues, end reasons, limits, Start's blockers), `conversation_logic.js` (conversation mode's pure reducer, which re-exports that vocabulary, and `startBlocker`), `sound_tracker.js` (the page's own sound: every utterance it submitted until its end, error or the page's cancel, the guard's start, uncertain periods and the overdue watchdog), `conversation_answers.js` (what the hub's answers to a conversation's calls establish, for the controller), `conversation_timers.js` (the conversation's timers and its fetches' deadlines, each kept as the time it is due, and `heard()`, the one order every event from outside them is applied in: one that silences the page before any overdue timer, any other only after every limit already due has applied), `conversation_fetches.js` (the kinds of fetch a conversation can have and each one's own limit, the fetches in flight, one of each kind, which answer is still current, and the two answers an end still listens for), `conversation_recognition.js` (the conversation's speech recognizer, one at a time, its callbacks honored only while it is current), `conversation.js` (the conversation controller: every mic, sound and send effect, no DOM; `app.js` gives it every status line the hub sends, on any call, as it arrives (its `hubStatus()`, the gate), and every snapshot the page receives (its `snapshot(state, from)`, whichever call brought it)), `conversation_view.js` (the Start control and the overlay; renders only), `page_audio.js` (the tap flow's own sound: reply speech, Play and one-shot Dictate, deferring to the controller), `startup.js` (the startup-blocked view), `link_view.js` (the Mac link's lines), `enroll_view.js` (Settings' enrollment: the lists, the Pi sessions that can be enrolled, the typed form), `hub_api.js` (the page's one way to the hub: `app.js`'s `api`, through which every call goes; after a 412 it sends nothing), `page_session.js` (the page's credential: the `desk-page` Web Lock, the stored token, pairing, each load's activation and the bearer, the pairing id), `page_retire.js` (a 412 retires the page: the one decision between a reload and the warning), `app.js` (wiring and the tap flow). Node tests in `tests/js/` |
+| `desk/static/` | page | The tablet page: plain HTML/CSS/JS, no build step, Chrome 119. Scripts, in load order: `text_rule.js` (the text rule's mirror), `desk_logic.js` (the tap flow's pure decisions), `desk_hosts.js` (the words and rules for hosts, the Mac link and the enrollment lists), `activity_view.js` (activity chips and poll freshness), `stable_dom.js` (keep controls when their markup matches), `conversation_vocabulary.js` (conversation mode's vocabulary, declared once: phases, commands, cues, end reasons, limits, Start's blockers), `conversation_logic.js` (conversation mode's pure reducer, which re-exports that vocabulary, and `startBlocker`), `sound_tracker.js` (the page's own sound: every utterance it submitted until its end, error or the page's cancel, the guard's start, uncertain periods and the overdue watchdog), `conversation_answers.js` (what the hub's answers to a conversation's calls establish, for the controller), `conversation_timers.js` (the conversation's timers and its fetches' deadlines, each kept as the time it is due, and `heard()`, the one order every event from outside them is applied in: one that silences the page before any overdue timer, any other only after every limit already due has applied), `conversation_fetches.js` (the kinds of fetch a conversation can have and each one's own limit, the fetches in flight, one of each kind, which answer is still current, and the two answers an end still listens for), `conversation_recognition.js` (the conversation's speech recognizer, one at a time, its callbacks honored only while it is current), `conversation.js` (the conversation controller: every mic, sound and send effect, no DOM; `app.js` gives it every status line the hub sends, on any call, as it arrives (its `hubStatus()`, the gate), and every snapshot the page receives (its `snapshot(state, from)`, whichever call brought it)), `conversation_view.js` (the Start control and the overlay; renders only), `page_audio.js` (the tap flow's own sound: reply speech, Play and one-shot Dictate, deferring to the controller), `startup.js` (the startup-blocked view), `link_view.js` (the Mac link's lines), `enroll_view.js` (Settings' enrollment: the lists, the Pi sessions that can be enrolled, the typed form), `hub_api.js` (the page's one way to the hub: `app.js`'s `api`, through which every call goes; after a 412 it sends nothing), `page_session.js` (the page's credential: the `desk-page` Web Lock, the stored token, pairing, each load's activation and the bearer, the pairing id), `page_retire.js` (a 412 retires the page: the one decision between a reload and the warning), `app.js` (wiring and the tap flow). Node tests in `tests/js/` |
 | `bin/desk-channel` | entry | Pinned channel server entry (`.venv/bin/python -I -B bin/desk-channel`) |
 | `bin/desk-adb-link` | entry | The USB reverse-forward loop for one tablet serial |
 | `systemd/llm-switchboard-desk.service`, `systemd/llm-switchboard-desk-adb.service` | unit | Hub and adb link user units (templated by `install.sh`) |
@@ -302,6 +305,62 @@ retention.
   Only the revoke ends the pairing: the lease running out or a newer load
   leaves the token paired.
 
+### Session activity
+
+A target's `activity` is `working`, `idle`, `closed` or `unknown`. It is
+only for display: it never gates a ticket, send, grant, lock clear,
+registration, enrollment or link operation. `desk status` does not carry
+it. **Working** does not mean the session is handling a desk message;
+**Idle** does not mean a lock is safe to clear. The **Busy** badge still
+means an outstanding desk delivery, not process activity.
+
+The hub's own activity thread samples only watched sources every
+`ACTIVITY_SECONDS` (5 s), without holding the state mutex. Sources date
+readings before doing I/O. Failure and recovery log only the host and
+failure kind, at most one pair per source per 10 minutes.
+
+- On the Pi, at most 512 registry entries are examined. Gone pids are
+  ignored without reading the registry entry. For a live pid the reader
+  checks the entry's pid, session id and decimal process start against
+  `/proc`: one bounded open (64 KiB, depth checked). A reused pid supplies
+  nothing; an unusable start makes the identified session unknown.
+  Verified `busy` maps to working, `idle` and `waiting` to idle, anything
+  else to unknown. Working wins over other verified statuses. Idle and
+  absence (closed) require a complete scan: a single unreadable live
+  entry or more than 512 entries makes otherwise idle or absent targets
+  unknown. An unlistable registry supplies no evidence at all.
+- For a Mac the desk host id must match the v1 host snapshot name. The
+  hub opens that snapshot once, read-only, without a lock (8 MiB, depth 8).
+  It reuses the parse only when BLAKE2b of the bytes just opened matches;
+  file metadata cannot prove it is the same content. It keeps only the
+  timestamp, digest and Claude ids/states. `busy`, `idle` and `closed`
+  map to working, idle and closed; absent, unrecognized or disagreeing
+  Claude rows are unknown. The first read is a baseline, not evidence.
+  Freshness requires a change in finite numeric `last_seen` seen on the
+  hub's monotonic clock. A read failure, unwatching the host or a gap
+  over `ACTIVITY_GAP_SECONDS` (12 s) discards that evidence. Wall time is
+  never compared to establish freshness.
+
+Readings expire at `ACTIVITY_STALE_SECONDS` (20 s) from before the
+source read or, on a Mac, at `OFFLINE_AFTER` (35 s) from observing its
+last push change, whichever comes first. That is at most 47 s after the
+push itself while observed continuously. The snapshot settles expiry
+before answering and housekeeping settles it to wake waiting polls.
+Every state bump prunes readings for removed targets, changed hosts and
+`closed` readings contradicted by registration. Targets enrolled on two
+hosts show unknown. The poller captures targets and version together;
+if the version has since changed, its batch can only withdraw readings
+it did not confirm, never add, change or extend one. That can leave a
+reading unknown until the next 5 s poll. Only a visible activity change
+bumps the snapshot version.
+
+A hung busy process can show Working for its lifetime: the registry has
+no independent age for a status. The Mac reports `waiting` and later
+unknown status words as Idle. A Mac session stays unknown until indexed
+and pushed, and typically for about 15 s when first watched or after a
+hub restart. A short busy spell can fall between samples. Typical lag is
+one Pi poll or one Mac push plus a poll, not a bound.
+
 ## Text rule
 
 `check_text(text)` returns `None` when the hub accepts `text`, else a reason.
@@ -361,7 +420,7 @@ Unauthenticated:
   `/desk/conversation.js`, `/desk/conversation_view.js`,
   `/desk/page_audio.js`, `/desk/startup.js`, `/desk/hub_api.js`,
   `/desk/desk_hosts.js`, `/desk/link_view.js`, `/desk/enroll_view.js`,
-  `/desk/page_session.js`, `/desk/page_retire.js`,
+  `/desk/page_session.js`, `/desk/page_retire.js`, `/desk/activity_view.js`, `/desk/stable_dom.js`,
   `/desk/text_rule_cases.json`:
   the page (`STATIC_ROUTES`), read once at hub start and served from
   memory; `/desk` carries the build id.
@@ -411,7 +470,8 @@ being current is answered 401 or 412 at once):
   and returns the unchanged state. Body:
   `{version, epoch, sends_enabled, voice_confirm_enabled, lock_store_error, targets: [Target], requests: [Request]}`.
   `Target = {host: "pi", session_id, label, cwd, enrolled, registration:
-  "replied"|"registered"|"none"|"ambiguous", generation, lock: {lock_id,
+  "replied"|"registered"|"none"|"ambiguous", generation,
+  activity: "working"|"idle"|"closed"|"unknown", lock: {lock_id,
   request_id, since, earlier_run} | null}`. `label` is the session's title
   from its transcript (the custom title, else the AI title, else the
   summary, else the session's first prompt cut to one line), else its
@@ -3003,6 +3063,8 @@ below).
   from the link object.
 - `model.KNOWN_HOSTS` gives way to `model.is_desk_host(value)`: `pi` or a
   valid host name. The lock file's validator uses it.
+- `Target.activity` is the same display-only field on both hosts. It
+  doesn't travel through the Mac link or change `desk status`.
 - `Target.host` is the session's host. `POST /desk/api/ticket` takes an
   optional `host`; when given it must equal the target's host (409 `wrong
   host`). The generation is unique within the epoch across hosts.
@@ -3077,7 +3139,28 @@ on the Pi.
 
 ### What the desk page shows
 
-- Each target carries a host badge (`Pi`, or the Mac's name).
+- Each target carries a host badge (`Pi`, or the Mac's name). The list,
+  selected target and active conversation destination show **Working**,
+  **Idle**, **Not running** or **Activity unknown**. The Working dot
+  pulses only when reduced motion is not requested; words are always shown.
+- Readings show only while Connected, visible and not retired. The
+  snapshot must come from the current pairing's poll, as a 200 that
+  finishes in the same lifecycle generation before its abort and in under
+  35 s on `performance.now()`. Each visibility change, freeze, resume,
+  pagehide or pageshow advances that generation and turns the chips
+  unknown in place. A failed poll, a page fault and retirement do so too.
+  An uncounted response still applies its snapshot as before. A tap or
+  conversation side fetch and an earlier pairing's poll do not decide
+  display freshness. After a show the next poll omits `after` once. The
+  chips are unknown until the old poll ends (normally within 25 s) and
+  the next snapshot arrives, and while disconnected. A 401 drops the
+  snapshot and clears the fixed chips' text and attributes. A 412 keeps
+  the retired snapshot but shows unknown.
+- Every snapshot still reaches the conversation controller and full page
+  render, including same-version snapshots. The target, Play and settings
+  controls keep their nodes and focus when the markup matches, ignoring
+  chip readings. Changed or incomplete markup is replaced. The kept host
+  selector preserves the user's choice.
 - One line per listed host: **Mac link up**, **Mac link down since
   <time>**, or **Mac links unavailable: the Pi can't verify Mac keys
   (OpenSSH 8.1 or later is needed)**. If the verifier is unavailable, repair
@@ -3113,7 +3196,9 @@ frames.**
   codes, ids and prefixes only.
 - The desk adds nothing to the v1 exchange's frames, host rows, snapshots
   under `~/.local/share/llm-switchboard/hosts/`, the action queue and its
-  history, or the picker's POST audit log, and never reads them.
+  history, or the picker's POST audit log. The only desk read of the
+  host snapshots is for activity: the reader keeps the observed timestamp
+  and Claude ids/states, never titles, folders, trash or actions.
 - **A desk exchange is part of the Mac session's own transcript**, which
   follows the rules that already apply to every Mac session (AGENTS.md
   "Mac sessions"). An unnamed session's title is its first prompt cut to one
@@ -3183,6 +3268,9 @@ rule carries the link's exception, in these words:
 gains `enrolled-hosts.json`, `link-signers`, `tokens.json` (under 1 KiB) and the empty `run/hub.lock`:
 the same change adds
 `/home/pi/.config/llm-switchboard/desk:1` (a separate change in that repo).
+
+Session activity is memory only and adds no SD writer. Source failure and
+recovery go to the existing hub journal, rate-limited.
 
 ### Switching it off, revocation and rollback
 
@@ -3366,6 +3454,8 @@ the picker's HTTP stack:
 | `desk/link_fence.py` | Pi | Shared online and offline rollback-fence checks |
 | `desk/link_session.py` | Pi | Published link, channel proxies, and presence queries |
 | `desk/link_views.py` | Pi | Hub link, admission-refusal, label and lock views |
+| `desk/activity.py`, `desk/activity_pi.py`, `desk/activity_hosts.py` | Pi | Bounded display evidence, including existing Mac host snapshots |
+| `desk/static/activity_view.js`, `desk/static/stable_dom.js` | page | Dated chip display and kept controls |
 | `desk/page_build.py` | Pi | In-memory desk page files and their pairing build id |
 | `desk/peer.py` | Pi | Linux channel and parent process identity and presence |
 | `desk/startup_ack.py` | Pi | Local startup-warning view and guarded Enter in tmux |
@@ -3475,6 +3565,7 @@ of honest misconfiguration and accidents.
 
 | Area | Tests |
 | --- | --- |
+| Session activity | `test_desk_activity_pi.py`, `test_desk_activity_hosts.py`, `test_desk_activity.py` (isolated readers, malformed data, evidence and deadlines); `test_desk_state.py`, `test_desk_http.py` (pruning, version fences, status and routing invariance, poll thread and page routes); `tests/js/{desk_activity,desk_stable_dom,page_activity}.test.js` (words, kept controls, poll and page lifecycle) |
 | Proof of possession | `test_good_proof_admits`; `test_link_without_the_listed_key_refused` (no key, an unrelated key, another host's listed key: honest misconfiguration); `test_proof_for_another_host_refused`; `test_old_nonce_replay_refused`; `test_proof_bound_to_epoch_version_and_machine`; `test_other_uid_refused`; `test_verifier_timeout_and_output_cap` (`verifier_timeout` at the 5 s deadline; the child then terminated, killed 2 s later when it ignores `SIGTERM`, and reaped); `test_verifier_gets_only_validated_signer_line`; `test_self_test_vector`; `test_verifier_unavailable_refuses_links_keeps_pi`; `test_publication_rechecks_signer_line` |
 | Unattributed refusals | `test_version_refusal_counted_unattributed` (a hello naming a host whose link is up, with a bad version: that host's link stays `up`, its `since` unchanged); `test_unattributed_refusals_bounded` (hellos naming a thousand hosts: one entry per code, no new link records); `test_refusal_versions_validated_and_capped` |
 | Relay ssh | `test_only_desk_identity_offered` (runs `ssh -G` with the relay's argv: one `identityfile`, `identityagent none`, `identitiesonly yes`, no `certificatefile`, password, keyboard-interactive, hostbased and GSSAPI off); `test_user_config_identity_would_be_added` (documents why `-F none`); `test_default_known_hosts_lists_parse` (the real `ssh -G -F none` output: two paths per known-hosts keyword, parsed, and not passed); `test_configured_known_hosts_list_passed_whole` (a throwaway configuration with two `UserKnownHostsFile` paths: both reach ssh in one `-o`); `test_hostkeyalias_passed_and_used` (the relay's argv under `ssh -G` reports the configured alias as `hostkeyalias`, so known-hosts lookups use the alias on every route); `test_hostkeyalias_omitted_when_unset`; `test_hostkeyalgorithms_passed_only_when_configured`; `test_proxy_and_known_hosts_command_refused`; `test_g_values_validated` (whitespace, quotes, control characters, a relative path, a port out of range); `test_stderr_classified_never_logged` |

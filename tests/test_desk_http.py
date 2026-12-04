@@ -20,6 +20,7 @@ from desk_fixtures import (
 )
 
 from llm_switchboard.desk.http_server import STATIC_ROUTES, TlsSetupError
+from llm_switchboard.desk.activity import ActivitySources
 from llm_switchboard.desk.hub import Hub
 from llm_switchboard.desk.hub_state import CHANNEL_UNVERIFIABLE
 from llm_switchboard.desk.labels import SessionLabels
@@ -133,10 +134,27 @@ class GuardTest(HttpCase):
     def test_every_file_the_page_loads_is_a_static_route(self):
         index = STATIC_ROUTES["/desk"][0].read_text()
         loaded = re.findall(r'<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"', index)
-        self.assertIn("/desk/conversation_view.js", loaded)
+        for script in ("conversation_view.js", "activity_view.js", "stable_dom.js"):
+            self.assertIn("/desk/" + script, loaded)
         for path in loaded:
             with self.subTest(path=path):
                 self.assertIn(path, STATIC_ROUTES)
+
+    def test_activity_is_in_target_not_a_top_level_field(self):
+        status, _, body = self.call("GET", "/desk/api/state", token=self.pair())
+        self.assertEqual(status, 200)
+        self.assertEqual(set(body), {"version", "epoch", "sends_enabled", "voice_confirm_enabled",
+                                     "lock_store_error", "targets", "requests", "links", "admission_refusals",
+                                     "candidates"})
+        self.assertTrue(body["targets"])
+        self.assertTrue(all(t["activity"] in {"unknown", "closed"} for t in body["targets"]))
+
+    def test_activity_thread_starts_and_is_joined(self):
+        worker = next(t for t in self.hub._threads if t.name == "desk-activity")
+        self.assertTrue(worker.daemon)
+        self.assertTrue(worker.is_alive())
+        self.hub.close()
+        self.assertFalse(worker.is_alive())
 
     def test_plain_http_gets_no_answer(self):
         with socket.create_connection(("127.0.0.1", self.port), timeout=5) as raw:
@@ -203,14 +221,16 @@ class RevokedInFlightTest(HttpCase):
 
 class TlsSetupTest(unittest.TestCase):
     def test_refuses_to_start_without_the_leaf_or_with_a_readable_key(self):
-        config = desk_config(make_home(self))
-        hub = Hub(config, peer=FakePeer())
+        home = make_home(self)
+        config = desk_config(home)
+        sources = ActivitySources(home / "sessions", home / "proc", home / "hosts")
+        hub = Hub(config, peer=FakePeer(), activity_sources=sources)
         with self.assertRaisesRegex(TlsSetupError, "leaf.pem"):
             hub.start()
         install_cert(config)
         os.chmod(config.tls_key, 0o644)
         with self.assertRaisesRegex(TlsSetupError, "0600"):
-            Hub(config, peer=FakePeer()).start()
+            Hub(config, peer=FakePeer(), activity_sources=sources).start()
         self.assertFalse(config.channel_socket.exists())
 
 
