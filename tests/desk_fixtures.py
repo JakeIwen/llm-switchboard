@@ -276,7 +276,8 @@ class HubCase(unittest.TestCase):
         from llm_switchboard.tmux import Tmux
         # Never the supervisor's tmux server: a socket name no server uses.
         options.setdefault("tmux", Tmux(socket=f"desk-test-none-{os.getpid()}", timeout=5))
-        (self.home / "sessions").mkdir(exist_ok=True)
+        # No registry evidence for synthetic targets: an empty but readable
+        # registry would publish Closed and wake an unrelated test's poll.
         options.setdefault("activity_sources", ActivitySources(self.home / "sessions", self.config.proc_dir,
                                                                 self.home / "hosts"))
         hub = Hub(self.config, peer=self.peer, recheck_seconds=3600, long_poll_seconds=self.long_poll_seconds,

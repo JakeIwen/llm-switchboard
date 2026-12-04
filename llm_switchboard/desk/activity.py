@@ -36,7 +36,6 @@ class ActivitySources:
 @dataclass
 class _Incident:
     last_report: float = float("-inf")
-    failing: bool = False
     reported: bool = False
 
 
@@ -52,16 +51,17 @@ class ActivityPoller:
 
     def _report(self, host, now, failure):
         incident = self._incidents.setdefault(host, _Incident())
-        if failure is not None and not incident.failing:
-            incident.reported = now - incident.last_report >= _FAILURE_LOG_SECONDS
-            if incident.reported:
+        if failure is not None:
+            # An outage starting in cooldown may still be ongoing when it ends.
+            if not incident.reported and now - incident.last_report >= _FAILURE_LOG_SECONDS:
                 log.warning("desk activity %s failed: %s", host, failure)
                 incident.last_report = now
-        elif failure is None and incident.failing and incident.reported:
+                incident.reported = True
+        elif incident.reported:
             log.info("desk activity %s recovered", host)
             # Start the limit at recovery too, even for a long incident.
             incident.last_report = now
-        incident.failing = failure is not None
+            incident.reported = False
 
     def _read(self, host, wanted):
         now = self.elapsed()

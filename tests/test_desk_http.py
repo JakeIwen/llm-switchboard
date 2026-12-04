@@ -147,7 +147,7 @@ class GuardTest(HttpCase):
                                      "lock_store_error", "targets", "requests", "links", "admission_refusals",
                                      "candidates"})
         self.assertTrue(body["targets"])
-        self.assertTrue(all(t["activity"] in {"unknown", "closed"} for t in body["targets"]))
+        self.assertTrue(all(t["activity"] == "unknown" for t in body["targets"]))
 
     def test_activity_thread_starts_and_is_joined(self):
         worker = next(t for t in self.hub._threads if t.name == "desk-activity")

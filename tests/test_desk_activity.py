@@ -1,6 +1,7 @@
 """Activity poll publication, source isolation, and worker lifecycle."""
 
 import json
+import os
 import subprocess
 from unittest import TestCase, mock
 
@@ -11,6 +12,7 @@ from llm_switchboard import paths
 from llm_switchboard.desk import activity_hosts, activity_pi
 from llm_switchboard.desk.activity import Activity, ActivityPoller, ActivitySources
 from llm_switchboard.desk.hub import Hub
+from llm_switchboard.tmux import Tmux
 
 
 class PollerTest(TestCase):
@@ -38,13 +40,18 @@ class PollerTest(TestCase):
     def test_source_failure_is_isolated_and_transitions_are_rate_limited(self):
         self.state.activity_targets.return_value = (3, [("pi", SESSION_A), ("mac", SESSION_B)])
         with self.assertLogs('llm_switchboard.desk.activity', level='INFO') as logs:
-            for at, failure in [(0, True), (5, True), (10, False), (15, True), (20, False), (610, True), (615, False)]:
+            # The short outage in cooldown is silent. A second one lasts
+            # past it and must be reported at the first eligible poll.
+            polls = [(0, True, 1), (5, True, 1), (10, False, 2), (15, True, 2), (20, False, 2),
+                     (600, True, 2), (609, True, 2), (610, True, 3), (615, True, 3), (620, False, 4)]
+            for at, failure, reports in polls:
                 self.clock.now = at
                 self.poller.hosts.read.side_effect = OSError("private text") if failure else None
                 self.poller.poll_once()
                 batch = self.state.set_activity.call_args.args[1]
                 self.assertEqual(batch[0], ("pi", SESSION_A, Activity.WORKING, at + 20))
                 self.assertEqual(len(batch), 1 if failure else 2)
+                self.assertEqual(len(logs.records), reports)
         self.assertEqual([record.getMessage() for record in logs.records],
                          ['desk activity mac failed: OSError', 'desk activity mac recovered'] * 2)
 
@@ -84,15 +91,16 @@ class WiredPollerTest(StateCase):
         mac.write_text('{"last_seen":1,"rows":[]}')
         with mock.patch.object(paths, 'LIVE_REGISTRY_DIR', sessions), mock.patch.object(paths, 'HOSTS_DIR', hosts), \
              mock.patch('llm_switchboard.desk.activity.Path', return_value=proc):
-            hub = Hub(self.config, now=self.clock, elapsed=self.clock)
+            hub = Hub(self.config, now=self.clock, elapsed=self.clock,
+                      tmux=Tmux(socket=f"desk-test-none-{os.getpid()}", timeout=5))
         hub.state.set_enrollment({SESSION_A: "pi", SESSION_B: "mac"})
         with mock.patch.object(activity_pi, 'read_bounded', wraps=activity_pi.read_bounded) as pi_open, \
              mock.patch.object(activity_hosts, 'read_bounded', wraps=activity_hosts.read_bounded) as mac_open, \
              mock.patch.object(activity_pi, 'read_process_entry', wraps=activity_pi.read_process_entry) as process:
             hub.activity.poll_once()
-        self.assertEqual(pi_open.call_args.args[0], sessions / "77.json")
-        self.assertEqual(mac_open.call_args.args[0], mac)
-        self.assertEqual(process.call_args.args, (proc, 77))
+        self.assertEqual(pi_open.call_args_list, [mock.call(sessions / "77.json", activity_pi.MAX_SESSION_FILE_BYTES)])
+        self.assertEqual(mac_open.call_args_list, [mock.call(mac, activity_hosts.MAX_HOST_FILE_BYTES)])
+        self.assertEqual(process.call_args_list, [mock.call(proc, 77)])
         self.assertEqual(self.target(hub.state, SESSION_A)["activity"], "working")
 
     def test_read_losing_a_version_race_withdraws_unconfirmed_mac_evidence(self):

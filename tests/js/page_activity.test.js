@@ -61,6 +61,21 @@ test("full activity-only and same-version renders keep controls, draft, and focu
   assert.equal(h.$("detail-title").textContent, "label s2");
 });
 
+test("a kept Working chip keeps the same dot through repeated full renders", async () => {
+  const first = withActivity("working"), h = await paired(first);
+  const button = h.target("s1"), activity = listChip(h), dot = activity.firstChild;
+  const next = { ...first, version: first.version + 1 };
+  for (const snapshot of [next, next]) {
+    await h.answer(POLL, 200, snapshot);
+    assert.equal(h.target("s1"), button);
+    assert.equal(listChip(h), activity);
+    assert.equal(chip(activity), "working");
+    assert.equal(activity.firstChild, dot);
+  }
+  await h.answer(POLL, 200, withActivity("working", { targets: [target("s1", { label: "changed", activity: "working" })] }));
+  assert.notEqual(h.target("s1"), button);
+});
+
 test("overlay uses the real destination and a due controller timer runs in an activity-only snapshot", async () => {
   const initial = withActivity("working"), h = await paired(initial);
   await tapTarget(h, "s1");

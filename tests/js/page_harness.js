@@ -43,6 +43,13 @@ class El {
     const tag = this.tagName.toLowerCase();
     return `<${tag}${Object.entries(attrs).map(([k, v]) => ` ${k}="${escapeHtml(v)}"`).join("")}>${this.innerHTML}</${tag}>`;
   }
+  cloneNode(deep) {
+    const clone = new El(this.tagName, this.ownerDocument);
+    Object.assign(clone, { attrs: { ...this.attrs }, className: this.className, hidden: this.hidden,
+      disabled: this.disabled, own: this.own });
+    if (deep) clone.children = this.children.map((k) => k.cloneNode(true));
+    return clone;
+  }
   focus() { if (!this.disabled) this.ownerDocument.activeElement = this; }
   querySelectorAll(selector) { return this.all((k) => k.getAttribute(selector.slice(1, -1)) !== null); }
   appendChild(kid) { this.children.push(kid); return kid; }
