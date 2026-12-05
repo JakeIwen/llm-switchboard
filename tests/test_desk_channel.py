@@ -1,3 +1,4 @@
+import io
 import json
 import os
 from pathlib import Path
@@ -10,9 +11,10 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import Mock, patch
 
-from llm_switchboard.desk import protocol
-from llm_switchboard.desk.channel import HubLink, MAX_MCP_LINE_BYTES, REPLY_WAIT_SECONDS, StdoutWriter
+from llm_switchboard.desk import channel as channel_module, protocol
+from llm_switchboard.desk.channel import HubLink, MAX_MCP_LINE_BYTES, McpServer, REPLY_WAIT_SECONDS, StdoutWriter
 from llm_switchboard.desk.config import DeskConfig
 from llm_switchboard.desk.protocol import MessageType
 
@@ -21,6 +23,9 @@ PYTHON = REPO / ".venv" / "bin" / "python"
 # Every wait below is a bound that only matters on failure; it is generous so a loaded
 # machine (a live Claude session beside the suite) does not turn slowness into a failure.
 TIMEOUT = 30
+INITIALIZE = {"jsonrpc": "2.0", "method": "initialize", "id": "init", "params": {
+    "protocolVersion": "2025-11-25", "clientInfo": {"name": "fixture", "version": "1"}, "capabilities": {}}}
+INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
 
 
 def wait_for(condition, what="condition"):
@@ -139,6 +144,11 @@ class ChannelProcess:
         self.assert_id(message, request_id)
         return message
 
+    def handshake(self):
+        self.send(INITIALIZE)
+        self.assert_id(self.read(), INITIALIZE["id"])
+        self.send(INITIALIZED)
+
     @staticmethod
     def assert_id(message, request_id):
         if message.get("id") != request_id:
@@ -191,6 +201,7 @@ class ChannelServerTest(unittest.TestCase):
     def connected(self, refuse=0):
         hub = self.start_hub(refuse)
         channel = self.start_channel()
+        channel.handshake()
         conn = hub.next_connection()
         # A reply sent before the channel consumed WELCOME is refused locally; the PONG
         # shows its link thread has read WELCOME and now serves the connection.
@@ -229,14 +240,21 @@ class ChannelServerTest(unittest.TestCase):
         self.assertEqual(channel.request(3, "ping")["result"], {})
 
     def test_event_becomes_the_channel_notification_and_is_acknowledged(self):
-        hub, channel, conn = self.connected()
+        hub, channel = self.start_hub(), self.start_channel()
+        # Back-to-back client lines; the hub sends its event immediately after welcome.
+        channel.send_raw(b"".join((json.dumps(msg) + "\n").encode() for msg in (INITIALIZE, INITIALIZED)))
+        conn = hub.next_connection()
         self.assertEqual(hub.hellos, ["sess-1"])
         conn.send(MessageType.EVENT, request_id="r-1", content="open the hatch\n\nrule")
+        self.assertEqual(channel.read()["id"], INITIALIZE["id"])
         self.assertEqual(channel.read(), {
             "jsonrpc": "2.0", "method": "notifications/claude/channel",
             "params": {"content": "open the hatch\n\nrule", "meta": {"request_id": "r-1"}}})
         kind, message = conn.receive()
         self.assertEqual((kind, message["request_id"]), (MessageType.DELIVERED, "r-1"))
+        conn.send(MessageType.PING)
+        self.assertEqual(conn.receive()[0], MessageType.PONG)  # no second DELIVERED
+        self.assertEqual(channel.request(4, "ping")["result"], {})  # no second event
 
     def test_reply_round_trip_and_hub_refusal(self):
         _, channel, conn = self.connected()
@@ -435,7 +453,7 @@ class ChannelServerTest(unittest.TestCase):
 
     def test_refusal_and_disconnect_lead_to_reconnects(self):
         hub = self.start_hub(refuse=1)
-        self.start_channel()
+        self.start_channel().handshake()
         conn = hub.next_connection()
         self.assertEqual(len(hub.hellos), 2)
         conn.close()
@@ -443,22 +461,110 @@ class ChannelServerTest(unittest.TestCase):
 
     def test_hub_appearing_later_is_picked_up(self):
         channel = self.start_channel()
+        channel.handshake()
         time.sleep(0.3)
         hub = self.start_hub()
         conn = hub.next_connection()
         conn.send(MessageType.EVENT, request_id="late", content="hello")
         self.assertEqual(channel.read()["params"]["meta"], {"request_id": "late"})
 
-    def test_stdin_eof_exits_zero(self):
-        channel = self.start_channel()
-        channel.proc.stdin.close()
-        self.assertEqual(channel.proc.wait(TIMEOUT), 0)
+    def test_eof_before_handshake_never_connects_to_the_listening_socket(self):
+        path = self.config.channel_socket
+        path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(path))
+            listener.listen()
+            listener.setblocking(False)  # queued connections survive the child's exit
+            for messages in ((), (INITIALIZED, INITIALIZE), (INITIALIZE, INITIALIZED | {"id": 3}),
+                             (INITIALIZE | {"jsonrpc": "1.0"}, INITIALIZED),
+                             (INITIALIZE, INITIALIZED | {"params": {"_meta": []}})):
+                with self.subTest(messages=messages):
+                    channel = self.start_channel()
+                    for message in messages:
+                        channel.send(message)
+                    channel.proc.stdin.close()
+                    self.assertEqual(channel.proc.wait(TIMEOUT), 0)
+                    with self.assertRaises(BlockingIOError):
+                        sock, _ = listener.accept()
+                        sock.close()
 
     def test_sigterm_exits_zero(self):
         channel = self.start_channel()
         channel.request(1, "ping")
         channel.proc.terminate()
         self.assertEqual(channel.proc.wait(TIMEOUT), 0)
+
+
+class McpHandshakeTest(unittest.TestCase):
+    def setUp(self):
+        self.link = Mock(spec=HubLink)
+        self.stream = io.BytesIO()
+        self.server = McpServer(self.link, StdoutWriter(self.stream))
+
+    def send(self, message):
+        self.server.handle_line(json.dumps(message).encode())
+
+    def test_main_constructs_link_before_reading_but_never_starts_it_without_input(self):
+        with (patch.object(channel_module, "HubLink", return_value=self.link) as construct,
+              patch.object(channel_module.DeskConfig, "from_env") as config,
+              patch.object(channel_module.signal, "signal"),
+              patch.object(channel_module, "read_capped_line") as read):
+            config.return_value.mac_relay_location_error.return_value = None
+
+            def eof(_):
+                construct.assert_called_once()
+                self.link.start.assert_not_called()
+                return b""
+
+            read.side_effect = eof
+            self.assertEqual(channel_module.main(), 0)
+            read.assert_called_once()
+            self.link.start.assert_not_called()
+
+    def test_only_ordered_handshake_starts_one_link(self):
+        self.send(INITIALIZED)  # premature, not saved
+        self.send(INITIALIZE)
+        self.send(INITIALIZE | {"id": 0})  # still answers, still waiting
+        self.assertEqual([json.loads(line)["id"] for line in self.stream.getvalue().splitlines()], ["init", 0])
+        for fields in ({"id": None}, {"id": 2}, {"jsonrpc": 2}, {"error": {}}, {"result": {}},
+                       {"params": []}, {"params": None}, {"params": {"_meta": "bad"}}):
+            self.send(INITIALIZED | fields)
+        self.send({"method": "notifications/initialized"})
+        self.link.start.assert_not_called()
+        self.send(INITIALIZED | {"params": {"_meta": {"example/tag": 1}}})
+        self.send(INITIALIZED)
+        self.send(INITIALIZE | {"id": "repeat"})
+        self.assertIn("result", json.loads(self.stream.getvalue().splitlines()[-1]))
+        self.send(INITIALIZED)
+        self.link.start.assert_called_once_with()
+
+    def test_invalid_initialize_cannot_arm_a_real_initialized(self):
+        for fields in ({"jsonrpc": "1.0"}, {"error": {}}, {"result": {}}, {"params": []}, {"params": None},
+                       {"params": {"_meta": None}}, {"params": {"capabilities": 1}}, {"params": {"clientInfo": {}}},
+                       {"params": {"protocolVersion": []}}, {"id": None}, {"id": True}, {"id": []}):
+            with self.subTest(fields=fields):
+                self.send(INITIALIZE | fields)
+                self.send(INITIALIZED)
+                self.link.start.assert_not_called()
+        self.send({"method": "initialize", "jsonrpc": "2.0"})
+        self.send(INITIALIZED)
+        self.link.start.assert_not_called()
+        self.send({"method": "initialize", "jsonrpc": "2.0", "id": 0})
+        self.send(INITIALIZED)
+        self.link.start.assert_called_once_with()
+
+    def test_failed_response_flush_cannot_arm_even_on_a_retry(self):
+        self.stream.flush = Mock(side_effect=[BrokenPipeError(), None, BrokenPipeError(), None])
+        self.send(INITIALIZE)
+        self.send(INITIALIZED)
+        self.link.start.assert_not_called()
+        self.send(INITIALIZE)
+        self.send(INITIALIZE)
+        self.send(INITIALIZED)
+        self.link.start.assert_not_called()
+        self.send(INITIALIZE)
+        self.send(INITIALIZED)
+        self.link.start.assert_called_once_with()
 
 
 class HubLinkWaiterTest(unittest.TestCase):

@@ -96,6 +96,14 @@ retention.
   id, with a hub-issued generation (an increasing integer within the epoch).
   Two live connections claiming one session make it **ambiguous**: both are
   refused routing until one disconnects. Disconnect drops the registration.
+  With the updated shared Pi/Mac channel, a process connects only after it
+  has written a successful MCP `initialize` response and received the client's
+  `notifications/initialized`. Channels started from an older build do not
+  necessarily have this guarantee. After `/clear` or a reconnect to the hub
+  or relay, the same running channel does not need a second MCP handshake; a
+  new channel process handshakes afresh. Registration does not
+  prove that the native notification handler is installed or permitted, that
+  Claude can receive a desk message, or that it has started work on it.
 - **Recheck** before each dispatch and every 5 s: the channel peer is still
   the same process, its parent still has the same start time, the parent's
   `sessions/<pid>.json` still names the registered session id, and the
@@ -138,7 +146,10 @@ retention.
 - **Delivery boundary**: the channel makes its own last check (its parent
   still runs the registered session) just before writing the event to
   Claude's stdin and answers `undeliverable {request_id, reason}` instead
-  when it fails; the hub then makes the request unknown (lock kept) and
+  when it fails; `delivered` means only that the channel wrote the event to
+  its stdout (Claude's input pipe), not that the native client received or
+  processed it or that Claude started work on it. The hub then makes an
+  undeliverable request unknown (lock kept) and
   rechecks that connection at once. What stays non-atomic: Claude can change
   sessions (`/clear`, resume) between that check and the pipe write, or
   after the write and before reading it, and the 5 s recheck can't retract

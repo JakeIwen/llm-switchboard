@@ -368,11 +368,36 @@ def call_reply(link: HubLink, arguments) -> dict:
     return {"content": [{"type": "text", "text": "Delivered to Jacob's desk."}]}
 
 
+class _Handshake(StrEnum):
+    WAIT_INITIALIZE = "waiting for MCP initialize"
+    WAIT_INITIALIZED = "initialize answered; waiting for MCP initialized"
+    READY = "MCP initialized; starting hub link"
+
+
+def _handshake_envelope(message: dict) -> bool:
+    params = message.get("params", {})
+    return (message.get("jsonrpc") == "2.0" and "result" not in message and "error" not in message
+            and isinstance(params, dict) and isinstance(params.get("_meta", {}), dict))
+
+
+def _valid_initialize(message: dict) -> bool:
+    if not _handshake_envelope(message) or type(message["id"]) not in (str, int):
+        return False
+    params = message.get("params", {})
+    info = params.get("clientInfo")
+    return (isinstance(params.get("protocolVersion", FALLBACK_PROTOCOL_VERSION), str)
+            and isinstance(params.get("capabilities", {}), dict)
+            and ("clientInfo" not in params or (isinstance(info, dict)
+                 and isinstance(info.get("name"), str) and isinstance(info.get("version"), str))))
+
+
 class McpServer:
     def __init__(self, link: HubLink, writer: StdoutWriter):
         self._link = link
         self._writer = writer
         self._slots = threading.BoundedSemaphore(MAX_CONCURRENT_CALLS)
+        # Only the stdin reader advances this; hub reconnects don't restart MCP.
+        self._handshake = _Handshake.WAIT_INITIALIZE
 
     def handle_line(self, line: bytes) -> None:
         try:
@@ -382,7 +407,12 @@ class McpServer:
         if not isinstance(message, dict) or not isinstance(message.get("method"), str):
             return
         if "id" not in message:
-            return  # notifications (initialized, cancelled, ...) need no answer
+            if (self._handshake is _Handshake.WAIT_INITIALIZED
+                    and message["method"] == "notifications/initialized" and _handshake_envelope(message)):
+                self._handshake = _Handshake.READY
+                log(self._handshake)
+                self._link.start()
+            return  # notifications need no answer
         if message["method"] != "tools/call":
             self._answer(message)  # instant; stays responsive when every call slot is busy
             return
@@ -404,13 +434,31 @@ class McpServer:
             log(f"internal error: {type(exc).__name__}")
             self._error(message["id"], -32603, "internal error")
 
+    def _initialize(self, message: dict) -> None:
+        # Before readiness a retry must earn its own flushed response. After
+        # readiness a repeat still gets an answer, never another link thread.
+        previous = self._handshake
+        if previous is not _Handshake.READY:
+            self._handshake = _Handshake.WAIT_INITIALIZE
+        if not _valid_initialize(message):
+            rpc_id = message["id"] if type(message["id"]) in (str, int) else None
+            self._error(rpc_id, -32600, "invalid request")
+            return
+        result = initialize_result(message.get("params", {}))
+        written = self._writer.send({"jsonrpc": "2.0", "id": message["id"], "result": result})
+        if written and previous is not _Handshake.READY:
+            self._handshake = _Handshake.WAIT_INITIALIZED
+            if previous is not self._handshake:
+                log(self._handshake)
+
     def _dispatch(self, message: dict) -> None:
         request_id, method = message["id"], message["method"]
         params = message.get("params")
         params = params if isinstance(params, dict) else {}
         if method == "initialize":
-            result = initialize_result(params)
-        elif method == "ping":
+            self._initialize(message)
+            return
+        if method == "ping":
             result = {}
         elif method == "tools/list":
             result = {"tools": [REPLY_TOOL_SCHEMA]}
@@ -450,8 +498,8 @@ def main() -> int:
         signal.signal(signum, lambda *_: sys.exit(0))
     writer = StdoutWriter(sys.stdout.buffer)
     link = HubLink(config, os.environ.get("CLAUDE_CODE_SESSION_ID", ""), writer)
-    link.start()
     server = McpServer(link, writer)
+    log(_Handshake.WAIT_INITIALIZE)
     stdin = sys.stdin.buffer
     while True:
         line = read_capped_line(stdin)
