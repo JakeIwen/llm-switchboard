@@ -106,6 +106,7 @@ for (const [list, action] of [["enroll-list", "unenroll-btn"], ["pi-cleanup-list
     const formerYes = button(confirm, "pi-unenroll-yes");
     await h.answer(POLL, 200, view([kept(), temporary()]));
     assert.equal(confirm.textContent, "");
+    assert.match(h.$("settings-note").textContent, /confirmation closed.*dependencies changed/);
     open();
     formerYes.click();
     await settle();
@@ -148,6 +149,16 @@ test("both roots of an ambiguous successor require confirmation, but the success
     assert.deepEqual(h.pending(UNENROLL)[0].body, { session_id: id, dependents: [b] });
     await h.answer(UNENROLL, 200, { enrolled: false });
   }
+});
+
+test("an ambiguous successor with one launch root requires confirmation", async () => {
+  const h = await paired(view([kept(), temporary({ registration: "ambiguous", generation: null })]));
+  await settings(h, { sessions: [] });
+  button(row(h.$("enroll-list"), a), "unenroll-btn").click();
+  assert.match(h.$("unenroll-confirm").textContent, new RegExp("stop routing to.*" + b));
+  button(h.$("unenroll-confirm"), "pi-unenroll-yes").click();
+  await settle();
+  assert.deepEqual(h.pending(UNENROLL)[0].body, { session_id: a, dependents: [b] });
 });
 
 test("after restart the disconnected enrollments remain listed individually, without inferred successors", async () => {

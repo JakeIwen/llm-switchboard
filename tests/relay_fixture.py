@@ -590,8 +590,8 @@ class JoinedCase(LinkHubCase, HubCase):
     """The hub (in `self.home`, the Pi), the real pump in place of ssh, the
     relay (`relay.serve` in `self.mac.home`, its kernel faked by `self.mac`)
     and the real channel, joined. `MAC_SESSION` is enrolled for `mac`.
-    `start_relay` waits for the link to be up; `desk_channel` for the
-    session's registration. `self.pump_stderr`, when set before
+    `start_relay` waits for the hub and relay to be ready; `desk_channel`
+    waits for the session's registration. `self.pump_stderr`, when set before
     `start_relay`, collects the pump's exit lines."""
 
     def setUp(self):
@@ -617,8 +617,15 @@ class JoinedCase(LinkHubCase, HubCase):
                                          *invocation.argv))
 
     def start_relay(self, *, wait: bool = True, **link_options) -> None:
+        ready = self.relay_ready = threading.Event()
+
+        class Channels(RelayChannels):
+            def link_up(self, uplink):
+                super().link_up(uplink)
+                ready.set()
+
         def channels_factory(config):
-            self.relay = RelayChannels(config, reader=self.mac.kernel)
+            self.relay = Channels(config, reader=self.mac.kernel)
             return self.relay
 
         def link_factory(*args, **kwargs):
@@ -649,7 +656,12 @@ class JoinedCase(LinkHubCase, HubCase):
         self.addCleanup(stop_relay)
         self.stop_relay = stop_relay
         if wait:
-            self.wait_link("up")
+            self.wait_relay_up()
+
+    def wait_relay_up(self) -> None:
+        # The hub may publish "up" before the relay receives its welcome.
+        self.wait_link("up")
+        self.assertTrue(self.relay_ready.wait(GENEROUS), "relay did not install its uplink")
 
     def wait_link(self, state: str) -> dict:
         return wait_until(lambda: (self.links().get(MAC) or {}).get("state") == state and self.links()[MAC],

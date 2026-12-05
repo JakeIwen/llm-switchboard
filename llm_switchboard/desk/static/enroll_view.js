@@ -144,6 +144,7 @@
               cancelPiConfirmation();
               if (stillPiDetails(p)) edit("unenroll", Logic.PI, p.key.session_id, "settings-note",
                 p.dependents.map(function (d) { return d.session_id; }));
+              else $("settings-note").textContent = "Unenroll confirmation closed because the session or its dependencies changed, or the desk went offline. Review and try again.";
             }, "btn warnbtn"),
             cancel
           ])
@@ -235,7 +236,10 @@
         recoveries = [];
       }
       state = next;
-      if (piConfirmation && !stillPiDetails(piConfirmation)) piConfirmation = null;
+      if (piConfirmation && !stillPiDetails(piConfirmation)) {
+        piConfirmation = null;
+        $("settings-note").textContent = "Unenroll confirmation closed because the session or its dependencies changed, or the desk went offline. Review and try again.";
+      }
       renderPiConfirmation();
       renderCleanup();
       renderRecoveries();

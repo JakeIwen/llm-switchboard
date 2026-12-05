@@ -163,7 +163,7 @@
 
   function piDependents(state, launchId) {
     return state ? state.targets.filter(function (t) {
-      return t.host === PI && t.session_id !== launchId && ((t.launch_id === launchId && registered(t)) ||
+      return t.host === PI && t.session_id !== launchId && ((t.launch_id === launchId && (registered(t) || t.registration === "ambiguous")) ||
         (t.registration === "ambiguous" && Array.isArray(t.launch_ids) && t.launch_ids.indexOf(launchId) !== -1));
     }) : [];
   }

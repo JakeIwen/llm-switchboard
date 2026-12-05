@@ -81,13 +81,18 @@ class MixedVersionsTest(JoinedCase):
                                  env=child_env(self.mac.home))
         self.addCleanup(self._end_child, child)
         wait_until(lambda: self.target(MAC_SESSION)["registration"] == "registered", GENEROUS)
-        sent = self.send_mac("from the new hub")
-        line = read_line_within(child.stdout, GENEROUS)
-        event = json.loads(line)["params"]
-        self.assertEqual(event["meta"], {"request_id": sent["request_id"]})
-        self.assertTrue(event["content"].startswith("from the new hub"))
-        # Its `delivered` reached the hub: once the channel is gone the lock
-        # clears with no presence check, though the Mac says it still runs.
+        with self.assertLogs("llm_switchboard.desk", level="INFO") as logs:
+            sent = self.send_mac("from the new hub")
+            line = read_line_within(child.stdout, GENEROUS)
+            event = json.loads(line)["params"]
+            self.assertEqual(event["meta"], {"request_id": sent["request_id"]})
+            self.assertTrue(event["content"].startswith("from the new hub"))
+            # The phase 1 channel flushes stdout before sending `delivered`.
+            # Keep it alive until the hub logs that it accepted this report.
+            delivered = f"desk: delivered {sent['request_id']}"
+            wait_until(lambda: any(record.getMessage() == delivered for record in logs.records), GENEROUS)
+        # Once the channel is gone, the lock clears with no presence check,
+        # though the Mac says it still runs.
         self._end_child(child)
         wait_until(lambda: self.hub.state.request_state(sent["request_id"]) == "unknown", GENEROUS)
         self.assertIn(CHANNEL_PID, self.mac.kernel.records)

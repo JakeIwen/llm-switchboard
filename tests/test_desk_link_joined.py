@@ -157,8 +157,9 @@ class DisconnectTest(JoinedTest):
         self.assertEqual(self.lock_mac()["request_id"], sent["request_id"])
         self.assert_clear_refused(Refusal.MAC_NOT_CONNECTED)
         # The relay comes back on its own; the lock clears only by presence.
+        self.relay_ready.clear()  # require the successor's uplink, not the first link's signal
         self.backoff.release.set()
-        self.wait_link("up")
+        self.wait_relay_up()
         self.assertNotEqual(self.relay_links[-1].link_id, first_link.link_id)
         self.welcomed()
         self.assert_clear_refused(Refusal.CHANNEL_STILL_RUNNING)
@@ -240,6 +241,8 @@ class RegisterWaitTest(JoinedTest):
         pump = self.relay_pump()
         os.kill(pump, signal.SIGSTOP)  # the link stalls: the register reaches no hub for now
         self.addCleanup(self._resume, pump)
+        # A sent SIGSTOP is not yet a stopped pump. Leave the exit status to Popen.
+        wait_until(lambda: os.waitid(os.P_PID, pump, os.WSTOPPED | os.WNOWAIT | os.WNOHANG), GENEROUS)
         started = time.monotonic()
         refused = self.client()
         waited = time.monotonic() - started

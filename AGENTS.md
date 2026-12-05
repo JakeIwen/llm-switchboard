@@ -179,7 +179,7 @@ Sharing the socket would let its supervisor close the real windows.
 | `llm_switchboard/desk/managed_marker.py`, `desk/managed_pane.py` | The bounded managed-launch marker read and read-only proof of a supervisor pane's foreground native process. A recovery proof never reads a warning or presses a key. |
 | `llm_switchboard/desk/managed_recovery.py`, `desk/hub_managed.py` | Limit expensive managed proofs and cache expiring suggestions; verify the channel's parent against its kept launch and publish a registration only after checking both enrollments. |
 
-A Pi desk session after a terminal `/clear` is a new destination, not an alias. Its launch stays keyed by the original ID. Pending work and durable locks fence both IDs, including after a hub restart; never move a request, clear a predecessor lock through its successor, or use an activity reading to authorize recovery. See `docs/voice-desk.md` for the enrollment, dispatch and rollback rules.
+A Pi desk session after a terminal `/clear` is a new destination, not an alias. Its launch stays keyed by the original ID. Pending work and durable locks fence both IDs, including after a hub restart; never move a request, clear a predecessor lock through its successor, or use an activity reading to authorize recovery. A successor Pi lock can persist `launch_id`; the `managed_hello` admission and page's confirmed `dependents` protect the two-id relationship. Before downgrading, resolve all pending work and successor locks by the ordinary writer and clear checks; `link-fence` alone does not check them. Never edit the lock file manually or weaken writer checks. See `docs/voice-desk.md` for the enrollment, dispatch and rollback rules.
 
 ## Contracts
 

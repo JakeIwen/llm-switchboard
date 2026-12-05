@@ -145,7 +145,9 @@ retention.
   an event already written. The lock and Jacob's explicit clear cover that
   window: a request in doubt stays unknown and the target busy.
 - **Target lock** (`locks.json`): `{lock_id, host, session_id, request_id,
-  ticket_hash, since, channel_pid, channel_start}`: the last two name the
+  ticket_hash, since, channel_pid, channel_start}`: a managed Pi successor
+  lock also has `launch_id` (the distinct original Pi session id); a Mac
+  lock instead carries its `link_key` and `machine`. The last two process fields name the
   channel process the event is handed to (its pid and `/proc/<pid>/stat`
   start time; no content). Written completely and fsynced before handoff;
   a registration without a usable pid and start time is never handed an
@@ -468,11 +470,14 @@ being current is answered 401 or 412 at once):
 - `GET /desk/api/state?after=<version>`: returns at once when the state
   version differs from `after` (or `after` is absent), else holds up to 25 s
   and returns the unchanged state. Body:
-  `{version, epoch, sends_enabled, voice_confirm_enabled, lock_store_error, targets: [Target], requests: [Request]}`.
+  `{version, epoch, sends_enabled, voice_confirm_enabled, pi_enrollment_cap, lock_store_error, targets: [Target], requests: [Request]}` (plus link and candidate fields). `pi_enrollment_cap` is the Pi enrollment limit.
   `Target = {host: "pi", session_id, label, cwd, enrolled, registration:
   "replied"|"registered"|"none"|"ambiguous", generation,
   activity: "working"|"idle"|"closed"|"unknown", lock: {lock_id,
-  request_id, since, earlier_run} | null}`. `label` is the session's title
+  request_id, since, earlier_run} | null}`. A managed Pi target may also
+  have `launch_id`; an ambiguous target may have `launch_ids`; a target
+  blocked by another destination may have `blocked_by_session_id`. These
+  are display evidence, not authorization to clear a lock. `label` is the session's title
   from its transcript (the custom title, else the AI title, else the
   summary, else the session's first prompt cut to one line), else its
   folder name, else the id's first 8 characters; the hub works it out in its 5 s loop and on registration from
@@ -497,9 +502,17 @@ being current is answered 401 or 412 at once):
   expires_in}`, `POST /desk/api/conversation/end {grant}` -> `{ended: true}`:
   the conversation grant (see "Conversation mode").
 - `POST /desk/api/clear {session_id, lock_id}` -> `{cleared: true}`.
-- `POST /desk/api/enroll {session_id}`, `POST /desk/api/unenroll {session_id}`.
+- `POST /desk/api/enroll {session_id}`, `POST /desk/api/unenroll {session_id, dependents?}`.
+  For a Pi root the page submits the sorted dependent ids it
+  confirmed (default `[]`). A dependent with an ambiguous registration still counts.
+  A mismatch refuses 409 `dependent sessions
+  changed; refresh and confirm the removal again`. The operator unenroll
+  has no such confirmation.
 - `GET /desk/api/sessions` (no body, no query) -> `{"sessions":
-  [{session_id, label, cwd}], "error": null | "<text>"}`: the Pi sessions
+  [{session_id, label, cwd}], "error": null | "<text>"}`; it optionally
+  includes `recoveries: [{launch_id, session_id}]` for verified, still
+  eligible Pi suggestions. Suggestions do not enroll or guarantee routing:
+  the channel must prove itself again after enrollment. This lists the Pi sessions
   the tablet can enroll, answered on demand and never part of the
   long-polled state. It also answers 401, 412 and 503 as above.
   - *Source.* The enabled records of the switchboard's store
@@ -911,6 +924,27 @@ text; a changed or unrecognized dialog is not identified by a substring.
 Acknowledge it on the desk page, with `llm-switchboard desk ack <session
 id>`, or in the attached terminal.
 
+### Downgrading past managed recovery
+
+Before any downgrade to code without managed recovery, not only a phase 1
+rollback, stop new sends with `llm-switchboard desk sends off`, end tablet
+conversations and do not start any more sends. With the current hub still
+running, inspect a fresh paired page's requests for every target: wait until
+none is pending or handed off, and investigate unknown outcomes in the actual
+sessions. A page disconnected, retired, or showing a stale snapshot cannot
+confirm this. Then run `llm-switchboard desk status`: require no lock store
+error and no Pi locks at all. Status lists all locks but does not expose a Pi
+lock's `launch_id`, so an empty Pi lock list is the conservative check that
+no successor lock remains. Resolve each lock only after checking its actual
+session, using the normal clear procedure; a writer that cannot be proved
+finished requires stopping that session normally. Do not edit `locks.json` or
+weaken writer checks. Recheck the fresh page and status immediately before
+stopping the hub for the downgrade, while keeping sends off. Status does not
+list pending requests, and neither an empty lock list nor `link-fence` alone
+proves there is no pending work. These checks use the paired page and operator
+status, not reading stored credentials. If the current hub or fresh page is
+unavailable, the checks are not confirmed; do not downgrade on that basis.
+
 ### After `/clear` in a managed Pi terminal
 
 This recovery applies only when the running managed launch started with the
@@ -921,6 +955,23 @@ if A is still kept, a stop/restart or supervisor relaunch resumes A. B is
 temporary even if Remote Control works. If Remote Control is lost, the
 supervisor may recycle an idle pane after its initial 600-second delay and
 backoff, returning to A; it does not promise to keep B alive.
+
+A managed successor uses Pi-only `managed_hello {v, type, launch_id,
+session_id}` instead of ordinary `hello`; the two ids must be distinct valid
+session ids. The hub corroborates the channel and its managed launch, checks
+ownership afresh and proves the pane before admission. Unknown ownership
+refuses routing (`cannot verify Pi enrollment of the kept and current
+sessions`); an enrollment change during proof is retried rather than
+promoting an old suggestion into admission.
+
+Mac relay channels refuse this form with `managed hello is only supported on
+the Pi`; it is not a Mac recovery path.
+
+Settings' **After /clear** section shows the verified suggestion; Targets
+can mark B **Temporary conversation** and A **Kept session** while it has a
+registered dependent. **Busy** denotes the displayed target's own lock;
+**Busy on <id prefix>** identifies another destination whose pending request
+or lock blocks it. These badges do not transfer or clear that other lock.
 
 A verified recovery suggestion in Settings names A and B. It is not enrollment
 or delivery. Deliberately enroll B, wait for its registration, select B, and
@@ -2875,7 +2926,8 @@ the relay is down is out of scope.
 A lock handed over a link records, besides phase 1's fields, `link_key` (the
 link's verified key fingerprint, `SHA256:<base64>`) and `machine` (the
 hello's machine id, part of the signed proof). `locks.py` requires exactly
-phase 1's fields for a `pi` lock and phase 1's fields plus these two for any
+phase 1's fields for a `pi` lock, with an optional distinct `launch_id`
+for a managed successor, and phase 1's fields plus these two for any
 other host. Presence about a lock is taken only from a link with the same
 key and machine, so a replacement Mac that takes the name (a new key), or a
 second Mac given a copy of the key (another machine id), never answers
@@ -3368,6 +3420,13 @@ recovery go to the existing hub journal, rate-limited.
 - **While off**, the desk shows **Mac link down since <time>**, Mac targets
   unavailable with their locks, and nothing for Pi targets changes.
 - **Rolling the Pi back to phase 1 code**, in this order:
+  First stop new sends and resolve all pending work and all managed Pi
+  successor locks through the normal checks on their actual destinations.
+  Confirm none remain before downgrade: older code cannot interpret a Pi
+  lock's `launch_id` or preserve the cross-destination fence. `link-fence`
+  alone does not check this. Never manually edit the lock file or weaken
+  writer checks to force a downgrade; if a writer cannot be proven finished,
+  stop its session normally and use the existing clear procedure.
   1. `desk link-revoke <mac>` for every Mac host, each confirmed.
   2. For each remaining Mac lock: stop that session on the Mac, see it
      exit, then `desk clear-stopped <session id> <lock id>`.
@@ -3455,6 +3514,9 @@ the picker's HTTP stack:
 
 | Module | Machine | Concern |
 | --- | --- | --- |
+| `desk/channel_parent.py`, `desk/linux_process.py`, `desk/launch_options.py` | Pi | Freeze a channel attempt's parent and destination; Linux process evidence and managed launch-option checks |
+| `desk/managed_marker.py`, `desk/managed_pane.py` | Pi | Bounded managed-launch marker and read-only foreground pane proof; recovery does not acknowledge warnings |
+| `desk/managed_recovery.py`, `desk/hub_managed.py` | Pi | Bound and verify managed successor proofs, cache expiring suggestions, and recheck ownership and enrollments before admission |
 | `desk/link_protocol.py` | both | Link framing: versions, exact frame shapes, `LinkType`, `MAX_LINK_LINE_BYTES`, field validators, the one code table `LINK_CODES`, link timing and caps |
 | `desk/link_writer.py` | both | The one-thread writer: non-blocking writes, per-frame deadlines, begun marking, the outcome cells, shutdown-before-decision; used by the hub's link writer and the relay's ssh and channel writers |
 | `desk/child_process.py` | both | Bounded child runs: spawn with `close_fds`, capped pipe reads, a total deadline, terminate and reap on every path; used by `link_proof`, `relay_ssh` and `relay_link` |
