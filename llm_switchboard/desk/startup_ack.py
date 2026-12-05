@@ -44,9 +44,7 @@ Logs carry session ids and refusal reasons only, never screen content.
 from collections import deque
 from dataclasses import dataclass
 import logging
-import os
 from pathlib import Path
-import subprocess
 import threading
 import time
 from typing import Callable, ContextManager
@@ -63,9 +61,10 @@ from .model import (
     MAX_STARTUP_ACKS_PER_MINUTE, MAX_STARTUP_ATTEMPTS, MAX_STARTUP_VIEWS_PER_MINUTE, SHA256_HEX_PATTERN,
     ChannelProcess, DeskError,
 )
-from .peer import ProcessRecord, process_presence, read_parent_pid, read_process_entry
+from .managed_pane import ManagedPane, TMUX_ERRORS
+from .peer import process_presence
 from .startup_identity import (
-    LaunchIdentity, StartupRefusal, check_launch_argv, check_session_file, foreground_claude, refused,
+    LaunchIdentity, StartupRefusal, check_session_file, refused,
     view_digest,
 )
 from .startup_registry import read_session_entry
@@ -73,7 +72,6 @@ from .startup_registry import read_session_entry
 log = logging.getLogger("llm_switchboard.desk")
 
 _RATE_WINDOW_SECONDS = 60
-_TMUX_ERRORS = (TmuxError, subprocess.SubprocessError, OSError)
 
 
 class _RateWindow:
@@ -174,6 +172,7 @@ class StartupAck:
         self.config = config
         self.enrollment = enrollment
         self.tmux = tmux
+        self.launch = ManagedPane(config, tmux)
         self.epoch = epoch
         self._views = _RateWindow(MAX_STARTUP_VIEWS_PER_MINUTE, now)
         self._acks = _RateWindow(MAX_STARTUP_ACKS_PER_MINUTE, now)
@@ -194,7 +193,7 @@ class StartupAck:
             raise refused(StartupRefusal.TOO_MANY)
         try:
             panes = self.tmux.panes()
-        except _TMUX_ERRORS:
+        except TMUX_ERRORS:
             raise refused(StartupRefusal.TMUX_FAILED) from None
         enrolled = set(self.enrollment.sessions(strict=True))
         candidates = set()
@@ -203,7 +202,7 @@ class StartupAck:
                 continue
             try:
                 screen = self._capture_live(pane.pane_id)
-            except _TMUX_ERRORS:
+            except TMUX_ERRORS:
                 # Unknown screen: inspected below, and listed if it fails again.
                 candidates.add(pane.session_id)
                 continue
@@ -278,7 +277,7 @@ class StartupAck:
         command, an unclear answer keeps the attempt and says so (503)."""
         try:
             capture = self.tmux.capture(identity.pane_id, check=True)
-        except _TMUX_ERRORS:
+        except TMUX_ERRORS:
             self._attempts.forget(digest)
             raise refused(StartupRefusal.TMUX_FAILED) from None
         if view_digest(identity, capture, self.epoch) != digest:
@@ -286,7 +285,7 @@ class StartupAck:
             raise refused(StartupRefusal.CHANGED)
         try:
             outcome = self.tmux.send_enter_if(identity.pane_id, guard)
-        except _TMUX_ERRORS as exc:
+        except TMUX_ERRORS as exc:
             log.warning("desk: startup ack for session %s: tmux did not confirm the Enter (%s)",
                         identity.session_id[:8], type(exc).__name__)
             raise refused(StartupRefusal.DELIVERY_UNKNOWN) from None
@@ -311,7 +310,7 @@ class StartupAck:
         if not self.enrollment.is_enrolled(session_id, strict=True):
             return _Inspection(session_id, None, None, None, StartupRefusal.NOT_ENROLLED)
         try:
-            pane = self._pane(session_id)
+            pane = self.launch.pane_for(session_id)
             if isinstance(pane, StartupRefusal):
                 return _Inspection(session_id, None, None, None, pane)
             identity = self._identity(session_id, pane)
@@ -321,13 +320,13 @@ class StartupAck:
             selection = desk_startup_selection(capture)
             if isinstance(identity, StartupRefusal):
                 return _Inspection(session_id, capture, selection, None, identity)
-            again = self._pane(session_id)
+            again = self.launch.pane_for(session_id)
             if again != pane or self._identity(session_id, again) != identity:
                 return _Inspection(session_id, capture, selection, identity, StartupRefusal.CHANGED)
             refusal = _screen_refusal(selection)
             digest = view_digest(identity, capture, self.epoch) if refusal is None else None
             return _Inspection(session_id, capture, selection, identity, refusal, digest)
-        except _TMUX_ERRORS:
+        except TMUX_ERRORS:
             return _Inspection(session_id, None, None, None, StartupRefusal.TMUX_FAILED)
 
     def _capture_live(self, pane_id: str) -> str | None:
@@ -340,79 +339,13 @@ class StartupAck:
                 raise
             return None
 
-    def _pane(self, session_id: str) -> Pane | StartupRefusal:
-        """The supervisor's window for the session: the one tagged with its
-        id (`Tmux.start` sets @car_session, and the supervisor matches its
-        windows by it), holding exactly one live pane."""
-        panes = [pane for pane in self.tmux.panes() if pane.session_id == session_id]
-        windows = {pane.window_id for pane in panes}
-        if not windows:
-            return StartupRefusal.NO_WINDOW
-        if len(windows) > 1:
-            return StartupRefusal.AMBIGUOUS_WINDOW
-        if len(panes) != 1 or panes[0].dead or panes[0].pane_pid is None:
-            return StartupRefusal.PANE_LAYOUT
-        if panes[0].in_mode:
-            return StartupRefusal.PANE_IN_MODE
-        return panes[0]
-
     def _identity(self, session_id: str, pane: Pane) -> LaunchIdentity | StartupRefusal:
-        proc = self.config.proc_dir
-        # Without a mounted process tree nothing can be told apart.
-        if not (proc / "self").is_dir():
-            return StartupRefusal.UNVERIFIABLE
-        pane_process = read_process_entry(proc, pane.pane_pid)
-        if not isinstance(pane_process, ProcessRecord):
-            return _UNREADABLE_PROCESS[pane_process]
-        children = self._children(pane_process.pid)
-        if isinstance(children, StartupRefusal):
-            return children
-        versions_dir = Path(os.path.realpath(self.config.claude_versions_dir))
-        claude = foreground_claude(pane_process, children, versions_dir)
-        if isinstance(claude, StartupRefusal):
-            return claude
-        if managed_for(proc / str(claude.pid)) != session_id:
-            return StartupRefusal.NOT_SUPERVISED
-        refusal = check_launch_argv(claude.argv, session_id, self.config)
-        if refusal is None:
-            entry = read_session_entry(self.config.claude_sessions_dir, claude.pid)
-            refusal = entry if isinstance(entry, StartupRefusal) else check_session_file(*entry, session_id)
-        if refusal is not None:
-            return refusal
-        return LaunchIdentity(session_id=session_id, window_id=pane.window_id, pane_id=pane.pane_id,
-                              pane_pid=pane_process.pid, pane_start=pane_process.start,
-                              claude_pid=claude.pid, claude_start=claude.start)
-
-    def _children(self, pid: int) -> list[ProcessRecord] | StartupRefusal:
-        """Every process whose parent is `pid`. Parentage comes first, from
-        each entry's `stat` alone; only children get the full read, so an
-        unrelated process's command line or name can't stop the scan. An
-        entry whose parent can't be read might be a child (a second claude
-        must not hide), so it refuses, as does a child that can't be read;
-        one that exits during the scan is skipped."""
-        proc = self.config.proc_dir
-        found = []
-        with os.scandir(proc) as entries:
-            for entry in entries:
-                if not entry.name.isdigit():
-                    continue
-                ppid = read_parent_pid(proc, int(entry.name))
-                if ppid is ChannelProcess.UNVERIFIABLE:
-                    return StartupRefusal.UNVERIFIABLE
-                if ppid != pid:
-                    continue
-                record = read_process_entry(proc, int(entry.name))
-                if record is ChannelProcess.UNVERIFIABLE:
-                    return StartupRefusal.UNVERIFIABLE
-                # The full read is a second look: the pid may have exited, or been reused, since.
-                if isinstance(record, ProcessRecord) and record.ppid == pid:
-                    found.append(record)
-        return found
-
-
-# The pane's own process: gone means nothing runs there; unreadable means unknown.
-_UNREADABLE_PROCESS = {ChannelProcess.GONE: StartupRefusal.NO_FOREGROUND,
-                       ChannelProcess.UNVERIFIABLE: StartupRefusal.UNVERIFIABLE}
+        launch = self.launch.identify(session_id, pane, lambda pid: managed_for(self.config.proc_dir / str(pid)))
+        if isinstance(launch, StartupRefusal):
+            return launch
+        entry = read_session_entry(self.config.claude_sessions_dir, launch.claude_pid)
+        refusal = entry if isinstance(entry, StartupRefusal) else check_session_file(*entry, session_id)
+        return refusal or launch
 
 
 def _pane_guard(identity: LaunchIdentity) -> PaneGuard:

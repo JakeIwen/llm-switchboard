@@ -45,6 +45,7 @@ class FakeSystem:
         # The command name holds spaces and ")" on purpose.
         (proc / "stat").write_text(f"{pid} (node (x) y) " + " ".join(fields) + "\n")
         (proc / "cmdline").write_bytes(b"".join(part.encode() + b"\0" for part in argv))
+        (proc / "environ").write_bytes(b"PATH=/bin\0")
         link = proc / "exe"
         if link.is_symlink():
             link.unlink()

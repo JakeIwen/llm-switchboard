@@ -8,6 +8,7 @@ carries `"v": PROTOCOL_VERSION` and a `"type"` from `MessageType`.
 
 Conversation, in order:
   channel -> hub  hello      {session_id}          (CLAUDE_CODE_SESSION_ID)
+  channel -> hub  managed_hello {launch_id, session_id} (Pi only, instead of hello after a change)
   hub -> channel  welcome    {epoch, generation}   or refused {reason}, then close
   hub -> channel  event      {request_id, content} (content already has DELIVERY_SUFFIX)
   channel -> hub  delivered  {request_id}          (written to Claude's stdin pipe; not a Claude ack)
@@ -39,6 +40,7 @@ MAX_SPOKEN_BYTES = 1024
 
 class MessageType(str, Enum):
     HELLO = "hello"
+    MANAGED_HELLO = "managed_hello"
     WELCOME = "welcome"
     REFUSED = "refused"
     EVENT = "event"

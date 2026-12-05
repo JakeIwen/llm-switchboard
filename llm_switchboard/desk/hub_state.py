@@ -39,12 +39,12 @@ import threading
 from typing import Callable
 
 from .model import (
-    EPOCH_BYTES, HOST, LOCK_ID_BYTES, MAX_LOCKS, MAX_REGISTRATIONS, MAX_REPLIES,
+    EPOCH_BYTES, HOST, LOCK_ID_BYTES, MAX_ENROLLED, MAX_LOCKS, MAX_REGISTRATIONS, MAX_REPLIES,
     MAX_REPLY_RING_BYTES, MAX_REQUEST_AGE_SECONDS, MAX_REQUESTS, MAX_TICKETS,
     OUTSTANDING_STATES, REQUEST_ID_RANDOM_BYTES, TICKET_RANDOM_BYTES, TICKET_TTL_SECONDS,
     STARTUP_REVOKE_WAIT_SECONDS, DeskError, Lock, LockStoreError, Pairing,
     ChannelProcess, Registration, RegistrationState, Reply, ReplyRefusal, Request, RequestState, Ticket, Token,
-    is_desk_host, valid_channel_identity,
+    is_desk_host, valid_channel_identity, valid_launch_id,
 )
 from .activity import Activity
 from .enrollment_views import EnrollmentViews
@@ -132,9 +132,16 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
         return sorted((lock for lock in self._locks.values() if lock.session_id == session_id),
                       key=lambda lock: lock.since)
 
-    def _busy(self, session_id: str) -> bool:
-        return bool(self._locks_for(session_id)) or any(
-            r.session_id == session_id and r.state is RequestState.PENDING for r in self._requests.values())
+    def _blockers(self, keys, *, own=None) -> set[str]:
+        """Busy destinations, never aliases. A pending send already reserves both
+        keys; after handoff the persisted lock keeps them even if its socket goes."""
+        return {lock.session_id for lock in self._locks.values() if not keys.isdisjoint(lock.busy_keys)} | {
+            r.session_id for r in self._requests.values() if r.request_id != own and r.state in OUTSTANDING_STATES
+            and not keys.isdisjoint(r.busy_keys)}
+
+    def _check_idle(self, registration, *, own=None) -> None:
+        if self._blockers(registration.busy_keys, own=own):
+            raise DeskError(409, Refusal.BUSY)
 
     def _store_error(self) -> str | None:
         if self._lock_error:
@@ -181,9 +188,21 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
         with self._mutex:
             if len(self._registrations) >= MAX_REGISTRATIONS:
                 raise DeskError(429, Refusal.TOO_MANY_REGISTRATIONS)
-            self._generation += 1
-            self._registrations[conn_id] = Registration(conn_id, session_id, self._generation, identity,
-                                                        host=host, link_key=link_key, machine=machine)
+            launch_id = getattr(identity, "launch_id", None)
+            registration = Registration(conn_id, session_id, self._generation + 1, identity, host=host,
+                                        link_key=link_key, machine=machine, launch_id=launch_id)
+            if launch_id is not None:
+                if not valid_launch_id(host, session_id, launch_id):
+                    raise DeskError(409, Refusal.CHANNEL_IDENTITY_UNUSABLE)
+                self._check_host(registration)
+            # Duplicate destinations register as ambiguous. A different destination
+            # on the same launch must retry after the old connection is actually gone.
+            if conn_id in self._registrations or any(
+                    r.host == host == HOST and r.session_id != session_id
+                    and not registration.busy_keys.isdisjoint(r.busy_keys) for r in self._registrations.values()):
+                raise DeskError(409, Refusal.AMBIGUOUS)
+            self._generation = registration.generation
+            self._registrations[conn_id] = registration
             self._bump()
             return self._generation
 
@@ -231,8 +250,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
                 raise DeskError(409, Refusal.STALE_GENERATION)
             if host is not None and host != registration.host:
                 raise DeskError(409, Refusal.WRONG_HOST)
-            if self._busy(session_id):
-                raise DeskError(409, Refusal.BUSY)
+            self._check_idle(registration)
             now = self._now()
             self._prune_tickets(now)
             if len(self._tickets) >= MAX_TICKETS:
@@ -265,8 +283,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
                 raise DeskError(409, Refusal.STALE_GENERATION)
             if registration.host != record.host:
                 raise DeskError(409, Refusal.TARGET_CHANGED_NOT_SENT)
-            if self._busy(record.session_id):
-                raise DeskError(409, Refusal.BUSY)
+            self._check_idle(registration)
             self._make_room_for_request()
             record.consumed = True
             request = Request(
@@ -275,7 +292,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
                 conn_id=registration.conn_id, text=text, created=self._now(),
                 ticket_hash=record.ticket_hash, token_hash=token_hash, activation=token.partition(".")[2],
                 confirm=mode, grant_id=grant_id,
-                host=registration.host)
+                host=registration.host, launch_id=registration.launch_id)
             self._requests[request.request_id] = request
             self._bump()
             return Request(**vars(request))
@@ -342,7 +359,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
                         session_id=request.session_id, request_id=request.request_id,
                         ticket_hash=request.ticket_hash, since=self._now(),
                         channel_pid=channel.channel_pid, channel_start=channel.channel_start,
-                        link_key=registration.link_key, machine=registration.machine)
+                        link_key=registration.link_key, machine=registration.machine, launch_id=request.launch_id)
             try:
                 self._lock_store.add(lock)
             except LockStoreError as exc:
@@ -372,6 +389,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
         if current is None or current.generation != request.generation or len(others) != 1:
             raise DeskError(409, Refusal.TARGET_CHANGED_NOT_SENT)
         self._check_host(current)
+        self._check_idle(current, own=request.request_id)
         # The lock must name the writer, or it could never be cleared safely.
         identity = current.identity
         if not valid_channel_identity(getattr(identity, "channel_pid", None), getattr(identity, "channel_start", None)):
@@ -447,6 +465,11 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
                 return ReplyRefusal.WRONG_CONNECTION
             if request.state is not RequestState.HANDED_OFF:
                 return ReplyRefusal.NOT_OUTSTANDING
+            if request.launch_id is not None:
+                try:
+                    self._check_host(self._registrations[conn_id])
+                except DeskError:
+                    return ReplyRefusal.SESSION_CHANGED
             if request.lock_id and request.lock_id in self._locks:
                 try:
                     self._lock_store.remove(request.lock_id)
@@ -630,7 +653,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
             targets = [self._target(session_id) for session_id in sorted(self._target_ids())]
             requests = [self._request_view(r) for r in reversed(self._requests.values())]
             return {"version": self._version, "epoch": self.epoch, "sends_enabled": self._sends_enabled,
-                    "voice_confirm_enabled": self._voice_enabled,
+                    "voice_confirm_enabled": self._voice_enabled, "pi_enrollment_cap": MAX_ENROLLED,
                     "lock_store_error": self._store_error(), "targets": targets, "requests": requests,
                     **self._link_fields(), **self._candidate_fields(folders=True)}
 
@@ -655,7 +678,18 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
         host = self._target_host(session_id, found, locks)
         reading = self._activity.get(session_id)
         activity = reading[1] if reading and reading[0] == host and session_id not in self._conflicts else Activity.UNKNOWN
-        return {"host": host, "session_id": session_id, "label": label, "cwd": cwd,
+        roots = {r.launch_id for r in found if r.launch_id is not None}
+        blockers = self._blockers({session_id} | roots)
+        recovery = {}
+        if len(roots) == 1:
+            recovery["launch_id"] = next(iter(roots))
+        elif roots:
+            # An ambiguous destination is unroutable, but removing *any* of
+            # its kept launches still disconnects a registered dependent.
+            recovery["launch_ids"] = sorted(roots)
+        if len(blockers) == 1 and session_id not in blockers:
+            recovery["blocked_by_session_id"] = next(iter(blockers))
+        return {**recovery, "host": host, "session_id": session_id, "label": label, "cwd": cwd,
                 "enrolled": session_id in self._enrollment, "enrolled_on_two_hosts": session_id in self._conflicts,
                 "registration": registration.value, "generation": generation, "lock": lock,
                 "activity": activity.value}

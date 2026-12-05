@@ -10,9 +10,9 @@ so a lock reported as added survives a crash. Anything unexpected (unreadable, o
 cap, unwritable) raises `LockStoreError`; the hub then refuses every send
 rather than guess.
 
-A `pi` lock has exactly phase 1's fields; a lock for any other host (handed
-over the Mac link) has those plus `link_key` and `machine`. A phase 1 hub
-reads such a lock as a corrupt file and refuses every send: it fails closed.
+An ordinary `pi` lock has exactly phase 1's fields. A temporary Pi conversation
+adds its verified `launch_id`; a lock for any other host instead adds `link_key`
+and `machine`. A hub that doesn't know the shape refuses every send.
 `inspect_lock_file` reads the file without any store, for the fence and the
 offline checks.
 """
@@ -26,7 +26,7 @@ from .bounded_read import read_bounded
 from .durable_write import write_durably
 from .model import (
     CHANNEL_START_PATTERN, HOST, LINK_KEY_PATTERN, LOCK_ID_PATTERN, MACHINE_PATTERN, MAX_LOCK_FILE_BYTES, MAX_LOCKS,
-    MAX_PID, SHA256_HEX_PATTERN, Lock, LockStoreError, is_desk_host, is_request_id,
+    MAX_PID, SHA256_HEX_PATTERN, Lock, LockStoreError, is_desk_host, is_request_id, valid_launch_id,
 )
 from .shallow_json import loads_shallow
 
@@ -145,6 +145,10 @@ def _parse_lock(entry) -> Lock:
     if not isinstance(entry, dict):
         raise ValueError("entry not a lock")
     expected = _PI_FIELDS if entry.get("host") == HOST else _REMOTE_FIELDS
+    if entry.get("host") == HOST and "launch_id" in entry:
+        if not valid_launch_id(HOST, entry.get("session_id"), entry["launch_id"]):
+            raise ValueError("bad launch_id")
+        expected = expected | {"launch_id"}
     if set(entry) != expected:
         raise ValueError("entry not a lock")
     since = entry["since"]
@@ -154,7 +158,7 @@ def _parse_lock(entry) -> Lock:
         since = float(since)
     except OverflowError:
         raise ValueError("bad since") from None
-    lock = Lock(since=since, channel_pid=entry["channel_pid"],
+    lock = Lock(since=since, channel_pid=entry["channel_pid"], launch_id=entry.get("launch_id"),
                 **{name: entry[name] for name in (*_STRING_FIELDS, *_LINK_FIELDS) if name in entry})
     _check_lock(lock)
     return lock
@@ -172,6 +176,7 @@ def _check_lock(lock: Lock) -> None:
         "channel_pid": lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 < v <= MAX_PID,
         "channel_start": lambda v: isinstance(v, str) and CHANNEL_START_PATTERN.fullmatch(v),
     }
+    checks["launch_id"] = lambda v: v is None or valid_launch_id(lock.host, lock.session_id, v)
     remote = lock.host != HOST
     checks["link_key"] = lambda v: (isinstance(v, str) and LINK_KEY_PATTERN.fullmatch(v)) if remote else v is None
     checks["machine"] = lambda v: (isinstance(v, str) and MACHINE_PATTERN.fullmatch(v)) if remote else v is None

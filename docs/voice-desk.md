@@ -911,6 +911,49 @@ text; a changed or unrecognized dialog is not identified by a substring.
 Acknowledge it on the desk page, with `llm-switchboard desk ack <session
 id>`, or in the attached terminal.
 
+### After `/clear` in a managed Pi terminal
+
+This recovery applies only when the running managed launch started with the
+updated desk channel. Type `/clear` in that terminal; the desk does not deliver
+slash commands. Mac and hand-started sessions are unaffected. Call the kept
+launch A and its new conversation B. The supervisor still keeps A, not B:
+if A is still kept, a stop/restart or supervisor relaunch resumes A. B is
+temporary even if Remote Control works. If Remote Control is lost, the
+supervisor may recycle an idle pane after its initial 600-second delay and
+backoff, returning to A; it does not promise to keep B alive.
+
+A verified recovery suggestion in Settings names A and B. It is not enrollment
+or delivery. Deliberately enroll B, wait for its registration, select B, and
+write and review a new message before confirming a send. A stays enrolled and
+visible offline or locked. Nothing transfers an old draft, grant, ticket,
+request, reply or lock to B; a further `/clear` needs a separate enrollment for
+the new conversation. Registration requires both A and B to remain enrolled and
+verified; an expired suggestion or a disconnected channel is not proof of a
+usable target. Reconnection or a hub restart requires fresh verification.
+
+Settings lists disconnected Pi enrollments and their count against the 64-place
+cap; offline entries persist until individually unenrolled, including after a
+hub restart. An offline ID is not necessarily a successor. A remains required
+while a temporary B is registered. The tablet warns and requires a separate
+confirmation before removing such a root; removing A stops B routing and A's
+next launch omits desk flags. The operator CLI `desk unenroll <session id>` is
+deliberate and gives no additional dependency warning. Check dependencies before
+using it. A stale confirmation must be reopened against the current state.
+
+Locks and pending work fence the launch across A and B but remain attached to
+their actual destination. A lock on A can block B; it is not a B lock and cannot
+be cleared through B. A lock on B can likewise block A or a later successor.
+Check the actual destination and its session before any ordinary manual clear.
+If the writer's completion cannot be proved, the lock may remain uncleareable
+while that process lives; stop the session normally first. Never bypass the
+fence or assume an interrupted request was not delivered.
+
+An isolated receipt-only feasibility spike showed a channel survive `/clear`
+in one CLI version; it did not verify the tablet or production behavior. Product
+acceptance separately requires an isolated managed CLI and tablet check,
+including the actual permission behavior, without approving warnings or
+changing permission mode as a shortcut.
+
 ## Startup acknowledgement
 
 Decided by Jacob (2026-11-22): every launch of an enrolled kept session waits

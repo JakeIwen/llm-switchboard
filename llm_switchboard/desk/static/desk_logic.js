@@ -138,6 +138,7 @@
         ? { text: "Unknown (earlier hub run)", tone: "warn" }
         : { text: "Busy", tone: "warn" };
     }
+    if (t.blocked_by_session_id) return { text: "Busy on " + t.blocked_by_session_id.slice(0, 8), tone: "warn" };
     if (t.enrolled_on_two_hosts) return { text: "Enrolled on two hosts", tone: "bad" };
     switch (t.registration) {
       case "replied": return { text: "Replied before", tone: "ok" };
@@ -155,7 +156,44 @@
 
   // Whether the tap flow may write to a target.
   function canCompose(t) {
-    return !!t && !t.lock && (t.registration === "replied" || t.registration === "registered");
+    return !!t && !t.lock && !t.blocked_by_session_id && registered(t);
+  }
+
+  function registered(t) { return t.registration === "replied" || t.registration === "registered"; }
+
+  function piDependents(state, launchId) {
+    return state ? state.targets.filter(function (t) {
+      return t.host === PI && t.session_id !== launchId && ((t.launch_id === launchId && registered(t)) ||
+        (t.registration === "ambiguous" && Array.isArray(t.launch_ids) && t.launch_ids.indexOf(launchId) !== -1));
+    }) : [];
+  }
+
+  function keptName(state, id) {
+    var kept = findTarget(state, { host: PI, session_id: id });
+    return kept && kept.label && kept.label !== id ? kept.label + " (" + id + ")" : id;
+  }
+
+  function piTargetKind(t, state) {
+    if (t.host !== PI) return "";
+    if (t.launch_id && t.launch_id !== t.session_id) return "Temporary conversation";
+    return piDependents(state, t.session_id).length ? "Kept session" : "";
+  }
+
+  function piHint(t, state) {
+    var hints = [];
+    var kind = piTargetKind(t, state);
+    if (kind === "Temporary conversation") {
+      hints.push("Temporary conversation. A managed restart returns to " + keptName(state, t.launch_id) + ".");
+    } else if (kind === "Kept session") {
+      hints.push("Kept session. This is the session a managed restart opens.");
+    }
+    if (t.blocked_by_session_id) {
+      var id = t.blocked_by_session_id;
+      hints.push("Blocked by work for " + keptName(state, id) + ".");
+      var blocker = findTarget(state, { host: PI, session_id: id });
+      if (blocker && blocker.lock) hints.push("If that lock cannot be cleared, stop the process normally before clearing it on that session.");
+    }
+    return hints.join(" ");
   }
 
   // Keeps only ids still present in the current request history.
@@ -169,6 +207,7 @@
     NOT_SENT: NOT_SENT, STALE_PAGE: STALE_PAGE, classifySend: classifySend, describeRequestState: describeRequestState,
     freezeClear: freezeClear, waitingOver: waitingOver, clearStillValid: clearStillValid, pruneIds: pruneIds,
     destinationOf: destinationOf, badgeFor: badgeFor, canCompose: canCompose, formatTime: formatTime,
+    piTargetKind: piTargetKind, piHint: piHint, piDependents: piDependents, keptName: keptName,
     PI: PI, keyOf: keyOf, sameTarget: sameTarget, findTarget: findTarget, requestsFor: requestsFor
   };
   root.DeskLogic = api;

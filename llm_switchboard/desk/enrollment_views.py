@@ -10,7 +10,7 @@ HubState's `_mutex`, `_bump`, `_registrations`, `_locks` and `_lock_error`.
 Standard library only.
 """
 
-from .model import DeskError, Registration
+from .model import HOST, DeskError, Registration
 from .refusals import Refusal
 
 
@@ -18,15 +18,29 @@ class EnrollmentViews:
     # Replaced whole, never mutated, so the class defaults are safe.
     _enrollment: dict = {}
     _conflicts: frozenset = frozenset()
+    _owners_known: bool = False
     _candidates: tuple = ()
 
-    def set_enrollment(self, enrollment: dict, conflicts=frozenset()) -> None:
+    def set_enrollment(self, enrollment: dict, conflicts=frozenset(), *, owners_known: bool = True) -> None:
         """The published view: {session id: host} and the ids enrolled on two hosts."""
         enrollment, conflicts = dict(enrollment), frozenset(conflicts)
         with self._mutex:
-            if (enrollment, conflicts) != (self._enrollment, self._conflicts):
-                self._enrollment, self._conflicts = enrollment, conflicts
+            if (enrollment, conflicts, owners_known) != (self._enrollment, self._conflicts, self._owners_known):
+                self._enrollment, self._conflicts, self._owners_known = enrollment, conflicts, owners_known
                 self._bump()
+
+    def recovery_root_enrolled(self, launch_id: str) -> bool:
+        with self._mutex:
+            return self._owners_known and launch_id not in self._conflicts and self._enrollment.get(launch_id) == HOST
+
+    def check_page_unenroll(self, session_id, dependents) -> None:
+        """A page may remove a root only with the dependencies it actually confirmed.
+        Caller holds authorized() across this check and the enrollment edit."""
+        with self._mutex:
+            current = sorted({r.session_id for r in self._registrations.values() if r.launch_id is not None
+                              and r.launch_id == session_id})
+            if dependents != current:
+                raise DeskError(409, Refusal.DEPENDENTS_CHANGED)
 
     def enrolled_ids(self) -> set[str]:
         """Every id the published view lists: owners on any host and conflicts."""
@@ -48,8 +62,8 @@ class EnrollmentViews:
         with self._mutex:
             if self._lock_error:
                 raise DeskError(503, Refusal.LOCKS_UNREADABLE)
-            return any(r.session_id == session_id and r.host != host for r in self._registrations.values()) \
-                or any(lock.session_id == session_id and lock.host != host for lock in self._locks.values())
+            return any(session_id in r.busy_keys and r.host != host for r in self._registrations.values()) \
+                or any(session_id in lock.busy_keys and lock.host != host for lock in self._locks.values())
 
     # -- routing (caller holds the mutex) ----------------------------------------------
 
@@ -61,7 +75,14 @@ class EnrollmentViews:
 
     def _check_host(self, registration: Registration) -> None:
         """A registration routes only from the host the view names for it."""
-        if self._enrollment.get(registration.session_id) != registration.host:
+        if registration.launch_id is not None:
+            if not self._owners_known:
+                raise DeskError(503, Refusal.RECOVERY_OWNERS_UNKNOWN)
+            for sid in (registration.launch_id, registration.session_id):
+                self._check_enrolled(sid)
+                if self._enrollment.get(sid) != HOST:
+                    raise DeskError(409, Refusal.ENROLLED_ON_ANOTHER_HOST)
+        elif self._enrollment.get(registration.session_id) != registration.host:
             raise DeskError(409, Refusal.ENROLLED_ON_ANOTHER_HOST)
 
     # -- views (caller holds the mutex) ------------------------------------------------

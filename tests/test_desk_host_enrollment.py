@@ -96,7 +96,7 @@ class OwnershipTest(MacTargetCase):
         watcher.start()
         self.addCleanup(stop.set)
         paused, resume = threading.Event(), threading.Event()
-        real_hosts = self.hub.host_enrollment.hosts
+        real_hosts = self.hub.host_enrollment.hosts_fresh
 
         def hosts_then_pause():
             found = real_hosts()
@@ -110,7 +110,7 @@ class OwnershipTest(MacTargetCase):
                 enroll_file(self.config, SESSION_A)
                 write_host_enrollment(self.config.remote_enrolled_file, {SESSION_M: MAC, SESSION_B: MAC})
             edited.set()
-        with mock.patch.object(self.hub.host_enrollment, "hosts", hosts_then_pause):
+        with mock.patch.object(self.hub.host_enrollment, "hosts_fresh", hosts_then_pause):
             refresher = threading.Thread(target=self.hub.refresh_files, daemon=True)
             refresher.start()
             self.assertTrue(paused.wait(30))

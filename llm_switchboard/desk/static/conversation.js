@@ -320,9 +320,9 @@
     }
 
     function fetchStartSnapshot() {
-      var askedIn = pairing;
+      var askedIn = pairing, dest = c.dest, selection = deps.selection || deps.selectedId, askedFor = selection();
       var id = step(FETCH.SNAPSHOT, function (o) { return api("GET", PATH.STATE, undefined, o); }, {
-        fails: function (r) { return !(r.status === 200 && r.data) || !!L.targetProblem(c.dest, r.data); },
+        fails: function (r) { return !(r.status === 200 && r.data) || !!L.targetProblem(dest, r.data); },
         answer: answered, none: function () {
           if (!settle(FETCH.SNAPSHOT, id)) return;
           clearTimer(TIMER.STEP);
@@ -332,7 +332,7 @@
         var ev = r.status === 200 && r.data ? { type: EV.SNAPSHOT_FETCHED, snapshot: r.data }
           : { type: EV.FAIL, reason: REASON.HUB_UNREACHABLE };
         if (!settle(FETCH.SNAPSHOT, id)) {
-          if (r.status === 200) {
+          if (r.status === 200 && (askedIn !== pairing || askedFor === selection())) {
             snapshot(r.data, askedIn === pairing ? SNAPSHOT_FROM.FETCHED : SNAPSHOT_FROM.EARLIER_PAIRING);
           }
           return late(id, ev, r);

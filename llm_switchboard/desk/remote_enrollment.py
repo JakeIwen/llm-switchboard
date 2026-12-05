@@ -139,14 +139,27 @@ def routing_view(enrollment: Enrollment, host_enrollment: HostEnrollment
     lists sessions for), from both files read now by a caller holding
     `enrolled.json`'s lock. A failed read of `enrolled.json` routes nothing:
     an id it may also list must not become a Mac's."""
-    hosts = host_enrollment.hosts()
+    view, conflicts, listed, _ = routing_view_with_confidence(enrollment, host_enrollment)
+    return view, conflicts, listed
+
+
+def routing_view_with_confidence(enrollment: Enrollment, host_enrollment: HostEnrollment
+                                 ) -> tuple[dict[str, str], frozenset[str], frozenset[str], bool]:
+    """As routing_view, plus whether both files could prove exclusive ownership.
+    Ordinary Pi sessions keep their historic behavior if just the Mac file failed;
+    registering a temporary conversation needs evidence about both files."""
+    try:
+        hosts = host_enrollment.hosts_fresh()
+        owners_known = True
+    except DeskError:
+        hosts, owners_known = {}, False
     listed = frozenset(host for host, ids in hosts.items() if ids)
     try:
         pi_sessions = enrollment.sessions(strict=True)
     except DeskError:
-        return {}, frozenset(), listed
+        return {}, frozenset(), listed, False
     view, conflicts = published_view(owners(pi_sessions, hosts))
-    return view, conflicts, listed
+    return view, conflicts, listed, owners_known
 
 
 def enroll_checked(enrollment: Enrollment, host_enrollment: HostEnrollment, host: str, session_id,
@@ -185,7 +198,7 @@ def lock_file_held_elsewhere(lock_file: Path, session_id: str, host: str) -> Cal
             locks = inspect_lock_file(lock_file)
         except LockStoreError as exc:
             raise DeskError(503, Refusal.LOCKS_UNREADABLE) from exc
-        return any(lock.session_id == session_id and lock.host != host for lock in locks)
+        return any(session_id in lock.busy_keys and lock.host != host for lock in locks)
     return held
 
 

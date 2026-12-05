@@ -150,6 +150,8 @@ class Refusal(StrEnum):
     # -- enrollment edits (remote_enrollment.py, hub_enrollment.py) -----------
     ENROLLMENT_FILES_UNREADABLE = "enrollment files unreadable; nothing changed"
     ENROLLED_ON_ANOTHER_HOST = "enrolled on another host"
+    RECOVERY_OWNERS_UNKNOWN = "cannot verify Pi enrollment of the kept and current sessions"
+    DEPENDENTS_CHANGED = "dependent sessions changed; refresh and confirm the removal again"
     LOCKS_UNREADABLE = "locks.json can't be checked; nothing changed"
     HOST_ENROLLMENT_FULL = "Mac enrollment full"
     USE_ENROLL_HOST = "use enroll_host"

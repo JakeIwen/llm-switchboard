@@ -18,6 +18,7 @@
   var pairing = null; // page_session.js: the lock, the token and its activation, created in wire()
   var state = null; // last good /state body
   var selected = null; // {host, session_id}: the target on screen (desk_logic.js, keyOf)
+  var requireSelection = false; // a vanished selection never silently moves to another conversation
   var clearFrozen = null; // {session_id, lock_id, request_id} while the confirmation is open
   var sentRequestId = null; // request whose "waiting" result is on screen
   var pollSeq = 0; // counts state requests as they start
@@ -110,6 +111,7 @@
       audio.stopSpeaking();
       // A new pairing starts clean: no old draft, target, result or settings.
       selected = null;
+      requireSelection = false;
       clearFrozen = null;
       sentRequestId = null;
       audio.forgetReplies();
@@ -137,6 +139,7 @@
     var node = $("conn");
     node.setAttribute("data-state", kind);
     node.textContent = text;
+    if (kind !== "online") enrollView.cancelPiConfirmation();
   }
 
   function startStateLoop() {
@@ -227,7 +230,7 @@
 
   // The page state the snapshot decides. Renders nothing, speaks nothing.
   function reconcile(next, startSeq) {
-    var epochChanged = state && state.epoch !== next.epoch;
+    var epochChanged = state && state.epoch !== next.epoch, oldTarget = findTarget(selected);
     state = next;
     $("banner-sends").hidden = next.sends_enabled !== false;
     var lockErr = $("banner-lock-store");
@@ -235,8 +238,13 @@
     lockErr.textContent = next.lock_store_error
       ? "Lock store error: " + String(next.lock_store_error) + ". Sends are refused."
       : "";
-    if (selected === null && next.targets.length === 1) selected = Logic.keyOf(next.targets[0]);
-    if (selected !== null && !findTarget(selected)) selected = null;
+    var t = findTarget(selected);
+    if (selected && (!t || (oldTarget && oldTarget.launch_id !== t.launch_id))) {
+      requireSelection = true;
+      changeSelection(null);
+    } else if (!selected && !requireSelection && next.targets.length === 1 && !next.targets[0].launch_id) {
+      changeSelection(Logic.keyOf(next.targets[0]));
+    }
     if (epochChanged) voidCompose("The hub restarted: the review was discarded.");
     else validateCompose();
     tapHandedOff = tapHandedOff.filter(function (id) {
@@ -329,7 +337,9 @@
         el("span", { "class": "badge", "data-tone": badge.tone, text: badge.text }), chip
       ]);
       if (Logic.sameTarget(t, selected)) btn.setAttribute("aria-current", "true");
-      btn.addEventListener("click", function () { selectTarget(Logic.keyOf(t)); });
+      var kind = Logic.piTargetKind(t, state);
+      if (kind) btn.appendChild(el("span", { "class": "badge", text: kind }));
+      btn.addEventListener("click", function () { if (findTarget(t)) batch(function () { changeSelection(Logic.keyOf(t)); }); });
       fresh.appendChild(el("li", {}, [btn]));
     });
     Stable.replaceIfChanged(list, fresh);
@@ -339,20 +349,18 @@
     });
   }
 
-  function selectTarget(key) {
+  function changeSelection(key) {
     if (Logic.sameTarget(key, selected)) return;
-    batch(function () {
-      conv.targetSelected(key.session_id);
-      audio.stopDictation();
-      audio.stopSpeaking();
-      voidCompose(null);
-      $("draft").value = "";
-      $("interim").textContent = "";
-      clearFrozen = null;
-      sentRequestId = null;
-      hideResult();
-      selected = key;
-    });
+    // Invalidate the interaction, not the unresolved delivery ledger.
+    var wasSelected = !!selected;
+    selected = key;
+    $("draft").value = "";
+    $("interim").textContent = "";
+    $("review-text").textContent = "";
+    clearFrozen = sentRequestId = null;
+    hideResult();
+    runAll([function () { voidCompose(null); }, function () { conv.targetSelected(null); },
+      function () { if (wasSelected) audio.stopSpeaking(); }]);
   }
 
   function renderDetail() {
@@ -368,7 +376,7 @@
     b.textContent = badge.text;
     b.setAttribute("data-tone", badge.tone);
     $("detail-host").textContent = Hosts.hostLabel(t.host);
-    var hint = Hosts.macHint(t, state);
+    var hint = t.host === Logic.PI ? Logic.piHint(t, state) : Hosts.macHint(t, state);
     $("detail-hint").hidden = !hint;
     $("detail-hint").textContent = hint;
 
@@ -432,10 +440,10 @@
   // Drops the frozen destination and ticket. Keeps the draft text so it can
   // be reviewed again against a fresh destination.
   function voidCompose(reason) {
-    audio.stopDictation();
     compose = freshCompose();
     $("review").hidden = true;
     setNote(reason || "");
+    audio.stopDictation();
   }
 
   function validateCompose() {
@@ -542,11 +550,11 @@
   // A fresh snapshot (no `after`) so a request evicted before this tab's next
   // poll still settles the banner.
   function refreshAfterSend(requestId) {
-    var mySession = pairing.session();
+    var mySession = pairing.session(), askedFor = selected;
     pollSeq++;
     api("GET", "/desk/api/state", undefined, {}).then(function (r) {
-      // Whatever became of the send it follows, the controller hears it.
-      snapshotAside(r, mySession);
+      // The refresh can inform its own target, never the next selection.
+      if (askedFor === selected || mySession !== pairing.session()) snapshotAside(r, mySession);
       if (mySession !== pairing.session() || sentRequestId !== requestId || r.status !== 200 || !r.data) return;
       sentAckVersion = r.data.version;
       expireWaitingResult(r.data);
@@ -656,13 +664,16 @@
       render();
       return;
     }
+    var askedFor = selected;
+    clearFrozen = null;
+    render();
     api("POST", "/desk/api/clear", { session_id: frozen.session_id, lock_id: frozen.lock_id }).then(function (r) {
-      clearFrozen = null;
+      if (askedFor !== selected) return;
       if (r.status === 200) hideResult();
       else showResult("Not cleared: " + errorText(r) + ".", "bad");
       render();
     }, function () {
-      clearFrozen = null;
+      if (askedFor !== selected) return;
       showResult("Clear result unknown: the hub could not be reached.", "warn");
       render();
     });
@@ -695,13 +706,15 @@
 
   function wire() {
     conv = window.DeskConversation.create({ api: api, env: window.DeskConversation.browserEnv(window), deps: {
-      selectedId: selectedSessionId, visible: function () { return document.visibilityState === "visible"; },
+      selectedId: selectedSessionId, selection: function () { return selected; },
+      visible: function () { return document.visibilityState === "visible"; },
       voiceAvailable: function () { return audio.voiceAvailable(); }, onChange: renderForController,
       lateSound: function () { return audio.lateSound(); } } });
     audio = window.DeskPageAudio.create({ win: window, $: $, conv: conv, note: setNote, changed: renderForController });
     linkView = window.DeskLinkView.create(document);
     enrollView = window.DeskEnrollView.create({ doc: document, api: api, hostBadge: linkView.hostBadge,
-      paired: function () { return pairing.active(); } });
+      paired: function () { return pairing.active() && !retirement.retired(); },
+      online: function () { return $("conn").getAttribute("data-state") === "online"; } });
     convView = window.DeskConversationView.create(document, { start: startConversation, end: conv.endTap });
     startup = window.DeskStartup.create({
       api: api,
@@ -764,6 +777,7 @@
       if (document.visibilityState !== "hidden" || !pairing.started()) return;
       batch(function () {
         conv.hidden();
+        enrollView.cancelPiConfirmation();
         audio.stopDictation();
         audio.stopSpeaking();
         if (compose.phase === "edit" || compose.phase === "review") {

@@ -24,7 +24,7 @@ from llm_switchboard.desk.activity import ActivitySources
 from llm_switchboard.desk.hub import Hub
 from llm_switchboard.desk.hub_state import CHANNEL_UNVERIFIABLE
 from llm_switchboard.desk.labels import SessionLabels
-from llm_switchboard.desk.model import MAX_BODY_BYTES, LockStoreError
+from llm_switchboard.desk.model import MAX_BODY_BYTES, MAX_ENROLLED, LockStoreError
 from llm_switchboard.desk.protocol import MessageType
 
 CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -145,7 +145,8 @@ class GuardTest(HttpCase):
         self.assertEqual(status, 200)
         self.assertEqual(set(body), {"version", "epoch", "sends_enabled", "voice_confirm_enabled",
                                      "lock_store_error", "targets", "requests", "links", "admission_refusals",
-                                     "candidates"})
+                                     "candidates", "pi_enrollment_cap"})
+        self.assertEqual(body["pi_enrollment_cap"], MAX_ENROLLED)
         self.assertTrue(body["targets"])
         self.assertTrue(all(t["activity"] == "unknown" for t in body["targets"]))
 
@@ -251,7 +252,7 @@ class PairingHttpTest(HttpCase):
         status, _, view = self.call("GET", "/desk/api/state", token=self.activate(claimed["token"]))
         self.assertEqual(status, 200)
         self.assertEqual(set(view), {"version", "epoch", "sends_enabled", "voice_confirm_enabled", "lock_store_error",
-                                     "targets", "requests", "links", "admission_refusals", "candidates"})
+                                     "targets", "requests", "links", "admission_refusals", "candidates", "pi_enrollment_cap"})
 
 
 class SendHttpTest(HttpCase):

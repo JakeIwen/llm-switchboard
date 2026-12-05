@@ -112,10 +112,10 @@ class ConversationGrants:
             if not self._voice_enabled:
                 raise DeskError(403, Refusal.VOICE_OFF)
             self._check_routing(session_id, sending=True)
-            if self._routable(session_id).generation != generation:
+            registration = self._routable(session_id)
+            if registration.generation != generation:
                 raise DeskError(409, Refusal.STALE_GENERATION)
-            if self._busy(session_id):
-                raise DeskError(409, Refusal.BUSY)
+            self._check_idle(registration)
             # Replaces any earlier grant. Grants aren't in the snapshot, so no version bump.
             self._grant = Grant(self._token_bytes(GRANT_ID_BYTES).hex(), token_hash, session_id, generation,
                                 self._elapsed())
@@ -130,6 +130,12 @@ class ConversationGrants:
             if len(found) != 1 or found[0].generation != grant.generation:
                 self._grant = None
                 raise DeskError(409, Refusal.TARGET_CHANGED)
+            if found[0].launch_id is not None:
+                try:
+                    self._check_host(found[0])
+                except DeskError:
+                    self._grant = None
+                    raise
             grant.renewed = self._elapsed()
             return {"grant": grant.grant_id, "expires_in": GRANT_TTL_SECONDS}
 

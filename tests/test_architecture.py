@@ -22,14 +22,16 @@ DESK_MAC = {
 DESK_PI = {
     "activity", "activity_pi", "activity_hosts",
     "durable_write", "enrollment_views", "grants", "http_server", "hub", "hub_enrollment", "hub_link_ops",
-    "hub_pairing", "hub_state", "labels", "link_admission", "link_authorize", "link_candidates",
+    "hub_managed", "hub_pairing", "hub_state", "labels", "link_admission", "link_authorize", "link_candidates",
+    "managed_marker", "managed_pane", "managed_recovery",
     "link_fence", "link_hub", "link_pump", "link_session", "link_views", "locks", "operator", "page_build",
     "pairing_tokens", "peer", "remote_enrollment", "session_list", "startup_ack", "startup_identity", "startup_registry",
     "text_rule", "token_revoke", "token_store",
 }
 DESK_SHARED = {
-    "__init__", "bounded_read", "channel", "child_process", "cli", "config", "enrollment",
-    "link_proof", "link_protocol", "link_writer", "model", "peer_credentials", "private_socket",
+    "__init__", "bounded_read", "channel", "channel_parent", "child_process", "cli", "config", "enrollment",
+    "launch_options", "linux_process", "link_proof", "link_protocol", "link_writer", "model",
+    "peer_credentials", "private_socket",
     "protocol", "refusals", "run_lock", "session_identity", "shallow_json",
 }
 DESK_PREFIX = "llm_switchboard.desk."

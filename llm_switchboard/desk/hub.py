@@ -45,6 +45,8 @@ from .config import DeskConfig
 from .enrollment import DeskSettings, Enrollment, ensure_private_dir
 from .hub_enrollment import HubEnrollment
 from .hub_link_ops import HubLinkOps
+from .hub_managed import HubManaged
+from .managed_recovery import ManagedRecovery
 from .hub_pairing import HubPairing
 from .hub_state import HubState
 from .http_server import DeskHttpServer, make_tls_context
@@ -59,9 +61,9 @@ from .model import (
     WriteOutcome, is_request_id,
 )
 from .operator import OperatorOp, OperatorServer, bind_private_socket
-from .peer import process_presence
+from .peer import PeerRefused, process_presence
 from .refusals import Refusal
-from .remote_enrollment import HostEnrollment, routing_view
+from .remote_enrollment import HostEnrollment, routing_view_with_confidence
 from .run_lock import HeldRunLock
 from .protocol import (
     HEARTBEAT_SECONDS, IDLE_TIMEOUT_SECONDS, FrameError, MessageType, decode, encode, read_line,
@@ -132,7 +134,7 @@ class ChannelConnection:
             self.sock.close()
 
 
-class Hub(HubPairing, HubEnrollment, HubLinkOps):
+class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
     def __init__(self, config: DeskConfig, *, peer=None, now: Callable[[], float] = time.time,
                  elapsed: Callable[[], float] = time.monotonic,
                  token_bytes: Callable[[int], bytes] = secrets.token_bytes, lock_store=None, token_store=None,
@@ -163,6 +165,7 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps):
         self.labels = SessionLabels(config)
         self.startup = StartupAck(config, self.enrollment, tmux or Tmux(timeout=STARTUP_TMUX_TIMEOUT_SECONDS),
                                   self.state.epoch, now=now)
+        self.recoveries = ManagedRecovery(self.startup.launch, elapsed)
         self.recheck_seconds = recheck_seconds
         self.heartbeat_seconds = heartbeat_seconds
         self.idle_timeout_seconds = idle_timeout_seconds
@@ -272,9 +275,9 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps):
         published as one view: an id with two owners is enrolled nowhere,
         and a file that fails this read routes nothing it governs."""
         with self._policy_files(), self._policy_lock:
-            enrollment, conflicts, listed = routing_view(self.enrollment, self.host_enrollment)
+            enrollment, conflicts, listed, owners_known = routing_view_with_confidence(self.enrollment, self.host_enrollment)
             self._published = (enrollment, conflicts, listed)
-            self.state.set_enrollment(enrollment, conflicts)
+            self.state.set_enrollment(enrollment, conflicts, owners_known=owners_known)
             self.state.set_sends_enabled(self.settings.sends_enabled())
             self.state.set_voice_enabled(self.settings.voice_confirm_enabled())
 
@@ -320,6 +323,8 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps):
         try:
             if isinstance(identity, RemoteIdentity):
                 return self.links.recheck(identity)
+            if getattr(identity, "launch_id", None) and not self.state.recovery_root_enrolled(identity.launch_id):
+                return "managed launch is not exclusively enrolled on the Pi"
             return self._peer.recheck(identity, self.config, self.enrolled_on_pi)
         except Exception:
             log.exception("desk: recheck raised")
@@ -387,14 +392,20 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps):
             pid = self._peer.socket_peer_pid(sock)
             kind, message = decode(read_line(stream))
             session_id = message.get("session_id")
-            if kind is not MessageType.HELLO or not isinstance(session_id, str) or not is_session_id(session_id):
+            if kind not in (MessageType.HELLO, MessageType.MANAGED_HELLO) or not isinstance(session_id, str) or not is_session_id(session_id):
                 raise refused("bad hello")
-            identity = self._peer.verify_peer(pid, session_id, self.config, self.enrolled_on_pi)
             connection = ChannelConnection(conn_id, sock, session_id)
-            with self._connections_lock:
-                self._connections[conn_id] = connection
-            generation = self.state.register(conn_id, session_id, identity)
-        except (refused, DeskError) as exc:
+
+            def register(identity):
+                with self._connections_lock:
+                    self._connections[conn_id] = connection
+                return self.state.register(conn_id, session_id, identity)
+
+            if kind is MessageType.MANAGED_HELLO:
+                generation = self._managed_admission(pid, message, register)
+            else:
+                generation = register(self._peer.verify_peer(pid, session_id, self.config, self.enrolled_on_pi))
+        except (refused, PeerRefused, DeskError) as exc:
             reason = exc.reason if isinstance(exc, DeskError) else str(exc.args[0] if exc.args else "refused")
             with self._connections_lock:
                 self._connections.pop(conn_id, None)
@@ -646,6 +657,7 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps):
         self._refuse_host_key(body)
         session_id = body.get("session_id")
         with self._policy_files(), self._policy_lock, self.state.authorized(token):
+            self.state.check_page_unenroll(session_id, body.get("dependents", []))
             self._unenroll(session_id)
         self._drop_unenrolled(session_id)
         return {"session_id": session_id, "enrolled": False}
@@ -665,6 +677,8 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps):
         checked again before the answer goes out)."""
         self.state.resolve_bearer(bearer)
         view = enrollable_sessions(self.state.enrolled_ids(), SessionLabels(self.config))
+        if rows := self._recovery_rows():
+            view["recoveries"] = rows
         self.state.resolve_bearer(bearer)
         return view
 

@@ -19,8 +19,13 @@ import struct
 import sys
 from typing import Callable
 
+from .linux_process import (ProcessRecord, process_start, read_parent_pid, read_process,
+                            read_process_entry, process_presence)
+from .launch_options import ordinary_destination
 from .config import DeskConfig
-from .model import CHANNEL_START_PATTERN, ChannelProcess
+from .managed_marker import read_managed_marker
+from .model import CHANNEL_START_PATTERN
+from .startup_identity import check_launch_argv
 from .session_identity import MAX_SESSION_FILE_BYTES, MAX_SESSION_FILE_DEPTH, read_session_file
 
 
@@ -31,25 +36,16 @@ class PeerIdentity:
     claude_pid: int
     claude_start: str
     session_id: str
+    launch_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ManagedIdentity(PeerIdentity):
+    launch_id: str
 
 
 class PeerRefused(Exception):
     """args[0] is a short reason, with no secrets (it may go to the hub log)."""
-
-
-@dataclass(frozen=True)
-class ProcessRecord:
-    pid: int
-    ppid: int
-    # /proc/<pid>/stat field 22, kept as the string the session registry stores.
-    start: str
-    argv: tuple[str, ...]
-    # /proc/<pid>/exe resolved, or None when unreadable.
-    exe: str | None
-    # stat fields 5 and 8: the process group, and the foreground process group
-    # of its controlling terminal (-1 without one). The startup ack reads them.
-    pgrp: int = -1
-    tpgid: int = -1
 
 
 # --- adapter: /proc and the session registry ---------------------------------
@@ -67,80 +63,6 @@ def socket_peer_pid(sock) -> int:
     if pid <= 0:
         raise PeerRefused("peer pid unavailable")
     return pid
-
-
-def read_process(proc_dir: Path, pid: int) -> ProcessRecord | None:
-    """None when the process is gone or its files can't be read."""
-    entry = read_process_entry(proc_dir, pid)
-    return entry if isinstance(entry, ProcessRecord) else None
-
-
-def read_process_entry(proc_dir: Path, pid: int) -> ProcessRecord | ChannelProcess:
-    """The record; GONE only when a mounted process tree (`<proc>/self`
-    present) has no entry for the pid (ENOENT or ESRCH, as when it exits
-    mid-read); UNVERIFIABLE when the entry can't be read or parsed."""
-    proc = Path(proc_dir) / str(pid)
-    try:
-        stat = (proc / "stat").read_text()
-        raw_argv = (proc / "cmdline").read_bytes()
-    except (FileNotFoundError, ProcessLookupError):
-        return ChannelProcess.GONE if (Path(proc_dir) / "self").is_dir() else ChannelProcess.UNVERIFIABLE
-    except (OSError, ValueError):
-        return ChannelProcess.UNVERIFIABLE
-    try:
-        # The command name in stat may hold spaces and ")", so split after the last one.
-        fields = stat.rsplit(")", 1)[1].split()
-        ppid, pgrp, tpgid, start = int(fields[1]), int(fields[2]), int(fields[5]), fields[19]
-    except (ValueError, IndexError):
-        return ChannelProcess.UNVERIFIABLE
-    try:
-        exe = os.path.realpath(os.readlink(proc / "exe"))
-    except OSError:
-        exe = None
-    body = raw_argv[:-1] if raw_argv.endswith(b"\0") else raw_argv
-    argv = tuple(part.decode(errors="surrogateescape") for part in body.split(b"\0")) if body else ()
-    return ProcessRecord(pid=pid, ppid=ppid, start=start, argv=argv, exe=exe, pgrp=pgrp, tpgid=tpgid)
-
-
-def read_parent_pid(proc_dir: Path, pid: int) -> int | ChannelProcess:
-    """The parent pid alone, from the numeric fields of the raw `stat` bytes,
-    so a scan over every process isn't stopped by one whose name isn't
-    UTF-8 or whose command line can't be read. The name between parentheses
-    may hold spaces, ")" and any bytes, so the fields start after the last
-    ")". GONE and UNVERIFIABLE mean what they do for `read_process_entry`."""
-    root = Path(proc_dir)
-    try:
-        raw = (root / str(pid) / "stat").read_bytes()
-    except (FileNotFoundError, ProcessLookupError):
-        return ChannelProcess.GONE if (root / "self").is_dir() else ChannelProcess.UNVERIFIABLE
-    except OSError:
-        return ChannelProcess.UNVERIFIABLE
-    _, paren, rest = raw.rpartition(b")")
-    fields = rest.split()
-    if not paren or len(fields) < 2 or not fields[1].isdigit():
-        return ChannelProcess.UNVERIFIABLE
-    return int(fields[1])
-
-
-def process_presence(proc_dir: Path, pid: int, start: str) -> ChannelProcess:
-    """Whether a process recorded by pid and start time (a lock's channel, a
-    startup acknowledgement's claude) may still run, from its start time
-    alone (/proc/<pid>/stat field 22, parsed as `read_process` does). Only a missing entry in a mounted process
-    tree (`<proc>/self` present) or another start time (a reused pid) is
-    evidence it is gone; anything unreadable is not."""
-    root = Path(proc_dir)
-    try:
-        stat = (root / str(pid) / "stat").read_text()
-    except (FileNotFoundError, ProcessLookupError):
-        # A missing entry means a missing process only in a mounted process
-        # tree; with no tree at all (or no /proc mounted) nothing is known.
-        return ChannelProcess.GONE if (root / "self").is_dir() else ChannelProcess.UNVERIFIABLE
-    except (OSError, ValueError):
-        return ChannelProcess.UNVERIFIABLE
-    fields = stat.rsplit(")", 1)[1].split() if ")" in stat else []
-    if len(fields) < 20 or not CHANNEL_START_PATTERN.fullmatch(fields[19]):
-        return ChannelProcess.UNVERIFIABLE
-    return ChannelProcess.RUNNING if fields[19] == start else ChannelProcess.GONE
 
 
 # --- rules over parsed records -----------------------------------------------
@@ -188,8 +110,8 @@ def check_claude_parent(parent: ProcessRecord, entry: dict | None, hello_session
 # --- public entry points ------------------------------------------------------
 
 
-def verify_peer(pid: int, hello_session_id: str, config: DeskConfig,
-                is_enrolled: Callable[[str], bool]) -> PeerIdentity:
+def corroborate_peer(pid: int, hello_session_id: str, config: DeskConfig, *, launch_id: str | None = None) -> PeerIdentity:
+    """The cheap kernel/registry facts, before an enrollment decision or a managed-pane scan."""
     peer = read_process(config.proc_dir, pid)
     if peer is None:
         raise PeerRefused("peer process is gone")
@@ -199,28 +121,55 @@ def verify_peer(pid: int, hello_session_id: str, config: DeskConfig,
     parent = read_process(config.proc_dir, peer.ppid)
     if parent is None:
         raise PeerRefused("peer's parent is gone")
+    if not all(CHANNEL_START_PATTERN.fullmatch(process.start) for process in (peer, parent)):
+        raise PeerRefused("process start cannot be verified")
     check_claude_parent(parent, read_session_file(config.claude_sessions_dir, parent.pid), hello_session_id, config)
+    try:
+        marker = read_managed_marker(config.proc_dir, parent.pid)
+    except (OSError, ValueError):
+        raise PeerRefused("parent's managed marker cannot be checked") from None
+    if launch_id is not None:
+        if marker != launch_id or check_launch_argv(parent.argv, launch_id, config) is not None:
+            raise PeerRefused("parent was not launched for the proposed managed session")
+    elif not ordinary_destination(parent.argv, marker, hello_session_id):
+        # A nested hand-started claude inherits the marker, not its parent's argv.
+        # An ambiguous chooser or a respawned MCP child of the cleared parent must not
+        # obtain an ordinary, unbound registration (even after an installer update).
+        raise PeerRefused("changed managed session requires managed hello")
+    if launch_id is not None:
+        return ManagedIdentity(peer.pid, peer.start, parent.pid, parent.start, hello_session_id, launch_id)
+    return PeerIdentity(peer.pid, peer.start, parent.pid, parent.start, hello_session_id)
+
+
+def verify_peer(pid: int, hello_session_id: str, config: DeskConfig,
+                is_enrolled: Callable[[str], bool]) -> PeerIdentity:
+    identity = corroborate_peer(pid, hello_session_id, config)
     if not is_enrolled(hello_session_id):
         raise PeerRefused("session is not enrolled")
-    return PeerIdentity(channel_pid=peer.pid, channel_start=peer.start, claude_pid=parent.pid,
-                        claude_start=parent.start, session_id=hello_session_id)
+    return identity
 
 
-def recheck(identity: PeerIdentity, config: DeskConfig, is_enrolled: Callable[[str], bool]) -> str | None:
-    """None while the identity still holds, else the reason it no longer does."""
-    peer = read_process(config.proc_dir, identity.channel_pid)
-    if peer is None or peer.start != identity.channel_start:
+def recheck_process(identity: PeerIdentity, config: DeskConfig) -> str | None:
+    """Only the two pinned processes and the one registry entry, never a global scan."""
+    if process_start(config.proc_dir, identity.channel_pid) != identity.channel_start:
         return "channel process is gone"
-    if peer.ppid != identity.claude_pid:
+    if read_parent_pid(config.proc_dir, identity.channel_pid) != identity.claude_pid:
         return "channel process was reparented"
-    parent = read_process(config.proc_dir, identity.claude_pid)
-    if parent is None or parent.start != identity.claude_start:
+    if process_start(config.proc_dir, identity.claude_pid) != identity.claude_start:
         return "claude process is gone"
     entry = read_session_file(config.claude_sessions_dir, identity.claude_pid)
-    if entry is None or entry.get("pid") != parent.pid or str(entry.get("procStart")) != parent.start:
+    if entry is None or entry.get("pid") != identity.claude_pid or str(entry.get("procStart")) != identity.claude_start:
         return "session file is gone or replaced"
     if entry.get("sessionId") != identity.session_id:
         return "session id changed"
+    return None
+
+
+def recheck(identity: PeerIdentity, config: DeskConfig, is_enrolled: Callable[[str], bool]) -> str | None:
+    if reason := recheck_process(identity, config):
+        return reason
+    if identity.launch_id is not None and not is_enrolled(identity.launch_id):
+        return "managed launch is not enrolled"
     if not is_enrolled(identity.session_id):
         return "session is not enrolled"
     return None

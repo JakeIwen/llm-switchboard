@@ -19,9 +19,9 @@ import threading
 import time
 
 from . import protocol
+from .channel_parent import ChannelHello, ChannelParent
 from .config import DeskConfig
 from .protocol import MessageType
-from .session_identity import read_session_file
 from .shallow_json import loads_shallow
 
 VERSION = "0.1.0"
@@ -105,8 +105,7 @@ class HubLink:
                  heartbeat_seconds: float = protocol.HEARTBEAT_SECONDS,
                  idle_timeout_seconds: float = protocol.IDLE_TIMEOUT_SECONDS):
         self._socket_path = str(config.channel_socket)
-        self._sessions_dir = config.claude_sessions_dir
-        self._session_id = session_id
+        self._parent = ChannelParent(config, session_id)
         self._writer = writer
         self._heartbeat = heartbeat_seconds
         self._idle_timeout = idle_timeout_seconds
@@ -187,12 +186,16 @@ class HubLink:
             backoff = min(backoff * 2, BACKOFF_MAX_SECONDS)
 
     def _connect_and_serve(self) -> bool:
+        hello = self._parent.propose()
+        if hello is None:
+            return False
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         welcomed = False
         try:
             sock.settimeout(WELCOME_WAIT_SECONDS)
             sock.connect(self._socket_path)
-            sock.sendall(protocol.encode(MessageType.HELLO, session_id=self._session_id))
+            kind, fields = hello.frame()
+            sock.sendall(protocol.encode(kind, **fields))
             reader = LineReader(sock)
             kind, message = protocol.decode(reader.read_line(WELCOME_WAIT_SECONDS))
             if kind is MessageType.REFUSED:
@@ -205,7 +208,7 @@ class HubLink:
                 self._sock, self._welcomed = sock, True
             welcomed = True
             log("connected to the desk hub")
-            self._serve(sock, reader)
+            self._serve(sock, reader, hello)
         finally:
             with self._lock:
                 self._sock, self._welcomed = None, False
@@ -217,7 +220,7 @@ class HubLink:
             sock.close()
         return welcomed
 
-    def _serve(self, sock: socket.socket, reader: "LineReader") -> None:
+    def _serve(self, sock: socket.socket, reader: "LineReader", hello: ChannelHello) -> None:
         last_rx = last_tx = time.monotonic()
         while True:
             now = time.monotonic()
@@ -233,15 +236,15 @@ class HubLink:
                 continue
             last_rx = time.monotonic()
             kind, message = protocol.decode(line)
-            if not self._handle(sock, kind, message):
+            if not self._handle(sock, kind, message, hello):
                 return
 
-    def _handle(self, sock: socket.socket, kind: MessageType, message: dict) -> bool:
+    def _handle(self, sock: socket.socket, kind: MessageType, message: dict, hello: ChannelHello) -> bool:
         """False when the link must be dropped."""
         if kind is MessageType.PING:
             self._send(sock, MessageType.PONG)
         elif kind is MessageType.EVENT:
-            return self._deliver_event(sock, message)
+            return self._deliver_event(sock, message, hello)
         elif kind is MessageType.REPLY_RESULT:
             with self._lock:
                 waiter = self._pending.get(message.get("request_id"))
@@ -251,19 +254,18 @@ class HubLink:
                 waiter["done"].set()
         return True
 
-    def _session_still_ours(self) -> str | None:
+    def _session_still_ours(self, hello: ChannelHello) -> str | None:
         """None while our parent's registry entry names the session we said hello with.
         /clear keeps this process alive but moves the parent to a new session, and
         the hub's earlier check cannot see that."""
-        parent = os.getppid()
-        entry = read_session_file(self._sessions_dir, parent)
-        if entry is None or entry.get("pid") != parent:
+        entry = self._parent.entry()
+        if entry is None or (hello.launch_id is not None and not self._parent.matches_start(entry)):
             return UndeliverableReason.SESSION_FILE
-        if entry.get("sessionId") != self._session_id:
+        if entry.get("sessionId") != hello.session_id:
             return UndeliverableReason.SESSION_CHANGED
         return None
 
-    def _deliver_event(self, sock: socket.socket, message: dict) -> bool:
+    def _deliver_event(self, sock: socket.socket, message: dict, hello: ChannelHello) -> bool:
         request_id, content = message.get("request_id"), message.get("content")
         if not isinstance(request_id, str) or not isinstance(content, str):
             log("ignored a malformed event")
@@ -272,11 +274,11 @@ class HubLink:
             "jsonrpc": "2.0",
             "method": "notifications/claude/channel",
             "params": {"content": content, "meta": {"request_id": request_id}},
-        }, self._session_still_ours)
+        }, lambda: self._session_still_ours(hello))
         if refusal is not None:
             log(f"event {request_id} not written: {refusal}")
             self._send(sock, MessageType.UNDELIVERABLE, request_id=request_id, reason=refusal)
-            # Our hello identity is stale; the hub link ends and a reconnect is refused.
+            # Our hello identity is stale; the next attempt needs a fresh hello.
             return False
         self._send(sock, MessageType.DELIVERED, request_id=request_id)
         return True

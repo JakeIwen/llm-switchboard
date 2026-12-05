@@ -81,6 +81,7 @@ class RelayRefusal(StrEnum):
     BUSY = "busy"
     TOO_MANY_CHANNELS = "too many desk channels on this Mac"
     BAD_HELLO = "bad hello"
+    PI_ONLY = "managed hello is only supported on the Pi"
     NO_SUCH_REQUEST = "no desk request with that id on this session; the reply was not delivered"
     REPLY_LINK_BUSY = "desk link busy; the reply was not delivered"
     # The channel's own wording for the same case (channel.HubLink.send_reply).
@@ -348,6 +349,8 @@ class RelayChannels:
         except (OSError, TimeoutError, protocol.FrameError, LinkFrameError):
             return None
         session_id = message.get("session_id")
+        if kind is MessageType.MANAGED_HELLO:
+            return self._refuse(sock, RelayRefusal.PI_ONLY)
         if kind is not MessageType.HELLO or not isinstance(session_id, str) or not is_session_id(session_id):
             return self._refuse(sock, RelayRefusal.BAD_HELLO)
         with self._lock:

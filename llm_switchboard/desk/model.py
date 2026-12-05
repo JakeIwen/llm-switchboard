@@ -9,6 +9,7 @@ from enum import Enum, StrEnum
 import re
 
 from ..host_protocol import HOST_PATTERN
+from ..session_id import is_session_id
 from .refusals import Refusal
 
 # The desk's fixed name for the Pi's own sessions; a Mac's sessions carry
@@ -236,8 +237,23 @@ class DeskError(Exception):
         self.fields = dict(fields or {})
 
 
+def valid_launch_id(host, session_id, launch_id) -> bool:
+    """Only a temporary Pi conversation may name a second, distinct busy key."""
+    return host == HOST and isinstance(launch_id, str) and is_session_id(launch_id) and launch_id != session_id
+
+
+class LaunchScope:
+    session_id: str
+    launch_id: str | None
+
+    @property
+    def busy_keys(self) -> frozenset[str]:
+        # Extra exclusion only: the destination for delivery, reply and clear is never the launch id.
+        return frozenset((self.session_id, self.launch_id) if self.launch_id else (self.session_id,))
+
+
 @dataclass
-class Registration:
+class Registration(LaunchScope):
     conn_id: int
     session_id: str
     generation: int
@@ -251,6 +267,7 @@ class Registration:
     # locks record (None for a Pi channel).
     link_key: str | None = None
     machine: str | None = None
+    launch_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -281,7 +298,7 @@ class Ticket:
 
 
 @dataclass
-class Request:
+class Request(LaunchScope):
     request_id: str
     session_id: str
     generation: int
@@ -302,6 +319,7 @@ class Request:
     confirm: ConfirmMode = ConfirmMode.TAP
     grant_id: str | None = None
     host: str = HOST
+    launch_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -316,7 +334,7 @@ class Reply:
 
 
 @dataclass(frozen=True)
-class Lock:
+class Lock(LaunchScope):
     """One persisted target lock; never holds prompt or reply text. The
     channel's pid and start time say which process might still write the
     event to Claude, after a hub restart too."""
@@ -335,6 +353,7 @@ class Lock:
     # to the Mac that wrote them"). None for a Pi lock.
     link_key: str | None = None
     machine: str | None = None
+    launch_id: str | None = None
 
     def to_json(self) -> dict:
         data = {"lock_id": self.lock_id, "host": self.host, "session_id": self.session_id,
@@ -343,6 +362,8 @@ class Lock:
         if self.host != HOST:
             data["link_key"] = self.link_key
             data["machine"] = self.machine
+        elif self.launch_id is not None:
+            data["launch_id"] = self.launch_id
         return data
 
 

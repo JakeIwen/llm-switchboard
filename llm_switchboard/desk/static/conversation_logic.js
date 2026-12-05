@@ -177,6 +177,7 @@
     if (snap.lock_store_error) return REASON.LOCK_STORE;
     var t = findTarget(snap, dest.session_id);
     if (!t || t.generation !== dest.generation || t.enrolled !== true || !USABLE[t.registration]) return REASON.TARGET;
+    if (t.blocked_by_session_id) return REASON.BUSY;
     if (!requestsReadable(snap)) return REASON.TARGET;
     return null;
   }
@@ -232,7 +233,7 @@
     if (snap.lock_store_error) return BLOCKER.LOCK_STORE;
     var t = findTarget(snap, targetId);
     if (!t || t.enrolled !== true || !USABLE[t.registration]) return BLOCKER.UNAVAILABLE;
-    if (t.lock || requestsFor(snap, targetId).some(function (rq) { return OUTSTANDING[rq.state]; })) return BLOCKER.BUSY;
+    if (t.lock || t.blocked_by_session_id || requestsFor(snap, targetId).some(function (rq) { return OUTSTANDING[rq.state]; })) return BLOCKER.BUSY;
     if (!page.recognizer) return BLOCKER.NO_RECOGNIZER;
     if (!page.voice) return BLOCKER.NO_VOICE;
     if (page.tapSending) return BLOCKER.TAP_SEND;

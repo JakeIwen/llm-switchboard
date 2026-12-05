@@ -171,6 +171,16 @@ Sharing the socket would let its supervisor close the real windows.
 | `tests/test_desk_token_store.py`, `test_desk_token_persistence.py`, `test_desk_activation.py`, `test_desk_activation_http.py`, `test_desk_revoke_cli.py`, `test_desk_sessions_route.py` | The hub half of pair once: the token file, pairings across a new `HubState` and a hub restart, activation and the 412 fence, `desk revoke` through the hub and offline, `GET /desk/api/sessions` |
 | `tests/test_architecture.py` | Enforced pure-owner imports, Mac/Pi separation, rendered systemd targets and the v1 host-agent and search launchd jobs (the desk relay's launchd target is in `tests/test_desk_relay_launchd.py`), checkout wrapper |
 
+### Pi desk conversation recovery
+
+| Module | Concern |
+| --- | --- |
+| `llm_switchboard/desk/channel_parent.py`, `desk/linux_process.py`, `desk/launch_options.py` | Freeze one channel attempt's parent and destination; Linux process evidence and launch-option checks, kept independent of the Pi hub and Mac relay. |
+| `llm_switchboard/desk/managed_marker.py`, `desk/managed_pane.py` | The bounded managed-launch marker read and read-only proof of a supervisor pane's foreground native process. A recovery proof never reads a warning or presses a key. |
+| `llm_switchboard/desk/managed_recovery.py`, `desk/hub_managed.py` | Limit expensive managed proofs and cache expiring suggestions; verify the channel's parent against its kept launch and publish a registration only after checking both enrollments. |
+
+A Pi desk session after a terminal `/clear` is a new destination, not an alias. Its launch stays keyed by the original ID. Pending work and durable locks fence both IDs, including after a hub restart; never move a request, clear a predecessor lock through its successor, or use an activity reading to authorize recovery. See `docs/voice-desk.md` for the enrollment, dispatch and rollback rules.
+
 ## Contracts
 
 | Path | Caller | Owner |
@@ -200,7 +210,7 @@ Sharing the socket would let its supervisor close the real windows.
 | `POST /desk/pair/claim` | The tablet page; answers `{"token": ...}` once, with no `expires_at`; 409 at the cap of 4, 503 when the token file can't be written or read | `llm_switchboard/desk/pairing_tokens.py` |
 | Operator op `revoke` and `desk revoke`, `desk status` | The operator CLI. `revoke` answers `{ok, revoked, stored: true}` (the CLI requires `stored`) or, on failure, `{ok: false, error, revoked, settled, stored, in_progress}` (exit 1 not stored or not confirmed by an older hub, which gets stop, offline revoke, start; 4 not settled or unknown, outranking 1); `status` lists `tokens: [{token_id, created}]` and `token_store_error`, never a hash | `llm_switchboard/desk/token_revoke.py`, `desk/hub_pairing.py`, `desk/hub_state.py` |
 | `config_dir/enrolled-hosts.json` (Pi) | The hub's `refresh_files`, the enroll and unenroll edits (hub and offline CLI), the picker's Mac rows (`web_app.py`); read and written only under `enrolled.json`'s lock | `llm_switchboard/desk/remote_enrollment.py` |
-| `GET /desk/api/sessions` | The paired page's Settings (the activated bearer; never in the long-polled snapshot); answers `{sessions: [{session_id, label, cwd}], error}`, 200 with `error` set and an empty list when the store is unreadable or invalid | `llm_switchboard/desk/session_list.py`, through `Hub.sessions_view` |
+| `GET /desk/api/sessions` | The paired page's Settings (the activated bearer; never in the long-polled snapshot); answers `{sessions: [{session_id, label, cwd}], error}` with optional `recoveries: [{launch_id, session_id}]` for verified Pi suggestions; 200 with `error` set and an empty kept-session list when the store is unreadable or invalid | `llm_switchboard/desk/session_list.py`, through `Hub.sessions_view` |
 | Operator ops `enroll_host`, `unenroll_host`, `clear_stopped` | `llm-switchboard desk enroll --host`, `unenroll --host`, `clear-stopped` (a phase 1 hub answers `unknown op`) | `llm_switchboard/desk/hub_enrollment.py` |
 | Operator ops `link_drop` (answer `{readable, signer, link}`), `link_fence` | `llm-switchboard desk link-authorize`, `link-revoke`, `link-fence` (a phase 1 hub answers `unknown op`); never the page | `llm_switchboard/desk/hub_link_ops.py` |
 | `config_dir/link-signers` (Pi) | The hub's verifier and signer check (`link_proof.read_signers`); written whole only by `desk link-authorize` and `link-revoke` | `llm_switchboard/desk/link_authorize.py` |

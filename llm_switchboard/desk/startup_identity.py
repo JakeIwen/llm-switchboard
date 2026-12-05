@@ -24,8 +24,9 @@ import os
 from pathlib import Path
 
 from .config import DeskConfig
+from .launch_options import option_names, session_choice
+from .linux_process import ProcessRecord
 from .model import DeskError
-from .peer import ProcessRecord
 from .session_identity import installed_claude_path
 
 
@@ -79,15 +80,6 @@ _FIELDS = {StartupRefusal.DELIVERY_UNKNOWN: {"delivery": "unknown"}}
 
 def refused(refusal: StartupRefusal) -> DeskError:
     return DeskError(_STATUS[refusal], refusal.value, _FIELDS.get(refusal))
-
-
-# Options that choose which conversation claude opens (Claude Code
-# 2.1.330's `--help`: `-r` is `--resume`'s short form, `-c` `--continue`'s).
-# Exactly one may appear, and it must be one of SESSION_OPTIONS followed by
-# the session id.
-SESSION_OPTIONS = frozenset({"--resume", "--session-id"})
-_SESSION_CHOOSERS = SESSION_OPTIONS | {"-r", "-c", "--continue", "--fork-session", "--from-pr", "--teleport",
-                                       "--cloud"}
 
 
 @dataclass(frozen=True)
@@ -144,19 +136,6 @@ def foreground_claude(pane: ProcessRecord, children: list[ProcessRecord],
     return leader[0]
 
 
-def option_names(arg: str) -> frozenset[str]:
-    """Every option one argument may set, as Claude Code's parser could
-    read it: `--name=value` sets `--name`, and a single-dash argument may be
-    a cluster (`-cr`) or a short option with its value attached (`-r<id>`),
-    so each of its letters counts. Counting too many only refuses. Every
-    conflict and duplicate test goes through this, never the raw spelling."""
-    if arg.startswith("--"):
-        return frozenset({arg.split("=", 1)[0]}) if len(arg) > 2 else frozenset()
-    if arg.startswith("-") and len(arg) > 1:
-        return frozenset("-" + letter for letter in arg[1:])
-    return frozenset()
-
-
 def check_launch_argv(argv: tuple[str, ...], session_id: str, config: DeskConfig) -> StartupRefusal | None:
     """Options end at `--` (what follows is a prompt). Before it, with every
     argument's option names normalized (`option_names`): each pinned flag
@@ -170,11 +149,7 @@ def check_launch_argv(argv: tuple[str, ...], session_id: str, config: DeskConfig
         at = [i for i, found in enumerate(names) if flag in found]
         if len(at) != 1 or options[at[0]] != flag or options[at[0] + 1:at[0] + 2] != (value,):
             return StartupRefusal.MISSING_FLAG
-    choosers = [i for i, found in enumerate(names) if found & _SESSION_CHOOSERS]
-    if len(choosers) != 1:
-        return StartupRefusal.WRONG_SESSION
-    at = choosers[0]
-    if options[at] not in SESSION_OPTIONS or options[at + 1:at + 2] != (session_id,):
+    if session_choice(argv) != session_id:
         return StartupRefusal.WRONG_SESSION
     return None
 

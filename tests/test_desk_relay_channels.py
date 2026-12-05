@@ -154,6 +154,18 @@ class RelayCase(unittest.TestCase):
 
 
 class AdmissionTest(RelayCase):
+    def test_successor_hello_refused_without_registering_over_the_mac_link(self):
+        self.start_relay()
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(GENEROUS)
+            sock.connect(str(self.config.channel_socket))
+            sock.sendall(protocol.encode(MessageType.MANAGED_HELLO, launch_id=SESSION_A, session_id=SESSION_B))
+            with sock.makefile('rb') as stream:
+                kind, answer = protocol.decode(protocol.read_line(stream))
+                self.assertEqual((kind, answer['reason']), (MessageType.REFUSED, RelayRefusal.PI_ONLY))
+                self.assertEqual(stream.read(), b'')
+        self.assertFalse(self.uplink.of(LinkType.REGISTER))
+
     def test_registered_channel_gets_welcome_with_link_epoch_and_register_fields(self):
         self.start_relay()
         client = self.welcomed()

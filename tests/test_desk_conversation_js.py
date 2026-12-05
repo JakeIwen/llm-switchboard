@@ -13,7 +13,11 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from desk_fixtures import SESSION_A, Clock, FakeIdentity, activate_in_process, desk_config, make_home, raw_token_for, token_for
+from desk_fixtures import (
+    SESSION_A, SESSION_B, Clock, FakeIdentity, activate_in_process, desk_config, enroll_file, make_home,
+    raw_token_for, token_for,
+)
+from test_desk_recovery_fences import successor
 
 from llm_switchboard.desk import grants
 from llm_switchboard.desk.http_server import POST_ROUTES, STATE_PATH
@@ -24,6 +28,7 @@ from llm_switchboard.desk.model import (
     MAX_TICKETS, MAX_VOICE_TEXT_BYTES, TICKET_TTL_SECONDS, ConfirmMode, DeskError, RegistrationState, RequestState,
 )
 from llm_switchboard.desk.refusals import NOT_SENT, Delivery, Refusal
+from llm_switchboard.desk.remote_enrollment import offline_files, routing_view_with_confidence
 from llm_switchboard.desk.text_rule import MAX_TEXT_BYTES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,7 +128,7 @@ class _Hub:
 
     def __init__(self, case: unittest.TestCase):
         self.clock = clock = Clock()
-        config = desk_config(make_home(case))
+        self.config = config = desk_config(make_home(case))
         self.state = s = HubState(LockStore(config.lock_file), token_store=TokenStore(config.token_file), now=clock, elapsed=clock,
                                   token_bytes=secrets.token_bytes)
         s.set_enrollment({SESSION_A: "pi"})
@@ -217,9 +222,41 @@ def _expired_ticket(h: _Hub) -> None:
     h.send(ticket)
 
 
+def _recovery_refusal(path):
+    def run(h: _Hub):
+        # The page talks to A, a temporary conversation on the kept launch B.
+        enroll_file(h.config, SESSION_A, SESSION_B)
+        files = offline_files(h.config)
+
+        def refresh():
+            view, conflicts, _, known = routing_view_with_confidence(*files)
+            h.state.set_enrollment(view, conflicts, owners_known=known)
+
+        def lose_ownership_read():
+            h.config.remote_enrolled_file.write_text("{")
+            refresh()
+
+        refresh()
+        h.generation = h.reregister(successor(SESSION_A, root=SESSION_B))
+        h.grant = h.acquire()["grant"]
+        if path == "send at handoff":
+            h.send(h.ticket(), between=lose_ownership_read)
+        elif path == "send":
+            ticket = h.ticket()
+            lose_ownership_read()
+            h.send(ticket)
+        else:
+            lose_ownership_read()
+            {"ticket": h.ticket, "grant": h.acquire, "beat": h.beat}[path]()
+    return run
+
+
 # (path, setup that ends in the refused call): each call a conversation
 # makes, refused by the hub's own state machine.
 HUB_REFUSALS = {
+    **{f"{path}, recovery ownership unreadable": (path, _recovery_refusal(path))
+       for path in ("ticket", "grant", "beat", "send")},
+    "send, recovery ownership unreadable at handoff": ("send", _recovery_refusal("send at handoff")),
     "ticket, no registration": ("ticket", lambda h: (h.state.drop_registration(1), h.ticket())),
     "ticket, two registrations": ("ticket", lambda h: (h.state.register(2, SESSION_A, _identity(200)), h.ticket())),
     "ticket, stale epoch": ("ticket", lambda h: h.ticket(epoch="0" * 32)),
@@ -315,6 +352,8 @@ OUT_OF_REACH = {
     Refusal.ENROLLMENT_FILES_UNREADABLE, Refusal.LOCKS_UNREADABLE, Refusal.HOST_ENROLLMENT_FULL,
     Refusal.USE_ENROLL_HOST, Refusal.CLEAR_STOPPED_NEEDS_CONFIRM, Refusal.CLEAR_STOPPED_PI_LOCK,
     Refusal.CLEAR_STOPPED_LINK_UP,
+    # Only a tablet unenroll compares the dependents the user confirmed.
+    Refusal.DEPENDENTS_CHANGED,
     # The operator-only rollback fence (hub_link_ops.py, link_fence.py).
     Refusal.FENCE_SIGNERS_UNREADABLE, Refusal.FENCE_SIGNERS_LISTED, Refusal.FENCE_LINK_LIVE, Refusal.FENCE_HANDOFF,
     Refusal.FENCE_LOCK_FILE, Refusal.FENCE_STORE_ERROR, Refusal.FENCE_MAC_LOCK,
@@ -378,6 +417,8 @@ class HubRefusalOnThePageTests(unittest.TestCase):
     def test_the_hub_gives_the_refusals_each_case_names(self):
         reasons = {c["name"]: c["reason"] for c in _refused(self, HUB_REFUSALS)}
         for name, reason in {
+            **{f"{path}, recovery ownership unreadable": Refusal.RECOVERY_OWNERS_UNKNOWN for path in PATHS},
+            "send, recovery ownership unreadable at handoff": Refusal.RECOVERY_OWNERS_UNKNOWN,
             "ticket, no registration": Refusal.NOT_REGISTERED, "ticket, two registrations": Refusal.AMBIGUOUS,
             "send, second registration at handoff": Refusal.TARGET_CHANGED_NOT_SENT,
             "send, registration gone at handoff": Refusal.REQUEST_NOT_PENDING,

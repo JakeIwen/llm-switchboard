@@ -37,11 +37,21 @@
 <section id="settings" class="panel" hidden>
   <h2>Enrollment</h2>
   <ul id="enroll-list" class="plain"></ul>
+  <div id="unenroll-confirm"></div>
+  <section id="pi-cleanup" hidden>
+    <h3>Disconnected Pi enrollments</h3>
+    <p id="pi-enrollment-count" class="note"></p>
+    <ul id="pi-cleanup-list" class="plain"></ul>
+  </section>
   <div id="session-list-area" hidden>
     <div class="row">
       <h3>Sessions you can enroll</h3>
       <button id="session-refresh" type="button" class="btn quiet" data-testid="session-refresh">Refresh</button>
     </div>
+    <section id="recoveries" hidden>
+      <h3>After /clear</h3>
+      <ul id="recovery-list" class="plain"></ul>
+    </section>
     <ul id="session-list" class="plain"></ul>
     <p id="session-list-empty" class="note" data-testid="session-list-empty" hidden></p>
     <p id="session-list-error" class="note" data-testid="session-list-error" role="status"></p>

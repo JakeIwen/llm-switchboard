@@ -87,6 +87,12 @@ class HubEnrollment:
         with self._policy_files(), self._policy_lock:
             removed = unenroll_edit(self.enrollment, self.host_enrollment, host, session_id)
             self.refresh_files()
+            if removed and host == HOST:
+                # Retire this generation before a concurrent re-enroll can restore the route.
+                # Pi socket shutdown does not wait on the channel's frame writer.
+                for r in self.state.registrations():
+                    if r.launch_id and session_id in r.busy_keys:
+                        self._drop_connection(r.conn_id, "unenrolled")
         if host != HOST:
             self.links.candidates.unenrolled(host, session_id)
             self.links.publish_candidates()
