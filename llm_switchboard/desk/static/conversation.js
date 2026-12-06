@@ -93,6 +93,7 @@
   var F = root.DeskConversationFetches || require("./conversation_fetches.js");
   var TM = root.DeskConversationTimers || require("./conversation_timers.js");
   var R = root.DeskConversationRecognition || require("./conversation_recognition.js");
+  var browserEnv = root.DeskConversationBrowser || require("./conversation_browser.js");
   var PHASE = L.PHASE, FX = L.FX, EV = L.EV, TIMER = L.TIMER, SAY = L.SAY;
   var REASON = L.REASON, CUE = L.CUE, LIMITS = L.LIMITS;
   var FETCH = F.FETCH, SPEC = F.SPEC;
@@ -784,19 +785,6 @@
       pageExit: function () { endIfActive(REASON.EXITED); },
       unresolved: function (call) { return L.unresolved(c, fetches.isSend(call)); },
       targetSelected: targetSelected
-    };
-  }
-
-  // Timer functions are wrapped: called as env.setTimeout, the browser's own
-  // would throw "Illegal invocation".
-  function browserEnv(win) {
-    return {
-      Recognition: win.SpeechRecognition || win.webkitSpeechRecognition, synth: win.speechSynthesis,
-      Utterance: win.SpeechSynthesisUtterance, AbortController: win.AbortController,
-      now: function () { return win.performance.now(); },
-      setTimeout: function (fn, ms) { return win.setTimeout(fn, ms); },
-      clearTimeout: function (handle) { win.clearTimeout(handle); },
-      wakeLock: (win.navigator && win.navigator.wakeLock) || null
     };
   }
 
