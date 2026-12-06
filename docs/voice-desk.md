@@ -1229,9 +1229,11 @@ first matching row:
 Page-wide Start blockers appear above the grid: no hub state, sends or voice
 off, lock-store failure, no recognizer or voice, a tapped send in progress,
 a conversation or unanswered earlier grant, or sound not yet clear. Activity
-never authorizes a send. A tap does what the tile said or nothing: its bound
+never authorizes a send. A tap does what the tile said or nothing: a
+press on a replaced control cannot activate its replacement. The tile’s
 action, target, generation, epoch and reply are rechecked against current
-state; a stale Play is never reinterpreted as Start. Play also needs a visible,
+state; a stale Play is never reinterpreted as Start. Keyboard activation
+uses the focused control and the same live checks. Play also needs a visible,
 paired, unretired page, a voice and no conversation or dictation holding it.
 
 The first snapshot after pairing or activation is history, not unheard.
@@ -1249,8 +1251,8 @@ speaking), SENDING, WAITING or ENDED, with the ordinary state sentence, draft,
 interim words, reply and end reason. **Send**, **Read back** and **Scratch**
 are enabled only while listening; **End** ends the conversation. Send is
 disabled for an empty draft or interim words and confirms only the draft
-shown on the control's render: a changed draft or interim at the tap is
-ignored, never queued for later. Tapped commands use the same admission,
+shown when the press began: a changed draft, interim or a different
+conversation cancels the press, never queues a send for later. Tapped commands use the same admission,
 recognizer and grant checks as spoken commands; late results from the aborted
 recognizer are ignored. A tap resets the three-minute idle limit, not the
 five-minute turn limit. It is still a `confirm: "voice"` send without review.

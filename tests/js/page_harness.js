@@ -33,7 +33,10 @@ class El {
     this.hidden = false; this.disabled = false; this.inert = false; this.value = ""; this.className = ""; this.own = "";
   }
   get firstChild() { return this.children[0] || null; }
-  insertBefore(kid, first) { this.children.splice(first ? this.children.indexOf(first) : this.children.length, 0, kid); }
+  insertBefore(kid, first) {
+    kid.parentElement = this;
+    this.children.splice(first ? this.children.indexOf(first) : this.children.length, 0, kid);
+  }
   get innerHTML() { return this.children.map((k) => k.markup()).join("") + escapeHtml(this.own); }
   markup() {
     const attrs = { ...this.attrs };
@@ -47,25 +50,30 @@ class El {
     const clone = new El(this.tagName, this.ownerDocument);
     Object.assign(clone, { attrs: { ...this.attrs }, className: this.className, hidden: this.hidden,
       disabled: this.disabled, own: this.own });
-    if (deep) clone.children = this.children.map((k) => k.cloneNode(true));
+    if (deep) this.children.forEach((k) => clone.appendChild(k.cloneNode(true)));
     return clone;
   }
   focus() { if (!this.disabled) this.ownerDocument.activeElement = this; }
   querySelectorAll(selector) { return this.all((k) => k.getAttribute(selector.slice(1, -1)) !== null); }
-  appendChild(kid) { this.children.push(kid); return kid; }
+  appendChild(kid) { this.insertBefore(kid, null); return kid; }
   removeChild(kid) {
     this.children.splice(this.children.indexOf(kid), 1);
+    kid.parentElement = null;
     const doc = this.ownerDocument;
     if (doc.activeElement === kid || kid.all((k) => k === doc.activeElement).length) doc.activeElement = null;
     return kid;
   }
-  set textContent(v) { this.own = String(v); this.children = []; }
+  set textContent(v) { this.own = String(v); while (this.firstChild) this.removeChild(this.firstChild); }
   get textContent() { return this.own + this.children.map((k) => k.textContent).join(""); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   removeAttribute(k) { delete this.attrs[k]; }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
-  dispatch(name) { (this.listeners[name] || []).forEach((fn) => fn({ preventDefault() {} })); }
+  dispatch(name, init = {}) {
+    const event = { target: this, detail: 0, preventDefault() {}, ...init };
+    this.ownerDocument.dispatchCapture(name, event);
+    (this.listeners[name] || []).forEach((fn) => fn(event));
+  }
   click() { if (!this.disabled) this.dispatch("click"); }
   all(pred) { return this.children.flatMap((k) => (pred(k) ? [k] : []).concat(k.all(pred))); }
 }
@@ -97,6 +105,7 @@ function page(opts) {
     querySelectorAll: (selector) => Object.values(byId).flatMap((el) =>
       (el.getAttribute(selector.slice(1, -1)) !== null ? [el] : []).concat(el.querySelectorAll(selector))),
     querySelector: () => ({ getAttribute: () => "build-1" }),
+    dispatchCapture: (name, event) => (docListeners[name] || []).forEach((fn) => fn(event)),
     addEventListener: (name, fn) => { (docListeners[name] = docListeners[name] || []).push(fn); }
   };
   // Like a browser, a disabled control can't take focus.
@@ -277,6 +286,9 @@ function page(opts) {
   // What the page has started so far: recognizers made, start() calls on
   // them, and utterances it submitted to speech synthesis.
   h.counts = () => ({ recs: h.recs.length, starts: h.recs.reduce((n, r) => n + r.starts, 0), said: h.said.length });
+  // Resolve the release target again: a browser can hit a replacement node.
+  h.touch = (node, type) => node.dispatch(type, { detail: type === "click" ? 1 : 0, button: 0,
+    pointerId: 2, pointerType: "touch" });
   h.state = () => h.$("conv-state").textContent;
   h.utt = () => h.said[h.said.length - 1];
   h.rec = () => h.recs[h.recs.length - 1];

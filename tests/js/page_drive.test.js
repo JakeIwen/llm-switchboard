@@ -39,6 +39,25 @@ for (const opts of [{ hash: "#drive" }, { stored: { "desk.view": "drive" } }]) {
   });
 }
 
+test("a gesture that began on one Drive tile cannot start its replacement", async () => {
+  const h = await paired(undefined, { hash: "#drive" });
+  h.touch(tile(h).firstChild, "pointerdown");
+  const replacement = snap({ targets: [target("s2")] });
+  await h.answer(POLL, 200, replacement);
+  h.touch(tile(h, "s2"), "pointerup");
+  h.touch(tile(h, "s2"), "click");
+  assert.equal(h.pending(PATH.STATE).length, 0);
+  h.touch(tile(h, "s2"), "pointerdown");
+  h.touch(tile(h, "s2"), "pointercancel");
+  h.touch(tile(h, "s2"), "click");
+  assert.equal(h.pending(PATH.STATE).length, 0);
+  h.touch(tile(h, "s2"), "pointerdown");
+  h.touch(tile(h, "s2"), "pointerup");
+  h.touch(tile(h, "s2"), "click");
+  await h.answer(PATH.STATE, 200, replacement);
+  assert.equal(h.pending(PATH.GRANT)[0].body.session_id, "s2");
+});
+
 test("Drive selection followed by Start uses the existing route, destination and modal", async () => {
   const s = snap({ targets: [target("s1"), target("s2")] });
   const h = await paired(s, { hash: "#drive" });
@@ -193,8 +212,10 @@ test("the overlay's actual Send control binds the draft shown at render", async 
   mic.hear("one");
   const first = command(h, L.COMMAND.SEND);
   assert.equal(first.disabled, false);
+  h.touch(first, "pointerdown");
   mic.hear("two");
-  first.click();
+  h.touch(command(h, L.COMMAND.SEND), "pointerup");
+  h.touch(command(h, L.COMMAND.SEND), "click");
   assert.equal(h.pending(PATH.TICKET).length, 0);
   assert.match(h.$("conv-draft").textContent, /one two/);
   command(h, L.COMMAND.SEND).click();
