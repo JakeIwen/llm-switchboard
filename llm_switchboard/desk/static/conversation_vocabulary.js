@@ -78,7 +78,7 @@
   var EV = Object.freeze({
     START: "start", SNAPSHOT_FETCHED: "snapshot_fetched", WAKE_OK: "wake_ok", GRANT_OK: "grant_ok",
     FAIL: "fail", END: "end", SNAPSHOT: "snapshot", TICK: "tick", BEAT_OK: "beat_ok",
-    RESULT: "result", REC_AUDIOSTART: "rec_audiostart", REC_END: "rec_end", REC_ERROR: "rec_error",
+    COMMAND: "command", RESULT: "result", REC_AUDIOSTART: "rec_audiostart", REC_END: "rec_end", REC_ERROR: "rec_error",
     REC_START_FAILED: "rec_start_failed", SAY_END: "say_end", SAY_FAILED: "say_failed",
     TIMEOUT: "timeout", TICKET_OK: "ticket_ok", TICKET_FAIL: "ticket_fail",
     SEND_OK: "send_ok", SEND_REFUSED: "send_refused", SEND_UNKNOWN: "send_unknown",

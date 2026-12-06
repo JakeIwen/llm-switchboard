@@ -19,8 +19,10 @@
 <header class="bar">
   <h1>Voice desk</h1>
   <span id="conn" class="conn" data-testid="conn" data-state="offline" role="status">Not connected</span>
+  <button id="drive-toggle" type="button" class="btn quiet" aria-describedby="drive-why" hidden>Drive</button>
   <button id="settings-toggle" type="button" class="btn quiet" aria-expanded="false" aria-controls="settings">Settings</button>
 </header>
+<p id="drive-why" class="note" role="status" hidden></p>
 
 <div id="banner-sends" class="banner warn" data-testid="banner-sends" hidden>Sends are off</div>
 <div id="banner-lock-store" class="banner bad" data-testid="banner-lock-store" hidden></div>
@@ -150,12 +152,22 @@
   </section>
   <p id="pick-note" class="note pick">Pick a target.</p>
 </main>
+<section id="drive" aria-labelledby="drive-title">
+  <h2 id="drive-title" tabindex="-1">Drive</h2>
+  <p id="drive-blocker" class="note" role="status" hidden></p>
+  <p id="drive-startup" class="note" hidden></p>
+  <p id="drive-wake" class="note" hidden></p>
+  <p id="drive-end" class="note" role="status" hidden></p>
+  <div id="drive-notices"></div>
+  <div id="drive-grid" class="drive-grid"></div>
+</section>
 </div>
 
 <section id="conv-overlay" class="conv-overlay" data-testid="conv-overlay" role="dialog" aria-modal="true" aria-labelledby="conv-dest" hidden>
   <p class="note">Conversation with</p>
   <h2 id="conv-dest"></h2>
   <span id="conv-activity" class="activity" hidden></span>
+  <p id="drive-phase" class="drive-phase" aria-hidden="true" hidden></p>
   <p id="conv-state" class="conv-state" data-testid="conv-state" role="status" aria-live="polite"></p>
   <p id="conv-commands" class="note conv-commands">Pause for the start tone before each thought. Say each command on its own: "send it", "read it back", "scratch that", "stop listening".</p>
   <div id="conv-draft-area" class="conv-draft-area">
@@ -167,7 +179,10 @@
     <h3>Reply</h3>
     <pre id="conv-reply" class="text conv-reply" data-testid="conv-reply"></pre>
   </div>
-  <button id="conv-end" type="button" class="btn conv-end" data-testid="conv-end">End conversation</button>
+  <div class="conv-actions">
+    <div id="drive-commands"></div>
+    <button id="conv-end" type="button" class="btn conv-end" data-testid="conv-end">End conversation</button>
+  </div>
 </section>
 
 <script src="/desk/text_rule.js"></script>
@@ -191,6 +206,9 @@
 <script src="/desk/hub_api.js"></script>
 <script src="/desk/page_session.js"></script>
 <script src="/desk/page_retire.js"></script>
+<script src="/desk/drive_logic.js"></script>
+<script src="/desk/drive_view.js"></script>
+<script src="/desk/drive.js"></script>
 <script src="/desk/app.js"></script>
 </body>
 </html>

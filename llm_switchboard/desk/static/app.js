@@ -41,6 +41,7 @@
   var linkView = null; // link_view.js: the Mac link's lines and host badges, created in wire()
   var enrollView = null; // enroll_view.js: enrollment, candidates and Enroll now, created in wire()
   var conv = null, convView = null; // conversation.js's controller and conversation_view.js, created in wire()
+  var drive = null, clearCalls = 0, clearUnknown = false;
   var audio = null; // page_audio.js: reply speech, Play and one-shot Dictate, created in wire()
 
   function $(id) { return document.getElementById(id); }
@@ -82,10 +83,15 @@
     // A 412 on a call of the current token: this load's activation was
     // replaced (a hub restart, a newer load). Decided and silenced first.
     if (status === 412 && opts.auth !== false && startedIn === pairing.session()) retirement.retire(opts);
-    try { conv.hubStatus(status, opts.call); } catch (e) { pageFault(e); }
-    if (status === 401 && opts.auth !== false && pairing.carries(sent)) {
+    var refused = status === 401 && opts.auth !== false;
+    if (refused && startedIn === pairing.session() && pairing.carries(sent)) return batch(function () {
+      var wasDriving = drive.showing();
+      drive.purge();
+      try { conv.hubStatus(status, opts.call); } catch (e) { pageFault(e); }
       dropToken("The hub no longer accepts this tablet.");
-    }
+      if (wasDriving) convView.hideSerial(conv.view().serial);
+    });
+    try { conv.hubStatus(status, opts.call, refused); } catch (e) { pageFault(e); }
   }
 
   // A 200 whose body never arrived, on any call: the conversation's one
@@ -192,6 +198,7 @@
     var text = pairing.storeText(r);
     $("banner-token-store").textContent = text || "";
     $("banner-token-store").hidden = !text;
+    if (text) drive.render();
   }
 
   // A 200 to a state request outside the poll's own path (the tap flow's
@@ -221,9 +228,9 @@
     batch(function () {
       runAll([
         function () { reconcile(next, startSeq); },
-        function () { audio.repliesArrived(next, selected); },
+        function () { audio.repliesArrived(next, selected, drive.showing()); },
         function () { conv.snapshot(next); },
-        function () { audio.pruneReplies(next.requests); }
+        function () { audio.pruneReplies(next.requests); drive.reconcile(next); }
       ]);
     });
   }
@@ -306,7 +313,7 @@
   function render() {
     if (held) return;
     runAll([renderTargets, renderDetail, function () { enrollView.render(state); }, function () { linkView.render(state); },
-      function () { convView.render(conv.view(), startBlocker(), state, activityFresh); }]);
+      function () { convView.render(conv.view(), startBlocker(), state, activityFresh); }, drive.render]);
   }
 
   // The controller's onChange and page_audio's changed: a fault in the
@@ -417,7 +424,7 @@
     }
     if (!composable && !t.lock && editing) noteNode.textContent = "This target is not available for sends.";
     renderReview();
-    renderReplies(t);
+    audio.renderReplies(t, state.requests);
   }
 
   // ---- Compose / review ---------------------------------------------------
@@ -425,12 +432,14 @@
   function setNote(text) { $("compose-note").textContent = text || ""; }
 
   function hideResult() {
+    clearUnknown = false;
     var r = $("send-result");
     r.hidden = true;
     r.textContent = "";
   }
 
-  function showResult(text, tone) {
+  function showResult(text, tone, unknownClear) {
+    clearUnknown = !!unknownClear;
     var r = $("send-result");
     r.hidden = false;
     r.textContent = text;
@@ -527,7 +536,7 @@
     var text = compose.text;
     if (Rule.checkText(text)) return;
     var seq = compose.seq;
-    var ticket = compose.ticket;
+    var ticket = compose.ticket, label = compose.dest.label, era = pairing.session();
     compose.phase = "sending";
     render();
     var ctl = new AbortController();
@@ -540,6 +549,7 @@
       var result = Logic.classifySend(r);
       if (result.outcome === "handed_off") tapHandedOff.push(result.request_id);
       if (result.outcome === "unknown") tapUnknown = true;
+      if (era === pairing.session()) drive.remember(result, label);
       if (seq !== compose.seq || compose.phase !== "sending") return render();
       settleSend(result);
     }
@@ -604,45 +614,23 @@
     audio.startDictation();
   }
 
-  // ---- Replies ------------------------------------------------------------
-
-  function renderReplies(t) {
-    var list = document.createElement("ul");
-    var mine = Logic.requestsFor(state.requests, t);
-    mine.reverse();
-    if (!mine.length) {
-      list.appendChild(el("li", { "class": "note", text: "No requests yet." }));
-    }
-    mine.forEach(function (rq) {
-      var li = el("li", { "data-testid": "request", "data-request": rq.request_id }, [
-        el("div", { "class": "reply-meta", text: describeState(rq) }),
-        el("div", { "class": "reply-text sent", text: rq.text })
-      ]);
-      if (rq.reply) {
-        li.appendChild(el("div", { "class": "reply-text", "data-testid": "reply-text", text: rq.reply.text }));
-        var play = el("button", { type: "button", "class": "btn quiet", "data-testid": "play",
-          "data-spoken": JSON.stringify(rq.reply.spoken), text: "Play" });
-        play.disabled = conv.holds();
-        play.addEventListener("click", function () { audio.speak(rq.reply.spoken); });
-        var row = el("div", { "class": "row" }, [play]);
-        if (!audio.voiceAvailable()) row.appendChild(el("span", { "class": "note", text: "No speech voice on this device" }));
-        li.appendChild(row);
-      }
-      list.appendChild(li);
-    });
-    Stable.replaceIfChanged($("replies"), list);
-  }
-
-  function describeState(rq) {
-    return Logic.describeRequestState(rq.state) + " - " + Logic.formatTime(rq.created);
-  }
-
   // ---- Conversation -------------------------------------------------------
 
-  function startBlocker() {
-    return window.DeskConversationLogic.startBlocker(state, selectedSessionId(), { recognizer: audio.speechInputAvailable(),
-      voice: audio.voiceAvailable(), tapSending: tapSendCalls.length > 0, canStart: conv.canStart(),
-      blocker: conv.blocker() });
+  function startChecks() {
+    return { recognizer: audio.speechInputAvailable(), voice: audio.voiceAvailable(),
+      tapSending: tapSendCalls.length > 0, canStart: conv.canStart(), blocker: conv.blocker() };
+  }
+
+  function startBlocker() { return window.DeskConversationLogic.startBlocker(state, selectedSessionId(), startChecks()); }
+
+  function drivePage() {
+    var ack = startup.driveState();
+    return { state: state, start: startChecks(), fresh: activityFresh(), paired: pairing.active(),
+      storeError: !$("banner-token-store").hidden, waiting: ack.waiting,
+      switches: { draft: !!$("draft").value, review: compose.phase === "review", dictating: audio.dictating(),
+        settings: !$("settings").hidden, confirmation: !!clearFrozen || enrollView.confirming(), sending: !!tapSendCalls.length,
+        clearing: !!clearCalls, acknowledging: ack.ack, clearUnknown: clearUnknown, ackUnknown: ack.unknown,
+        sound: !conv.soundClear() } };
   }
 
   // A started conversation owns the target: the tap flow's review, ticket and dictation go.
@@ -664,19 +652,21 @@
       render();
       return;
     }
-    var askedFor = selected;
+    var askedFor = selected, era = pairing.session();
     clearFrozen = null;
+    clearCalls++;
     render();
-    api("POST", "/desk/api/clear", { session_id: frozen.session_id, lock_id: frozen.lock_id }).then(function (r) {
-      if (askedFor !== selected) return;
-      if (r.status === 200) hideResult();
-      else showResult("Not cleared: " + errorText(r) + ".", "bad");
+    function settled(r) {
+      clearCalls--;
+      if (era === pairing.session() && askedFor === selected) {
+        if (!r) showResult("Clear result unknown: the hub could not be reached.", "warn", true);
+        else if (r.status === 200) hideResult();
+        else showResult("Not cleared: " + errorText(r) + ".", "bad");
+      }
       render();
-    }, function () {
-      if (askedFor !== selected) return;
-      showResult("Clear result unknown: the hub could not be reached.", "warn");
-      render();
-    });
+    }
+    api("POST", "/desk/api/clear", { session_id: frozen.session_id, lock_id: frozen.lock_id })
+      .then(settled, function () { settled(null); });
   }
 
   // ---- Retirement (page_retire.js) ---------------------------------------
@@ -691,6 +681,7 @@
   // Local silence only: the hub is told nothing and the stored token stays.
   // What was on screen stays, out of reach of taps.
   function retireLocally() {
+    drive.retire();
     activity.invalidate();
     batch(function () {
       conv.pageExit();
@@ -709,15 +700,19 @@
       selectedId: selectedSessionId, selection: function () { return selected; },
       visible: function () { return document.visibilityState === "visible"; },
       voiceAvailable: function () { return audio.voiceAvailable(); }, onChange: renderForController,
-      lateSound: function () { return audio.lateSound(); } } });
-    audio = window.DeskPageAudio.create({ win: window, $: $, conv: conv, note: setNote, changed: renderForController });
+      replySubmitted: function (id, host) { audio.submitted(id, host); }, lateSound: function () { return audio.lateSound(); } } });
+    audio = window.DeskPageAudio.create({ win: window, $: $, conv: conv, el: el, note: setNote, changed: renderForController });
     linkView = window.DeskLinkView.create(document);
     enrollView = window.DeskEnrollView.create({ doc: document, api: api, hostBadge: linkView.hostBadge,
       paired: function () { return pairing.active() && !retirement.retired(); },
       online: function () { return $("conn").getAttribute("data-state") === "online"; } });
-    convView = window.DeskConversationView.create(document, { start: startConversation, end: conv.endTap });
+    drive = window.DeskDrive.create(window, { conv: conv, audio: audio, el: el, hostBadge: linkView.hostBadge,
+      page: drivePage, start: function (key) { batch(function () { changeSelection(key); startConversation(); }); },
+      close: function () { convView.close(); } });
+    convView = window.DeskConversationView.create(document, { start: startConversation, end: conv.endTap, drive: drive,
+      command: function (cmd, draft, serial) { if (drive.showing() && conv.view().serial === serial) conv.command(cmd, draft); } });
     startup = window.DeskStartup.create({
-      api: api,
+      api: api, changed: drive.render,
       // The startup view lists the Pi's supervisor panes only.
       labelFor: function (id) { var t = findTarget({ host: Logic.PI, session_id: id }); return t ? t.label : null; }
     });
@@ -727,6 +722,7 @@
       enrollView.sessionsWanted();
       startStateLoop();
       startup.start();
+      drive.render();
     } });
     $("pair-new").addEventListener("click", function () { pairing.startPairing(); });
     $("boot-reload").addEventListener("click", function () { window.location.reload(); });
@@ -744,6 +740,7 @@
       $("settings").hidden = !open;
       $("settings-toggle").setAttribute("aria-expanded", String(open));
       enrollView.sessionsWanted();
+      drive.render();
     });
     $("draft").addEventListener("input", function () {
       resetAfterResult();

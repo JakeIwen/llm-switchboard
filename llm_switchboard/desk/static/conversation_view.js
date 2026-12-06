@@ -40,7 +40,7 @@
     });
     $("conv-end").addEventListener("click", function () {
       // Close hides an ended conversation's overlay; a new Start brings a new serial.
-      if (last && !last.v.active) closed = last.v.serial;
+      if (last && !last.v.active) { close(true); return; }
       taps.end();
       if (last) render(last.v, last.blocker, last.state, last.isFresh);
     });
@@ -56,7 +56,8 @@
 
       var shown = v.phase !== PHASE.OFF && v.serial !== closed;
       $("conv-overlay").hidden = !shown;
-      modal(shown);
+      modal(shown, v);
+      if (taps.drive) taps.drive.overlay(v, taps.command, shown && taps.drive.showing());
       // What came from the hub is written hidden or not, so what the
       // controller forgets (a dropped token) leaves the closed overlay too.
       $("conv-dest").textContent = v.label || "";
@@ -75,14 +76,14 @@
       state.setAttribute("data-phase", v.phase);
       $("conv-commands").hidden = ended;
       $("conv-draft-area").hidden = ended;
-      $("conv-end").textContent = ended ? END_LABEL.ended : END_LABEL.active;
+      $("conv-end").textContent = ended ? END_LABEL.ended : (taps.drive && taps.drive.showing() ? "End" : END_LABEL.active);
     }
 
     // The overlay is modal in fact: while it is up the page behind it is
     // inert, so the keyboard can't reach the controls it hides, and focus is
     // on End. On Close focus goes back to Start, or, when it can't take it
     // (Start is often disabled for the quiet period), to the session's heading.
-    function modal(shown) {
+    function modal(shown, v) {
       if (shown === open) return;
       open = shown;
       $("page").inert = shown;
@@ -92,19 +93,22 @@
       }
       var back = invoker;
       invoker = null;
+      if (taps.drive && taps.drive.showing() && v.dest) { taps.drive.focus(v.dest); return; }
       if (back && !back.disabled) back.focus();
       if (!back || doc.activeElement !== back) $("detail-title").focus();
     }
 
     // A retired page's warning sits behind the overlay, which closes as on
     // Close once the conversation has ended (app.js ends it first).
-    function close() {
+    function close(manual) {
       if (!last || last.v.active) return;
       closed = last.v.serial;
+      if (manual) taps.end();
       render(last.v, last.blocker, last.state, last.isFresh);
+      if (taps.drive) { taps.drive.closed(last.v); taps.drive.render(); }
     }
 
-    return { render: render, close: close };
+    return { render: render, close: close, hideSerial: function (serial) { closed = serial; } };
   }
 
   var exported = { create: create };

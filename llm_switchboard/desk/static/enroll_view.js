@@ -406,7 +406,8 @@
 
     $("enroll-form").addEventListener("submit", function (e) { e.preventDefault(); submitted(); });
     $("session-refresh").addEventListener("click", sessionsWanted);
-    return { render: render, reset: reset, sessionsWanted: sessionsWanted, cancelPiConfirmation: cancelPiConfirmation };
+    return { render: render, reset: reset, sessionsWanted: sessionsWanted, cancelPiConfirmation: cancelPiConfirmation,
+      confirming: function () { return !!(pending || piConfirmation); } };
   }
 
   root.DeskEnrollView = { create: create };

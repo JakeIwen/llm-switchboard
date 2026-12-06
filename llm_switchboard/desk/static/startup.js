@@ -34,13 +34,14 @@
 
   function create(opts) {
     var api = opts.api; // app.js's api(method, path, body) -> Promise<{status, data}>
+    var changed = opts.changed || function () {};
     var labelFor = opts.labelFor; // session id -> label or null
     var root = document.getElementById("startup");
     var list = document.getElementById("startup-list");
     var outcomeList = document.getElementById("startup-outcomes");
     var run = 0; // bumps on stop() so stale polls do nothing
     var timer = null;
-    var shownKey = null;
+    var shownKey = null, unknownShowing = false;
     var sessions = []; // the last listing
     var pending = {}; // session id -> true while its acknowledgement is in flight
     var outcomes = {}; // session id -> {text, tone, until}, kept across polls and the session leaving
@@ -81,6 +82,7 @@
       var key = JSON.stringify([sessions, pending, attempted, shown]);
       if (key === shownKey) return;
       shownKey = key;
+      unknownShowing = shown.some(function (o) { return o.unknown; });
       while (list.firstChild) list.removeChild(list.firstChild);
       while (outcomeList.firstChild) outcomeList.removeChild(outcomeList.firstChild);
       root.hidden = sessions.length === 0 && shown.length === 0;
@@ -108,6 +110,7 @@
       shown.forEach(function (o) {
         outcomeList.appendChild(el("li", { "class": "result", "data-tone": o.tone, "data-testid": "startup-outcome" }, o.text));
       });
+      changed();
     }
 
     // Drawn at once, never waiting on the next listing, which may not come
@@ -116,7 +119,7 @@
     function settle(s, outcome) {
       delete pending[s.session_id];
       if (outcome.typed) attempted[s.session_id] = s.digest;
-      outcomes[s.session_id] = { tone: outcome.tone, text: outcome.text };
+      outcomes[s.session_id] = { tone: outcome.tone, text: outcome.text, unknown: outcome.unknown };
       render();
       poll(false);
     }
@@ -126,11 +129,11 @@
       var label = labelFor(s.session_id) || s.session_id;
       pending[s.session_id] = true;
       delete outcomes[s.session_id];
-      render();
       var abort = typeof AbortController === "function" ? new AbortController() : null;
       var timeout = abort ? setTimeout(function () { abort.abort(); }, ACK_TIMEOUT_MS) : null;
       var call = abort ? { signal: abort.signal } : {};
       ackCalls.push(call);
+      render();
       // What the answer establishes is kept whatever happened since; only
       // the run it started in draws it.
       function answered(outcome) {
@@ -138,6 +141,7 @@
         ackCalls.splice(ackCalls.indexOf(call), 1);
         if (outcome.unknown) ackUnknown = true;
         if (myRun === run) settle(s, outcome);
+        else changed();
       }
       api("POST", "/desk/api/startup/ack", { session_id: s.session_id, digest: s.digest }, call).then(function (r) {
         var why = (r.data && r.data.error) || "HTTP " + r.status;
@@ -199,7 +203,10 @@
         while (list.firstChild) list.removeChild(list.firstChild);
         while (outcomeList.firstChild) outcomeList.removeChild(outcomeList.firstChild);
         root.hidden = true;
+        unknownShowing = false;
       },
+      driveState: function () { return { waiting: !!sessions.length, ack: !!ackCalls.length,
+        unknown: unknownShowing }; },
       refresh: function () { shownKey = null; },
       // A 412 retired the page: polling stops and the screen stays as it is.
       // The run goes on, so an acknowledgement that 412 answered still

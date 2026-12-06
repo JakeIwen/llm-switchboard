@@ -1,4 +1,11 @@
 :root {
+  --drive-label-size: 2rem;
+  --drive-gap: 1rem;
+  --drive-touch-size: 5.5rem;
+  --drive-surface: #202429;
+  --drive-ink: #f4f5f7;
+  --drive-edge: #919ca7;
+  --drive-note: #ffdd95;
   --bg: #f4f5f7;
   --surface: #ffffff;
   --text: #1b1f24;
@@ -147,3 +154,25 @@ textarea { resize: vertical; min-height: 7rem; }
 #session-list-area .row { justify-content: space-between; align-items: center; }
 #session-list .name { font-weight: 600; overflow-wrap: anywhere; }
 #session-list .folder { display: block; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+
+body:not([data-view="drive"]) :is(#drive, #drive-commands) { display: none; }
+body[data-view="drive"] :is(#desk, #settings, #startup, #settings-toggle) { display: none; }
+body[data-view="drive"], body[data-view="drive"] :is(.bar, .conv-overlay) { background: var(--drive-surface); color: var(--drive-ink); }
+body[data-view="drive"] :is(.conn, .badge.host, .btn.quiet, .conv-overlay > .note) { color: var(--drive-ink); }
+body[data-view="drive"] .conv-state[data-phase] { color: inherit; }
+body[data-view="drive"] #page { min-height: 100vh; display: flex; flex-direction: column; }
+#drive { flex: 1; padding: var(--drive-gap); }
+#drive .note, .drive-evidence { color: var(--drive-note); }
+.drive-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--drive-gap); }
+.drive-tile { display: flex; flex-direction: column; align-items: start; gap: .35rem; text-align: start;
+  padding: var(--drive-gap); min-height: var(--drive-touch-size); overflow-wrap: anywhere; color: var(--drive-ink);
+  background: var(--drive-surface); border: 2px solid var(--drive-edge); border-radius: var(--radius); font: inherit; }
+.drive-label, .drive-phase, body[data-view="drive"] .conv-draft { font-size: var(--drive-label-size); font-weight: 700; }
+.drive-notice, .drive-badges { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+body[data-view="drive"] #conv-interim { color: var(--drive-note); font-style: italic; }
+body[data-view="drive"] .conv-draft { background: transparent; }
+body[data-view="drive"] .conv-reply { background: var(--drive-surface); }
+body[data-view="drive"] .conv-draft:empty::before { color: var(--drive-ink); }
+body[data-view="drive"] :is(.conv-actions, #drive-commands) { display: flex; flex-wrap: wrap; gap: var(--drive-gap); }
+body[data-view="drive"] :is(.conv-actions .btn, .drive-notice .btn) { min-height: var(--drive-touch-size); width: auto; padding: var(--drive-gap); }
+@media (max-width: 34rem) { .drive-grid { grid-template-columns: minmax(0, 1fr); } }

@@ -197,10 +197,9 @@
   }
 
   // Keeps only ids still present in the current request history.
-  function pruneIds(idSet, requests) {
-    var live = {};
-    requests.forEach(function (rq) { live[rq.request_id] = true; });
-    Array.from(idSet).forEach(function (id) { if (!live[id]) idSet.delete(id); });
+  function pruneIds(idSet, requests, keyOf) {
+    var live = new Set(requests.map(keyOf || function (rq) { return rq.request_id; }));
+    idSet.forEach(function (_, id) { if (!live.has(id)) idSet.delete(id); });
   }
 
   var api = {

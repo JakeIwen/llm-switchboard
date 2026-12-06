@@ -170,7 +170,7 @@ OUTSTANDING_STATES = frozenset({RequestState.PENDING, RequestState.HANDED_OFF})
 
 class ConfirmMode(str, Enum):
     """How a send was confirmed: a tap on the reviewed text (the default), or a
-    spoken "send it" inside a conversation (desk/grants.py). The page mirrors
+    spoken "send it" or Send tap inside a conversation (desk/grants.py). The page mirrors
     these in static/conversation_logic.js."""
     TAP = "tap"
     VOICE = "voice"

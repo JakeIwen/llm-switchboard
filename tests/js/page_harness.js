@@ -91,7 +91,7 @@ function page(opts) {
   }
   const docListeners = {};
   const document = {
-    visibilityState: "visible", activeElement: null,
+    visibilityState: "visible", activeElement: null, body: new El("body"),
     getElementById: (id) => byId[id] || null,
     createElement: (tag) => new El(tag, document),
     querySelectorAll: (selector) => Object.values(byId).flatMap((el) =>
@@ -203,15 +203,17 @@ function page(opts) {
   h.releaseLock = async () => { lockHeld = false; const next = lockQueue.shift(); if (next) grant(next); await settle(); };
   const sha256 = (data) => Promise.resolve(new Uint8Array(nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest()).buffer);
   const navigator = { wakeLock: { request: () => {
-      const s = { released: 0, addEventListener() {}, release() { this.released++; return Promise.resolve(); } };
+      const listeners = {};
+      const s = { released: 0, addEventListener(name, fn) { (listeners[name] ||= []).push(fn); },
+        release() { this.released++; (listeners.release || []).forEach((fn) => fn()); return Promise.resolve(); } };
       h.sentinels.push(s);
-      return Promise.resolve(s);
+      return opts.wakeRequest ? opts.wakeRequest(s) : Promise.resolve(s);
     } } };
   if (!opts.noLocks) navigator.locks = locks;
   const win = {
     document, fetch, TextEncoder, AbortController, speechSynthesis: synth, SpeechSynthesisUtterance: Utterance,
     crypto: { getRandomValues: (a) => a, subtle: { digest: (alg, data) => sha256(data) } },
-    performance: { now: () => h.t }, navigator, location: { reload: () => { h.reloads++; } },
+    performance: { now: () => h.t }, navigator, location: { hash: opts.hash || "", reload: () => { h.reloads++; } },
     setTimeout: (fn, ms) => { const id = ++h.handle; h.timers.push({ id, at: h.t + (ms || 0), ms, fn }); return id; },
     clearTimeout: (id) => { h.timers = h.timers.filter((x) => x.id !== id); },
     addEventListener: (name, fn) => { (docListeners["window:" + name] = docListeners["window:" + name] || []).push(fn); }

@@ -266,6 +266,7 @@ class VoiceSendTest(GrantStateCase):
         self.assertEqual(content, "hello there" + DELIVERY_SUFFIX.format(request_id=request.request_id)
                          + VOICE_NOTICE)
         self.assertTrue(VOICE_NOTICE.strip().startswith("[voice desk:") and VOICE_NOTICE.endswith("]"))
+        self.assertIn("sent on a spoken or one-tap confirm without review", content)
 
     def test_a_voice_send_needs_the_gate_the_current_grant_for_its_target_and_short_text(self):
         grant = self.grant()

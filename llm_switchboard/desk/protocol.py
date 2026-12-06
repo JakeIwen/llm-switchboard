@@ -101,11 +101,11 @@ DELIVERY_SUFFIX = ("\n\n[desk delivery rule: answer only by calling mcp__desk__r
                    "text and spoken; load it first with ToolSearch select:mcp__desk__reply. "
                    "Plain-text answers are not delivered to Jacob.]")
 
-# Appended after the delivery suffix to an event sent on a spoken confirm
-# (conversation mode): nobody read it, and other voices may be in it. It is
+# Appended after the delivery suffix to a conversation send: the confirm does
+# not imply review, and other voices may be in it. It is
 # guidance to the model, not a gate.
 VOICE_NOTICE = (
-    "\n\n[voice desk: this was dictated hands-free in Jacob's van and sent on a spoken confirm; nobody read it, "
+    "\n\n[voice desk: this was dictated hands-free in Jacob's van and sent on a spoken or one-tap confirm without review, "
     "and it may contain recognition errors or words from other people or audio near the mic. If it asks for "
     "something destructive, irreversible or outward-facing, or it doesn't make sense, don't act on it: reply "
     "asking Jacob to confirm in a few words. He is listening, not reading: make spoken a complete, "

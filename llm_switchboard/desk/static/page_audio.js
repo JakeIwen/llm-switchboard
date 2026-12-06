@@ -8,16 +8,20 @@
   "use strict";
 
   var Logic = root.DeskLogic || require("./desk_logic.js");
+  var Stable = root.DeskStableDom || require("./stable_dom.js");
   var L = root.DeskConversationLogic || require("./conversation_logic.js");
+
+  var MAX_UNOBSERVED_CLAIMS = 256;
 
   // opts: {win: the page's window, $(id) -> element, conv: the controller,
   // note(text): the compose note, for dictation errors, changed(): dictation
   // started or ended, by any route, so the page re-renders the controls that
   // depend on it}.
   function create(opts) {
-    var win = opts.win, $ = opts.$, conv = opts.conv;
+    var win = opts.win, $ = opts.$, conv = opts.conv, el = opts.el;
     var recognition = null;
-    var spoken = new Set(); // request ids whose reply was spoken or marked spoken
+    var replies = new Map();
+    var claims = new Set(); // a reply submitted from a controller snapshot this poll has not seen
     var primed = false;     // the first state after pairing must not speak old replies
     var dictatedFrom = "";  // the draft as it was when the running dictation started
 
@@ -38,12 +42,13 @@
 
     // Tracked, so the page's own speech counts toward Start's quiet rule.
     function speak(text) {
-      if (!voiceAvailable() || !text || conv.holds()) return;
+      if (!voiceAvailable() || !text || conv.holds()) return false;
       conv.stopPageSpeech();
       var u = new win.SpeechSynthesisUtterance(text);
       u.lang = "en-US";
       conv.track(u);
       win.speechSynthesis.speak(u);
+      return true;
     }
 
     // Speaks a reply only when it newly arrives for the target on screen;
@@ -52,14 +57,27 @@
     // never voiced here: not after its conversation ended, and not when the
     // send's answer never reached the page. Play still speaks it.
     // selected: the target on screen, {host, session_id} (desk_logic.js, keyOf).
-    function repliesArrived(next, selected) {
+    function replyKey(rq) { return JSON.stringify([rq.host, rq.request_id]); }
+
+    function submitted(requestId, host) {
+      var key = replyKey({ host: host, request_id: requestId });
+      if (replies.has(key)) replies.set(key, false);
+      else {
+        claims.add(key);
+        // An unobserved claim can't outlive the bounded history the hub keeps.
+        if (claims.size > MAX_UNOBSERVED_CLAIMS) claims.delete(claims.values().next().value);
+      }
+    }
+
+    function repliesArrived(next, selected, drive) {
       next.requests.forEach(function (rq) {
-        if (!rq.reply || spoken.has(rq.request_id)) return;
-        spoken.add(rq.request_id);
-        if (rq.confirm === L.CONFIRM.VOICE) return;
-        if (primed && Logic.sameTarget(rq, selected) && win.document.visibilityState === "visible") {
-          speak(rq.reply.spoken);
-        }
+        var key = replyKey(rq);
+        if (!rq.reply || replies.has(key)) return;
+        var claimed = claims.delete(key);
+        var unheard = primed && !claimed;
+        replies.set(key, unheard);
+        if (!drive && unheard && rq.confirm !== L.CONFIRM.VOICE && Logic.sameTarget(rq, selected) &&
+            win.document.visibilityState === "visible" && speak(rq.reply.spoken)) submitted(rq.request_id, rq.host);
       });
       primed = true;
     }
@@ -67,10 +85,42 @@
     // A new pairing: nothing already listed is spoken.
     function forgetReplies() {
       primed = false;
-      spoken.clear();
+      replies.clear();
+      claims.clear();
     }
 
-    function pruneReplies(requests) { Logic.pruneIds(spoken, requests); }
+    function pruneReplies(requests) { Logic.pruneIds(replies, requests, replyKey); }
+
+    function renderReplies(t, requests) {
+      var list = win.document.createElement("ul");
+      var mine = Logic.requestsFor(requests, t);
+      mine.reverse();
+      if (!mine.length) {
+        list.appendChild(el("li", { "class": "note", text: "No requests yet." }));
+      }
+      mine.forEach(function (rq) {
+        var li = el("li", { "data-testid": "request", "data-request": rq.request_id }, [
+          el("div", { "class": "reply-meta", text: describeState(rq) }),
+          el("div", { "class": "reply-text sent", text: rq.text })
+        ]);
+        if (rq.reply) {
+          li.appendChild(el("div", { "class": "reply-text", "data-testid": "reply-text", text: rq.reply.text }));
+          var play = el("button", { type: "button", "class": "btn quiet", "data-testid": "play",
+            "data-spoken": JSON.stringify(rq.reply.spoken), text: "Play" });
+          play.disabled = conv.holds();
+          play.addEventListener("click", function () { if (speak(rq.reply.spoken)) submitted(rq.request_id, rq.host); });
+          var row = el("div", { "class": "row" }, [play]);
+          if (!voiceAvailable()) row.appendChild(el("span", { "class": "note", text: "No speech voice on this device" }));
+          li.appendChild(row);
+        }
+        list.appendChild(li);
+      });
+      Stable.replaceIfChanged($("replies"), list);
+    }
+
+    function describeState(rq) {
+      return Logic.describeRequestState(rq.state) + " - " + Logic.formatTime(rq.created);
+    }
 
     function dictating() { return !!recognition; }
 
@@ -167,7 +217,7 @@
       voiceAvailable: voiceAvailable, speechInputAvailable: speechInputAvailable, stopSpeaking: stopSpeaking,
       speak: speak, repliesArrived: repliesArrived, forgetReplies: forgetReplies, pruneReplies: pruneReplies,
       dictating: dictating, dictateBlocker: dictateBlocker, startDictation: startDictation, stopDictation: stopDictation,
-      lateSound: lateSound
+      renderReplies: renderReplies, lateSound: lateSound, submitted: submitted, unheard: function (rq) { return replies.get(replyKey(rq)) === true; }
     };
   }
 

@@ -170,7 +170,7 @@
     var RUN = {};
     RUN[FX.LISTEN] = mic.start;
     RUN[FX.STOP_LISTEN] = mic.stop;
-    RUN[FX.SAY] = function (fx) { speak(fx.text, fx.kind); };
+    RUN[FX.SAY] = function (fx) { speak(fx.text, fx.kind, fx.requestId); };
     RUN[FX.INTERIM] = function (fx) { interim = fx.text; };
     RUN[FX.TIMER] = function (fx) { setTimer(fx.name, fx.ms); };
     RUN[FX.CLEAR_TIMER] = function (fx) { clearTimer(fx.name); };
@@ -234,9 +234,9 @@
     // (statusArrived); then a status that silences is applied before any
     // other overdue timer (heard). A 200's status line establishes nothing:
     // its body is what is used, or lost (bodyLost).
-    function hubStatus(status, call) {
+    function hubStatus(status, call, earlier401) {
       fetches.statusArrived(call);
-      if (status !== 200) clock.heard(true, function () { gate(status, call); });
+      if (!earlier401 && status !== 200) clock.heard(true, function () { gate(status, call); });
     }
 
     function gate(status, call) {
@@ -561,7 +561,7 @@
       return true;
     }
 
-    function speak(text, kind) {
+    function speak(text, kind, requestId) {
       cutSpeech();
       var u = new env.Utterance(text);
       u.lang = "en-US";
@@ -589,6 +589,7 @@
       setTimer(TIMER.SPEECH, estimate * L.SPEECH_DEADLINE_FACTOR);
       try {
         env.synth.speak(u);
+        if (requestId && deps.replySubmitted) deps.replySubmitted(requestId, c.dest.host);
       } catch (e) {
         if (mine()) u.onerror({ error: "speak failed" });
       }
@@ -759,13 +760,18 @@
         phase: c.phase, active: active(), serial: c.serial, dest: c.dest, label: c.label, draft: c.draft,
         interim: interim,
         reason: c.reason, speaking: !!utt, canStart: canStart(), soundClear: soundClear(),
-        reply: L.currentReply(c)
+        reply: L.currentReply(c), ownUnresolved: L.ownUnresolved(c)
       };
     }
 
     return {
       start: start, canStart: canStart, blocker: blocker, snapshot: snapshot, track: track, view: view, holds: holds,
       soundClear: soundClear, stopPageSpeech: stopPageSpeech, hubStatus: hubStatus, bodyLost: bodyLost,
+      pageSounding: function () { return sound.sounding() > 0; },
+      command: function (cmd, draft) {
+        if (c.phase !== PHASE.LISTENING || (cmd === L.COMMAND.SEND && (interim || draft !== c.draft))) return notify();
+        clock.heard(false, function () { dispatch({ type: EV.COMMAND, command: cmd }); });
+      },
       endTap: function () { endIfActive(REASON.END_TAPPED); },
       hidden: function () { endIfActive(REASON.HIDDEN); },
       unpaired: function () {

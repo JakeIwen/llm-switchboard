@@ -231,9 +231,17 @@
     if (snap.sends_enabled !== true) return BLOCKER.SENDS_OFF;
     if (snap.voice_confirm_enabled !== true) return BLOCKER.VOICE_OFF;
     if (snap.lock_store_error) return BLOCKER.LOCK_STORE;
-    var t = findTarget(snap, targetId);
+    return targetStartBlocker(snap, targetId) || deviceStartBlocker(page);
+  }
+
+  function targetStartBlocker(snap, targetId, target) {
+    var t = target || findTarget(snap, targetId);
     if (!t || t.enrolled !== true || !USABLE[t.registration]) return BLOCKER.UNAVAILABLE;
-    if (t.lock || t.blocked_by_session_id || requestsFor(snap, targetId).some(function (rq) { return OUTSTANDING[rq.state]; })) return BLOCKER.BUSY;
+    if (t.lock || t.blocked_by_session_id || requestsFor(snap, targetId).some(function (rq) { return (!target || rq.host === t.host) && OUTSTANDING[rq.state]; })) return BLOCKER.BUSY;
+    return null;
+  }
+
+  function deviceStartBlocker(page) {
     if (!page.recognizer) return BLOCKER.NO_RECOGNIZER;
     if (!page.voice) return BLOCKER.NO_VOICE;
     if (page.tapSending) return BLOCKER.TAP_SEND;
@@ -322,7 +330,7 @@
     c.phase = PHASE.SPEAKING;
     c.pendingReply = null;
     var text = typeof reply.spoken === "string" && reply.spoken.trim() ? reply.spoken : CUE.NO_SPOKEN;
-    fx.push(clearTimer(TIMER.ACK), clearTimer(TIMER.REPLY), { fx: FX.SAY, text: text, kind: SAY.REPLY });
+    fx.push(clearTimer(TIMER.ACK), clearTimer(TIMER.REPLY), { fx: FX.SAY, text: text, kind: SAY.REPLY, requestId: c.current });
   }
 
   // Waiting follows the exact request id the POST returned.
@@ -455,15 +463,15 @@
     toListening(c, ev, fx, true);
   }
 
-  function onResult(c, fx, ev) {
+  function onInput(c, fx, ev) {
     if (c.phase !== PHASE.LISTENING) return;
-    if (!ev.final) { fx.push({ fx: FX.INTERIM, text: String(ev.text || "") }); return; }
+    if (ev.type === EV.RESULT && !ev.final) { fx.push({ fx: FX.INTERIM, text: String(ev.text || "") }); return; }
     var why = admissionProblem(c, ev);
     if (why) return finish(c, fx, why);
     c.quickEnds = 0;
     c.idleAt = ev.now + LIMITS.IDLE_MS;
     fx.push({ fx: FX.INTERIM, text: "" }, timer(TIMER.IDLE, LIMITS.IDLE_MS));
-    var cmd = command(ev.text);
+    var cmd = ev.type === EV.COMMAND ? ev.command : command(ev.text);
     if (cmd === COMMAND.SEND) return onSendCommand(c, fx);
     if (cmd === COMMAND.SCRATCH) {
       c.draft = "";
@@ -601,7 +609,7 @@
   HANDLERS[EV.SNAPSHOT] = onSnapshot;
   HANDLERS[EV.TICK] = onTick;
   HANDLERS[EV.BEAT_OK] = onBeatOk;
-  HANDLERS[EV.RESULT] = onResult;
+  HANDLERS[EV.COMMAND] = HANDLERS[EV.RESULT] = onInput;
   HANDLERS[EV.REC_AUDIOSTART] = onRecAudiostart;
   HANDLERS[EV.REC_END] = onRecEnd;
   HANDLERS[EV.REC_ERROR] = onRecError;
@@ -685,7 +693,7 @@
       compose(c);
     }
     c.deliveryWords = false;
-    if (deliveryOf(ev) === DELIVERY.HANDED_OFF) c.handedOff[ev.request_id] = true;
+    if (deliveryOf(ev) === DELIVERY.HANDED_OFF) c.own[ev.request_id] = c.handedOff[ev.request_id] = true;
     settleDelivery(c, deliveryOf(ev), ev.reason);
   }
 
@@ -740,6 +748,7 @@
       return { c: seen, fx: [] };
     }
     var handler = HANDLERS[ev.type];
+    if (ev.type === EV.COMMAND && prev.phase !== PHASE.LISTENING) return { c: prev, fx: [] };
     if (!active(prev) && lateEvent(prev, ev)) {
       var ended = copy(prev);
       settleLate(ended, ev);
@@ -787,7 +796,9 @@
     BLOCKER: BLOCKER, SPEECH_DEADLINE_FACTOR: SPEECH_DEADLINE_FACTOR, SPOKEN_ENDS: SPOKEN_ENDS,
     GRANT_ID: GRANT_ID, DELIVERY: DELIVERY, targetProblem: targetProblem, awaitsSend: awaitsSend,
     initial: initial, reduce: reduce, active: active, fresh: fresh, renew: renew, withDetail: withDetail,
-    startBlocker: startBlocker, currentReply: currentReply, forget: forget, unresolved: unresolved,
+    ownUnresolved: function (c) { return sendUnsettled(c, false) || Object.keys(c.own).some(function (id) { return c.handedOff[id]; }); },
+    startBlocker: startBlocker, targetStartBlocker: targetStartBlocker, deviceStartBlocker: deviceStartBlocker,
+    outstanding: function (rq) { return !!OUTSTANDING[rq.state]; }, currentReply: currentReply, forget: forget, unresolved: unresolved,
     command: command, appendDraft: appendDraft, draftProblem: draftProblem, estimateMs: estimateMs
   };
   root.DeskConversationLogic = api;
