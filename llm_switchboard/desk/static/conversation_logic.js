@@ -580,7 +580,7 @@
   // arrives, settles the cause to what it would have shown (settleLate).
   HANDLERS[EV.HUB_STATUS] = function (c, fx, ev) {
     var before = ev.own && ev.status !== 401 ? copy(c) : null;
-    if (ev.status === 401) finish(c, fx, REASON.UNPAIRED);
+    if (ev.status === 401 && !ev.earlier401) finish(c, fx, REASON.UNPAIRED);
     else finish(c, fx, REASON.CALL_FAILED, "HTTP " + ev.status);
     c.replay = before;
     settleLate(c, ev);

@@ -824,7 +824,8 @@ Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
 - **What the page does with each status.**
   - 401 on any call: the token is dropped only when it is the token that
     call carried, so a late 401 to a call made under an earlier pairing
-    leaves the replacement alone. The stored copy is removed only while it
+    leaves the replacement alone but still ends a running conversation
+    silently. The stored copy is removed only while it
     is still the token that was refused, and the same document pairs again
     and activates the new token (in memory-only mode too).
   - 403 on `activate`: "This page is out of date." with Reload; no retry,
@@ -1269,8 +1270,11 @@ Drive holds its own screen wake lock while visible and showing, reacquiring
 on visibility changes. Failure shows "Screen wake lock unavailable." but
 blocks nothing. The conversation has its own wake lock and still ends if it
 loses that lock. A current pairing's 401 purges Drive tiles, labels, reply
-states and last-end line and cancels speech before returning to pairing; a late
-401 from an earlier pairing cannot purge the current one. A 412 makes the grid
+states, notices and last-end line and cancels speech before returning to
+pairing; the conversation overlay retains the end reason and any delivery
+status, not its private text. A late 401 from an earlier pairing cannot
+purge the current one, but it still ends a running conversation silently.
+A 412 makes the grid
 inert and cancels speech, retaining the snapshot and the accessible Reload
 warning when work is unresolved (The page's pairing).
 
@@ -1380,10 +1384,12 @@ is modal: focus moves to its End control, and the page behind it is inert
 (not reachable by keyboard) until the overlay closes. In Desk, Close returns
 focus to Start, or to the session's heading while Start is disabled. In Drive,
 ordinary ends can close automatically (Drive view). When the token goes (a
-401, which is what a revoke becomes), the overlay keeps only the end reason: the reply,
-the draft and the session's label are dropped with the snapshot they came
-from, also from an overlay already closed, and the page behind keeps
-nothing the hub sent. A 412 retirement ends the conversation as a page exit
+401, which is what a revoke becomes), the overlay keeps the end reason and
+any delivery status. If a voice send is outstanding, it shows that delivery
+is unknown and updates if the send's answer establishes what happened. The
+reply, draft and session's label are dropped with the snapshot they came
+from, also from an overlay already closed. Close dismisses the overlay and
+reveals pairing. A 412 retirement ends the conversation as a page exit
 and keeps the token, the snapshot and the label; on a 412 that shows the
 warning the overlay is closed, and the page returns paired after its
 reload.
@@ -1577,7 +1583,7 @@ grant release, the ticket and the send), the poll, the tap flow's
 ticket, send and refresh, the startup listing and acknowledgement, a lock
 clear, enroll and unenroll, and pairing. It hears it whether or not the
 call's caller still wants the answer: abandoned, superseded or made for
-an earlier conversation. Only a 200 can be a call's success. Any other
+an earlier conversation or pairing. Only a 200 can be a call's success. Any other
 status cuts a closing cue that is playing (sound uncertain) and releases
 its grant, with nothing spoken in its place, and ends a running
 conversation, in any phase, silently and at once: the recognizer stopped,

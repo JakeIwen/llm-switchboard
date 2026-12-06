@@ -108,7 +108,7 @@
       if (taps.drive) { taps.drive.closed(last.v); taps.drive.render(); }
     }
 
-    return { render: render, close: close, hideSerial: function (serial) { closed = serial; } };
+    return { render: render, close: close };
   }
 
   var exported = { create: create };

@@ -237,17 +237,17 @@
     // its body is what is used, or lost (bodyLost).
     function hubStatus(status, call, earlier401) {
       fetches.statusArrived(call);
-      if (!earlier401 && status !== 200) clock.heard(true, function () { gate(status, call); });
+      if (status !== 200) clock.heard(true, function () { gate(status, call, earlier401); });
     }
 
-    function gate(status, call) {
+    function gate(status, call, earlier401) {
       stopClosing();
       fetches.failed(call);
       var kind = fetches.kindOf(call);
       var send = kind === FETCH.SEND || fetches.isLateSend(call);
       var ending = active();
       if (ending && kind) fetches.lateCause(call);
-      if (ending || send) dispatch({ type: EV.HUB_STATUS, status: status, own: ending && !!kind, send: send });
+      if (ending || send) dispatch({ type: EV.HUB_STATUS, status: status, earlier401: earlier401, own: ending && !!kind, send: send });
       if (straggler && straggler.id === call) forgetStraggler(call);
     }
 

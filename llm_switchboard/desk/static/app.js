@@ -85,11 +85,9 @@
     if (status === 412 && opts.auth !== false && startedIn === pairing.session()) retirement.retire(opts);
     var refused = status === 401 && opts.auth !== false;
     if (refused && startedIn === pairing.session() && pairing.carries(sent)) return batch(function () {
-      var wasDriving = drive.showing();
       drive.purge();
       try { conv.hubStatus(status, opts.call); } catch (e) { pageFault(e); }
       dropToken("The hub no longer accepts this tablet.");
-      if (wasDriving) convView.hideSerial(conv.view().serial);
     });
     try { conv.hubStatus(status, opts.call, refused); } catch (e) { pageFault(e); }
   }

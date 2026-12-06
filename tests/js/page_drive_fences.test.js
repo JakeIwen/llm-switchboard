@@ -171,16 +171,35 @@ test("Drive keeps Close after an open send's late hand-off updates the end reaso
   await keepsOverlay(h, REASON.END_TAPPED + "; " + REASON.HANDED_OFF);
 });
 
-test("current unpairing purges the Drive overlay instead of retaining a conversation", async () => {
+test("current unpairing purges private overlay text but keeps the silent end", async () => {
   const h = await listening(await paired(undefined, DRIVE));
   await h.answer(STARTUP, 401, { error: "unauthorized" });
-  assert.equal(overlay(h).hidden, true);
+  assert.equal(overlay(h).hidden, false);
+  assert.equal(h.state(), ended(REASON.UNPAIRED));
   assert.equal(h.$("conv-dest").textContent, "");
   assert.equal(h.$("drive-grid").textContent, "");
   assert.equal(h.$("drive-end").textContent, "");
 });
 
-test("the current pairing and its listening mic survive an earlier pairing's 401", async () => {
+test("token loss shows the outstanding voice send's late delivery without exposing its text", async () => {
+  const h = await listening(await paired(undefined, DRIVE));
+  await voiceSend(h, "private draft");
+  await h.answer(STARTUP, 401, { error: "unauthorized" });
+  assert.equal(overlay(h).hidden, false);
+  assert.match(h.state(), /delivery is unknown/);
+  for (const id of ["conv-dest", "conv-draft", "conv-interim", "conv-reply", "drive-grid", "drive-notices"]) {
+    assert.equal(h.$(id).textContent, "", id);
+  }
+  await h.answer(PATH.SEND, 200, { request_id: "r", state: "handed_off" });
+  assert.equal(h.state(), ended(REASON.UNPAIRED + "; " + REASON.HANDED_OFF));
+  assert.equal(overlay(h).hidden, false);
+  assert.equal(h.said.length, 0);
+  h.$("conv-end").click();
+  assert.equal(overlay(h).hidden, true);
+  assert.equal(h.$("pairing").hidden, false);
+});
+
+test("an earlier pairing's 401 keeps the replacement pairing but silences its mic", async () => {
   const h = await paired(undefined, DRIVE);
   const oldPoll = await repaired(h);
   await listening(h);
@@ -192,12 +211,12 @@ test("the current pairing and its listening mic survive an earlier pairing's 401
   assert.equal(h.document.body.getAttribute("data-view"), "drive");
   assert.equal(h.$("pairing").hidden, true);
   assert.equal(h.$("conv-dest").textContent, "label s1");
-  assert.equal(h.state(), "Listening.");
-  assert.equal(h.$("conv-draft").textContent, "draft before");
+  assert.equal(h.state(), ended(L.withDetail(REASON.CALL_FAILED, "HTTP 401")));
+  assert.equal(h.$("conv-draft").textContent, "");
   assert.deepEqual(h.counts(), counts);
-  assert.equal(mic.aborts, 0);
+  assert.equal(mic.aborts, 1);
   mic.hear("draft after");
-  assert.equal(h.$("conv-draft").textContent, "draft before draft after");
+  assert.equal(h.$("conv-draft").textContent, "");
   assert.equal(h.all(PATH.SEND).length, 0);
 });
 
