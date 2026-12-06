@@ -186,7 +186,12 @@ body[data-view="drive"] #page { height: 100vh; display: flex; flex-direction: co
 .drive-tile:disabled .drive-evidence { color: var(--drive-note); }
 body[data-view="drive"] .drive-phase { font-size: 3rem; margin: 0; }
 body[data-view="drive"] :is(.conv-draft-area, .conv-reply-area) { min-height: min-content; }
-body[data-view="drive"] :is(.conv-draft, .conv-reply) { line-height: 1.4; min-height: 1.4em; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* The text contributes only one line plus padding to its area's minimum.
+   A long draft or reply scrolls in the text box, not past the controls. */
+body[data-view="drive"] :is(.conv-draft, .conv-reply) {
+  contain: size; box-sizing: content-box; line-height: 1.4; min-height: 1.4em;
+  overflow-wrap: anywhere; white-space: pre-wrap;
+}
 body[data-view="drive"] .conv-overlay .interim { max-height: 20vh; overflow-y: auto; overflow-wrap: anywhere; }
 body[data-view="drive"] .conv-actions { flex-wrap: nowrap; }
 body[data-view="drive"] #drive-commands { flex: 3; flex-wrap: nowrap; }

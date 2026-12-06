@@ -1257,9 +1257,12 @@ interim words, reply and end reason. **Send**, **Read back** and **Scratch**
 are enabled only while listening; **End** ends the conversation. Send is
 disabled for an empty draft or interim words and confirms only the draft
 shown when the press began: a changed draft, interim or a different
-conversation cancels the press, never queues a send for later. The overlay
-scrolls on short screens without hiding the entire draft. Tapped commands use the same admission,
-recognizer and grant checks as spoken commands; late results from the aborted
+conversation cancels the press, never queues a send for later. Long drafts
+and replies scroll within their text boxes so End and the command row stay
+in reach. When the controls and the minimum text areas cannot fit, the
+overlay scrolls and still shows at least one readable draft line. Tapped
+commands use the same admission, recognizer and grant checks as spoken
+commands; late results from the aborted
 recognizer are ignored. A tap resets the three-minute idle limit, not the
 five-minute turn limit. It is still a `confirm: "voice"` send without review.
 
