@@ -192,6 +192,7 @@ body[data-view="drive"] .conv-overlay .interim { max-height: 20vh; overflow-y: a
 body[data-view="drive"] .conv-actions { flex-wrap: nowrap; }
 body[data-view="drive"] #drive-commands { flex: 3; flex-wrap: nowrap; }
 body[data-view="drive"] #drive-commands .btn, body[data-view="drive"] .conv-actions > .btn { flex: 1; min-width: 0; min-height: var(--drive-command-size); }
+body[data-view="drive"] #drive-commands .btn { font-size: var(--drive-status-size); font-weight: 700; }
 @media (max-width: 50rem) { body[data-view="drive"] .conv-actions, body[data-view="drive"] #drive-commands { flex-wrap: wrap; } body[data-view="drive"] #drive-commands { flex: 1 1 100%; } }
 .drive-notice, .drive-badges { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 body[data-view="drive"] #conv-interim { color: var(--drive-note); font-style: italic; }
