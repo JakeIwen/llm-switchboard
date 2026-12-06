@@ -426,10 +426,10 @@ the key shares that status.
 Unauthenticated:
 - `GET /desk`, `/desk/app.js`, `/desk/app.css`, `/desk/text_rule.js`,
   `/desk/desk_logic.js`, `/desk/conversation_vocabulary.js`,
-  `/desk/conversation_logic.js`, `/desk/sound_tracker.js`,
+  `/desk/conversation_admission.js`, `/desk/conversation_logic.js`, `/desk/sound_tracker.js`,
   `/desk/conversation_answers.js`, `/desk/conversation_timers.js`,
   `/desk/conversation_fetches.js`, `/desk/conversation_recognition.js`,
-  `/desk/conversation.js`, `/desk/conversation_view.js`,
+  `/desk/conversation_browser.js`, `/desk/conversation.js`, `/desk/conversation_view.js`,
   `/desk/page_audio.js`, `/desk/startup.js`, `/desk/hub_api.js`,
   `/desk/drive_logic.js`, `/desk/drive_view.js`, `/desk/drive.js`,
   `/desk/desk_hosts.js`, `/desk/link_view.js`, `/desk/enroll_view.js`,
