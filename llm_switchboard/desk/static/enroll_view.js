@@ -58,18 +58,22 @@
       o.api("POST", req.path, req.body).then(said, function () { said(null); });
     }
 
+    function macConfirmation(value) {
+      pending = value;
+      render(state);
+      o.changed();
+    }
+
     // An enroll: the Pi's at once, a Mac's after its confirmation.
     function enroll(host, sessionId, label, from) {
       if (!Hosts.isMac(host)) return edit("enroll", host, sessionId, "settings-note");
-      pending = { host: host, session_id: sessionId, label: label || sessionId, from: from };
-      render(state);
+      macConfirmation({ host: host, session_id: sessionId, label: label || sessionId, from: from });
     }
 
     function confirmed() {
       var p = pending;
-      pending = null;
+      macConfirmation(null);
       if (p) edit("enroll", p.host, p.session_id, p.from === "candidate" ? "candidates-note" : "settings-note");
-      render(state);
     }
 
     function confirmBox() {
@@ -79,7 +83,7 @@
           pending.session_id + ")" }),
         el("div", { "class": "row" }, [
           button("enroll-now-yes", Hosts.ENROLL_NOW, confirmed, "btn warnbtn"),
-          button("enroll-now-no", "Cancel", function () { pending = null; render(state); }, "btn quiet")
+          button("enroll-now-no", "Cancel", function () { macConfirmation(null); }, "btn quiet")
         ])
       ]);
     }

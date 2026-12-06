@@ -405,3 +405,16 @@ test("Drive returns its wake lock while hidden and requests its own sentinel on 
   assert.equal(h.sentinels[1].released, 0);
   assert.equal(h.recs.length, 0);
 });
+
+test("opening and cancelling a Mac candidate confirmation updates the Drive switch", async () => {
+  const h = await paired(snap({ candidates: [{ host: "mac", session_id: "m1", label: "Mac session" }] }));
+  const candidateButton = () => h.$("candidate-list").all((node) => node.getAttribute("data-testid") === "enroll-now")[0];
+  const cancel = () => h.$("candidate-list").all((node) => node.getAttribute("data-testid") === "enroll-now-no")[0];
+  assert.equal(toggle(h).disabled, false);
+  candidateButton().click();
+  assert.equal(toggle(h).disabled, true);
+  assert.match(h.$("drive-why").textContent, /finish or cancel the confirmation/);
+  cancel().click();
+  assert.equal(toggle(h).disabled, false);
+  assert.equal(h.$("drive-why").hidden, true);
+});

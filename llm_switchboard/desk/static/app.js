@@ -706,6 +706,7 @@
     audio = window.DeskPageAudio.create({ win: window, $: $, conv: conv, el: el, note: setNote, changed: renderForController });
     linkView = window.DeskLinkView.create(document);
     enrollView = window.DeskEnrollView.create({ doc: document, api: api, hostBadge: linkView.hostBadge,
+      changed: function () { drive.render(); },
       paired: function () { return pairing.active() && !retirement.retired(); },
       online: function () { return $("conn").getAttribute("data-state") === "online"; } });
     drive = window.DeskDrive.create(window, { conv: conv, audio: audio, el: el, hostBadge: linkView.hostBadge,
