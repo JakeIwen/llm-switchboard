@@ -6,6 +6,14 @@
   --drive-ink: #f4f5f7;
   --drive-edge: #919ca7;
   --drive-note: #ffdd95;
+  --drive-accent: #9cc7ff;
+  --drive-muted: #b5bec7;
+  --drive-muted-edge: #66717b;
+  --drive-highlight: #9cc7ff;
+  --drive-highlight-ink: #102034;
+  --drive-playing: #a8e1bb;
+  --drive-status-size: 1.5rem;
+  --drive-command-size: 6rem;
   --bg: #f4f5f7;
   --surface: #ffffff;
   --text: #1b1f24;
@@ -160,14 +168,31 @@ body[data-view="drive"] :is(#desk, #settings, #startup, #settings-toggle) { disp
 body[data-view="drive"], body[data-view="drive"] :is(.bar, .conv-overlay) { background: var(--drive-surface); color: var(--drive-ink); }
 body[data-view="drive"] :is(.conn, .badge.host, .btn.quiet, .conv-overlay > .note) { color: var(--drive-ink); }
 body[data-view="drive"] .conv-state[data-phase] { color: inherit; }
-body[data-view="drive"] #page { min-height: 100vh; display: flex; flex-direction: column; }
-#drive { flex: 1; padding: var(--drive-gap); }
+body[data-view="drive"] #page { height: 100vh; display: flex; flex-direction: column; }
+#drive { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: var(--drive-gap); }
+#drive-title { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 #drive .note, .drive-evidence { color: var(--drive-note); }
-.drive-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--drive-gap); }
+.drive-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(var(--drive-touch-size), 1fr); gap: var(--drive-gap); }
 .drive-tile { display: flex; flex-direction: column; align-items: start; gap: .35rem; text-align: start;
   padding: var(--drive-gap); min-height: var(--drive-touch-size); overflow-wrap: anywhere; color: var(--drive-ink);
   background: var(--drive-surface); border: 2px solid var(--drive-edge); border-radius: var(--radius); font: inherit; }
 .drive-label, .drive-phase, body[data-view="drive"] .conv-draft { font-size: var(--drive-label-size); font-weight: 700; }
+.drive-status { font-size: var(--drive-status-size); font-weight: 700; color: var(--drive-muted); }
+.drive-status[data-status="start"] { color: var(--drive-accent); }
+.drive-status[data-status="play"] { color: var(--drive-highlight-ink); background: var(--drive-highlight); padding: .15rem .5rem; border-radius: var(--radius); }
+.drive-status[data-status="stop"] { color: var(--drive-playing); }
+.drive-tile:disabled { border-color: var(--drive-muted-edge); }
+.drive-tile:disabled .drive-label { color: var(--drive-muted); }
+.drive-tile:disabled .drive-evidence { color: var(--drive-note); }
+body[data-view="drive"] .drive-phase { font-size: 3rem; margin: 0; }
+body[data-view="drive"] .conv-overlay { overflow: hidden; }
+body[data-view="drive"] .conv-draft-area, body[data-view="drive"] .conv-reply-area { overflow: hidden; }
+body[data-view="drive"] .conv-draft, body[data-view="drive"] .conv-reply { min-height: 0; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+body[data-view="drive"] .conv-overlay .interim { max-height: 20vh; overflow-y: auto; overflow-wrap: anywhere; }
+body[data-view="drive"] .conv-actions { flex-wrap: nowrap; }
+body[data-view="drive"] #drive-commands { flex: 3; flex-wrap: nowrap; }
+body[data-view="drive"] #drive-commands .btn, body[data-view="drive"] .conv-actions > .btn { flex: 1; min-width: 0; min-height: var(--drive-command-size); }
+@media (max-width: 50rem) { body[data-view="drive"] .conv-actions, body[data-view="drive"] #drive-commands { flex-wrap: wrap; } body[data-view="drive"] #drive-commands { flex: 1 1 100%; } }
 .drive-notice, .drive-badges { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 body[data-view="drive"] #conv-interim { color: var(--drive-note); font-style: italic; }
 body[data-view="drive"] .conv-draft { background: transparent; }
@@ -175,4 +200,7 @@ body[data-view="drive"] .conv-reply { background: var(--drive-surface); }
 body[data-view="drive"] .conv-draft:empty::before { color: var(--drive-ink); }
 body[data-view="drive"] :is(.conv-actions, #drive-commands) { display: flex; flex-wrap: wrap; gap: var(--drive-gap); }
 body[data-view="drive"] :is(.conv-actions .btn, .drive-notice .btn) { min-height: var(--drive-touch-size); width: auto; padding: var(--drive-gap); }
+body[data-view="drive"] .conv-actions, body[data-view="drive"] #drive-commands { flex-wrap: nowrap; }
+body[data-view="drive"] .conv-actions > .btn { min-height: var(--drive-command-size); }
+@media (max-width: 50rem) { body[data-view="drive"] .conv-actions, body[data-view="drive"] #drive-commands { flex-wrap: wrap; } }
 @media (max-width: 34rem) { .drive-grid { grid-template-columns: minmax(0, 1fr); } }

@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { page, paired, repaired, snap, target, rq, voiceRq, PATH, POLL, L, settle, slowCancel, voiceSend, tapTicket, tapRefresh } = require("./page_harness.js");
 const { G } = require("./grant_ids.js");
+const { ACTION } = require("../../llm_switchboard/desk/static/drive_logic.js");
 const STARTUP = "/desk/api/startup", ACK = STARTUP + "/ack", CLEAR = "/desk/api/clear";
 const toggle = (h) => h.$("drive-toggle");
 const driving = (h) => h.document.body.getAttribute("data-view") === "drive";
@@ -78,6 +79,7 @@ test("Drive cannot strand Desk drafts, Settings, or speech, and never auto-speak
   toggle(h).click();
   assert.equal(driving(h), true);
   assert.match(tile(h).textContent, /Tap to talk/);
+  assert.equal(tile(h).querySelectorAll("[data-status]")[0].getAttribute("data-status"), ACTION.START);
   const next = rq("drive", "answered", "only on tap");
   await h.answer(POLL, 200, snap({ requests: [next, first] }));
   assert.equal(h.said.length, 1);

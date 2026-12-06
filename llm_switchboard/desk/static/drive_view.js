@@ -26,7 +26,7 @@
           "data-host": t.host, "data-session": t.session_id }, [
           el("span", { "class": "drive-label", text: tile.label }),
           el("span", { "class": "drive-badges" }, [opts.hostBadge(t.host), chip]),
-          el("span", { "class": "drive-status", text: tile.status })
+          el("span", { "class": "drive-status", "data-status": tile.action || "", text: tile.status })
         ]);
         if (tile.detail) btn.appendChild(el("span", { text: tile.detail }));
         if (tile.evidence) btn.appendChild(el("span", { "class": "drive-evidence", text: tile.evidence }));
