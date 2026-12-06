@@ -1394,7 +1394,9 @@ focus to Start, or to the session's heading while Start is disabled. In Drive,
 ordinary ends can close automatically (Drive view). When the token goes (a
 401, which is what a revoke becomes), the overlay keeps the end reason and
 any delivery status. If a voice send is outstanding, it shows that delivery
-is unknown and updates if the send's answer establishes what happened. The
+is unknown and updates if the send's answer establishes what happened.
+If a hand-off was already acknowledged but no reply has been seen, the
+end reason says the prompt was handed off and to check the session. The
 reply, draft and session's label are dropped with the snapshot they came
 from, also from an overlay already closed. Close dismisses the overlay and
 reveals pairing. A 412 retirement ends the conversation as a page exit

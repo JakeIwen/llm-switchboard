@@ -130,6 +130,22 @@ test("forgetting drops the session's label, in the frozen dest too, and keeps wh
   assert.equal(before.dest.label, "one", "forget changed the state it was given");
 });
 
+test("unpairing keeps an unanswered hand-off but not an answered one", () => {
+  for (const answered of [false, true]) {
+    const m = waiting(listening());
+    if (answered) m.ev(EV.SNAPSHOT, { snapshot: snap({ requests: [rq("r1", "answered", { text: "private reply" })] }) });
+    m.ev(EV.HUB_STATUS, { status: 401 });
+    const reason = REASON.UNPAIRED + (answered ? "" : "; " + REASON.HANDED_OFF);
+    ended(m, reason);
+    assert.equal(find(m.fx, FX.END)[0].cue, false);
+    const after = L.forget(m.c());
+    assert.equal(after.reason, reason);
+    assert.equal(after.label, "");
+    assert.equal(after.draft, "");
+    assert.equal(L.currentReply(after), null);
+  }
+});
+
 test("a start ends when the target is not free or the switches are off", () => {
   const cases = [
     [snap({ targets: [target({ lock: { lock_id: "L", request_id: "x" } })] }), REASON.BUSY],

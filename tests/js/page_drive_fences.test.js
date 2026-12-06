@@ -171,6 +171,21 @@ test("Drive keeps Close after an open send's late hand-off updates the end reaso
   await keepsOverlay(h, REASON.END_TAPPED + "; " + REASON.HANDED_OFF);
 });
 
+test("token loss preserves a hand-off already acknowledged before the 401", async () => {
+  const h = await listening(await paired(undefined, DRIVE));
+  await voiceSend(h, "private draft");
+  await h.answer(PATH.SEND, 200, { request_id: "r", state: "handed_off" });
+  await finishCue(h);
+  assert.match(h.state(), /^Sent\. Waiting for the reply\./);
+  await h.answer(STARTUP, 401, { error: "unauthorized" });
+  assert.equal(overlay(h).hidden, false);
+  assert.equal(h.state(), ended(REASON.UNPAIRED + "; " + REASON.HANDED_OFF));
+  for (const id of ["conv-dest", "conv-draft", "conv-interim", "conv-reply"]) {
+    assert.equal(h.$(id).textContent, "", id);
+  }
+  assert.equal(h.said.length, 1, "only the pre-401 send cue was spoken");
+});
+
 test("current unpairing purges private overlay text but keeps the silent end", async () => {
   const h = await listening(await paired(undefined, DRIVE));
   await h.answer(STARTUP, 401, { error: "unauthorized" });

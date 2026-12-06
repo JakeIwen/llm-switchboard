@@ -191,6 +191,7 @@
   function finish(c, fx, reason, detail, silent) {
     c.cause = withDetail(reason, detail);
     c.delivery = c.phase === PHASE.SENDING && c.posted && reason !== REASON.UNKNOWN ? DELIVERY.OPEN : DELIVERY.NONE;
+    if (reason === REASON.UNPAIRED && c.delivery === DELIVERY.NONE && hasOwnHandoff(c)) c.delivery = DELIVERY.HANDED_OFF;
     c.deliveryDetail = null;
     c.deliveryWords = false;
     compose(c);
@@ -718,13 +719,15 @@
     return c.lostSend || Object.keys(c.handedOff).length > 0 || sendUnsettled(c, ownCall);
   }
 
+  function hasOwnHandoff(c) { return Object.keys(c.own).some(function (id) { return c.handedOff[id]; }); }
+
   var api = {
     PHASE: PHASE, CONFIRM: CONFIRM, REQUEST_STATE: REQUEST_STATE, REGISTRATION: REGISTRATION,
     LIMITS: LIMITS, TIMER: TIMER, SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, CUE: CUE, REASON: REASON,
     BLOCKER: BLOCKER, SPEECH_DEADLINE_FACTOR: SPEECH_DEADLINE_FACTOR, SPOKEN_ENDS: SPOKEN_ENDS,
     GRANT_ID: GRANT_ID, DELIVERY: DELIVERY, targetProblem: targetProblem, awaitsSend: awaitsSend,
     initial: initial, reduce: reduce, active: active, fresh: fresh, renew: renew, withDetail: withDetail,
-    ownUnresolved: function (c) { return sendUnsettled(c, false) || Object.keys(c.own).some(function (id) { return c.handedOff[id]; }); },
+    ownUnresolved: function (c) { return sendUnsettled(c, false) || hasOwnHandoff(c); },
     startBlocker: G.startBlocker, targetStartBlocker: G.targetStartBlocker, deviceStartBlocker: G.deviceStartBlocker,
     outstanding: function (rq) { return !!OUTSTANDING[rq.state]; }, currentReply: currentReply, forget: forget, unresolved: unresolved,
     command: command, appendDraft: appendDraft, draftProblem: draftProblem, estimateMs: estimateMs
