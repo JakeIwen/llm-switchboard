@@ -8,15 +8,14 @@ socket; the hub pushes desk events into the session and the session answers
 through the channel's `reply` tool.
 
 Beside the reviewed tap, the page offers **conversation mode** (below): one
-tap starts a hands-free conversation with one session, sent on a spoken
-"send it" and answered aloud.
+tap starts a conversation with one session, sent on a spoken "send it" or
+Drive's Send tap and answered aloud.
 
 Phase 2 (the Mac link, below) was installed on the Pi and Mac on 2026-11-24.
 Phase 3 (a "prime" orchestrator) is not designed.
 Production sends are off (`desk sends off`, the default) until a live tablet
-round trip passes, and conversations are off (`desk voice off`, the default)
-until the voice readiness check (in "Conversation mode") passes. Stage 1 of
-conversation mode has not been qualified for driving.
+round trip passes, and conversations are off (`desk voice off`, the default). The voice readiness
+check in "Conversation mode" is recommended.
 
 ## Modules
 
@@ -432,6 +431,7 @@ Unauthenticated:
   `/desk/conversation_fetches.js`, `/desk/conversation_recognition.js`,
   `/desk/conversation.js`, `/desk/conversation_view.js`,
   `/desk/page_audio.js`, `/desk/startup.js`, `/desk/hub_api.js`,
+  `/desk/drive_logic.js`, `/desk/drive_view.js`, `/desk/drive.js`,
   `/desk/desk_hosts.js`, `/desk/link_view.js`, `/desk/enroll_view.js`,
   `/desk/page_session.js`, `/desk/page_retire.js`, `/desk/activity_view.js`, `/desk/stable_dom.js`,
   `/desk/text_rule_cases.json`:
@@ -501,9 +501,10 @@ being current is answered 401 or 412 at once):
   are the enrolled
   sessions plus any live registration. `Request = {request_id, session_id,
   state, text, created, confirm: "tap"|"voice", reply: {text, spoken} |
-  null}` for the last 20; `confirm` is how the send was confirmed, and the
-  page never voices a reply to a `"voice"` request on its own (a
-  conversation speaks it once; Play still can).
+  null}` for the last 20; `confirm` identifies the reviewed tap path or the
+  conversation path (spoken or one-tap confirmation without review). The
+  page never automatically voices a reply to a `"voice"` request outside its
+  conversation; Play or an unheard Drive tile can be tapped to speak it.
 - `POST /desk/api/ticket {session_id, generation, epoch}` -> `{ticket, expires_at}`.
 - `POST /desk/api/send {ticket, text, confirm?, grant?}` -> `{request_id,
   state}`. `confirm` is `"tap"` (the default when omitted) or `"voice"`; a
@@ -1170,18 +1171,122 @@ Hand-started sessions still use `claudepd $(llm-switchboard desk flags)
 --resume <session id>` (default Pi paths); they are not adopted into a
 supervisor tmux window. Acknowledge in the terminal that launched them.
 
+## Drive view
+
+Drive is a view of the same paired page, not another send path. Tap **Drive**
+in the header; **Desk** returns to the reviewed tap flow. The choice is kept
+in `localStorage` when available, otherwise in memory; `#drive` requests
+Drive. It applies only after pairing and activation, with no token-store
+error and no retirement. Boot, pairing and error banners remain visible. A
+conversation's modal overlay prevents a view switch, including a hash change.
+
+The Drive button is disabled with "Drive is unavailable: <reason>." when
+switching would hide work or carry sound into Drive. The first applicable
+reason is:
+
+| Reason | What to finish or wait for |
+| --- | --- |
+| "empty the draft" | Nonempty Desk draft |
+| "finish or discard the review" | Open review |
+| "stop dictation" | Running dictation |
+| "close Settings" | Open Settings |
+| "finish or cancel the confirmation" | Open Clear or enrollment confirmation |
+| "a tapped send is still in progress" | Its POST has not settled |
+| "a Clear is in progress" | Its POST has not settled |
+| "a startup acknowledgement is in progress" | Its POST has not settled |
+| "the Clear result is unknown" | The Desk outcome is still shown |
+| "the startup acknowledgement result is unknown" | The Desk outcome is still shown |
+| "the desk may still be speaking; wait until it is quiet" | Page speech is queued or playing, or sound is not clear |
+
+Switching does not discard work or cancel speech to qualify. A remembered
+choice waits for the same checks. Unknown tap-send delivery and a handed-off
+tap send without a seen reply do not block the switch: Drive shows respectively
+"Delivery of a tapped send to <label> is unknown. Check that session." or
+"A tapped send to <label> was handed off and no reply was seen. Check that
+session." **Dismiss** hides the notice, not the delivery evidence. An answered
+request removes its notice. A blocked startup shows "A session is waiting at
+its startup warning. Open Desk."; acknowledgement remains in Desk.
+
+### Tiles and replies
+
+Each target gets a tile with label, host, display-only activity and status;
+colliding labels also show folder, short id and kept/temporary distinction
+where available. A lock or another session blocking the target adds its own
+evidence line with the Desk badge words and "Open Desk to check or clear",
+even beside a playable reply. Drive has no Clear. Status and action use the
+first matching row:
+
+| Status | Condition | Tap |
+| --- | --- | --- |
+| "Playing. Tap to stop" | This tile's reply is playing | Stop page speech |
+| "Reply waiting" | An unheard reply exists | Speak the oldest unheard reply, prefixed by its label; an empty summary says "<label>: no spoken summary." |
+| "Locked" | Lock or blocking-session evidence | None |
+| "Request outstanding" | A request on this target is outstanding | None |
+| "Unavailable: <blocker>" | Another target-specific Start blocker | None |
+| "Unavailable" | A page-wide Start blocker | None |
+| "Tap to talk" | Start is available | Select the target and start the existing conversation |
+
+Page-wide Start blockers appear above the grid: no hub state, sends or voice
+off, lock-store failure, no recognizer or voice, a tapped send in progress,
+a conversation or unanswered earlier grant, or sound not yet clear. Activity
+never authorizes a send. A tap does what the tile said or nothing: its bound
+action, target, generation, epoch and reply are rechecked against current
+state; a stale Play is never reinterpreted as Start. Play also needs a visible,
+paired, unretired page, a voice and no conversation or dictation holding it.
+
+The first snapshot after pairing or activation is history, not unheard.
+Later arriving replies are unheard until submitted to speech by Desk auto-speech,
+Play, a tile tap or the conversation itself; the bounded request history prunes
+them, and a new pairing forgets them. Drive never speaks an arriving reply by
+itself: Jacob's 2026-11-23 decision keeps hub-brought conversation ends silent.
+A tile tap can play an unheard reply, including one to a voice send after its
+conversation ends; a conversation's own submitted reply is marked heard.
+
+### Drive conversation and end
+
+The same modal overlay displays STARTING, LISTENING, SPEAKING (reading or
+speaking), SENDING, WAITING or ENDED, with the ordinary state sentence, draft,
+interim words, reply and end reason. **Send**, **Read back** and **Scratch**
+are enabled only while listening; **End** ends the conversation. Send is
+disabled for an empty draft or interim words and confirms only the draft
+shown on the control's render: a changed draft or interim at the tap is
+ignored, never queued for later. Tapped commands use the same admission,
+recognizer and grant checks as spoken commands; late results from the aborted
+recognizer are ignored. A tap resets the three-minute idle limit, not the
+five-minute turn limit. It is still a `confirm: "voice"` send without review.
+
+After "you said stop listening", "End was tapped" or "nothing was heard
+for three minutes", when the conversation has no unresolved send or handed-off
+request without its reply, the overlay closes four seconds after its closing
+cue finishes or is cut, provided the reason is unchanged. Every other end
+stays until **Close**. An ordinary close leaves "<label>: Conversation ended:
+<reason>." above the grid until the next conversation starts. Focus returns
+to the originating tile, or the Drive heading if it is gone or disabled.
+
+Drive holds its own screen wake lock while visible and showing, reacquiring
+on visibility changes. Failure shows "Screen wake lock unavailable." but
+blocks nothing. The conversation has its own wake lock and still ends if it
+loses that lock. A current pairing's 401 purges Drive tiles, labels, reply
+states and last-end line and cancels speech before returning to pairing; a late
+401 from an earlier pairing cannot purge the current one. A 412 makes the grid
+inert and cancels speech, retaining the snapshot and the accessible Reload
+warning when work is unresolved (The page's pairing).
+
 ## Conversation mode
 
 A second way to send, for use without touching the tablet each turn. One tap
 on **Start conversation** on the selected session starts a conversation with
 that one session; it then runs hands-free until it ends. Jacob dictates a
 prompt and says "send it"; the session's `spoken` reply is read aloud; the
-mic opens again for the next turn. Nothing listens before the tap. The tap
-flow (Review, then Send) is unchanged and stays the default. The hub offers
+mic opens again for the next turn. Nothing listens before the tap. Drive's
+overlay also offers a Send tap. The reviewed tap flow (Review, then Send)
+remains available in Desk; the page can restore the Drive view. The hub offers
 conversations only while the voice gate is on (`desk voice on`, off by
-default). Its sound output is an operating condition (below); other outputs
-(Sonos over the network, a line-in cable) are a later stage with their own
-plan review.
+default).
+
+Jacob decided on 2026-12-05 that he is responsible for when and how to
+interact while driving, initially expecting to use the controls during
+breaks at stoplights and similar stops.
 
 ### What a conversation gives up
 
@@ -1202,14 +1307,15 @@ the residual risk Jacob accepts by using one is:
   outward-facing, but it is advice to a model, not a gate: nothing in the
   desk prevents such an action. A session's question followed by a misheard
   "yes" is the same risk one turn later.
-- **A misheard command is draft text.** A command counts only when the whole
+- **A misheard command is draft text.** A spoken command counts only when the whole
   recognition result is the phrase; anything else ("sent it", "scratch
   dat") lands in the draft as words. A repeated "send it" then sends the
   draft with those stray words in it. "Read it back" before "send it" is the
   check: it speaks the exact text that would be sent.
 
-What narrows it: the send command counts only as an isolated, final
-recognition result; read-back speaks the draft unaltered; a voice draft is
+What narrows it: a spoken send command counts only as an isolated, final
+recognition result; Drive's Send tap confirms the displayed draft; read-back
+speaks the draft unaltered; a voice draft is
 at most 1,024 bytes; the target is frozen at the tap and any change ends the
 conversation; every way a conversation becomes uncertain ends it with the
 mic closed, and nothing re-arms it.
@@ -1223,14 +1329,10 @@ flag opens it, and spoken text is never rewritten to make up for a leak.
 
 ### Operating conditions the page can't check
 
-- **Output: the tablet's own speaker only.** For the whole of every
-  conversation the tablet's Bluetooth is switched off, because a paired
-  headset that is merely disconnected can reconnect mid-conversation and
-  take the sound; nothing is plugged into the headphone jack or a USB audio
-  adapter; and no cast or mirroring session is active. This is an operating
-  condition the page cannot check: `speechSynthesis` neither chooses nor
-  reports the route, and the completion rule holds only where sound stops
-  when the tablet's `end` says it has. Loudness is the tablet's volume.
+- **Output.** Jacob chooses the sound output: the tablet speaker, Bluetooth
+  such as AirPods, or a cable. The page cannot check the route: the completion
+  rule holds only where sound stops when the tablet reports `end`; output
+  that keeps playing after that can put reply audio into an open mic.
 - **Rhythm: pause for the start tone.** The recognizer's own start tone marks
   the mic opening. Pause for it before each thought: a recognition session
   that opens while Jacob is already speaking hears nothing of those words,
@@ -1263,8 +1365,9 @@ lowercased, with punctuation removed and spaces collapsed, is one of these:
 Anything else is appended to the draft word for word, and nothing is ever
 removed from it: "…and summarize them send it" in one breath stays in the
 draft as spoken and sends nothing. Commands are heard only while the mic is
-open; during a cue, a read-back, a send, the wait or the reply, the stop is
-the full-screen **End conversation** control and the limits below.
+open; Drive also offers tapped commands while listening. During a cue, a
+read-back, a send, the wait or the reply, the stop is the full-screen
+**End conversation** control (or **End** in Drive) and the limits below.
 
 ### States
 
@@ -1272,8 +1375,9 @@ The overlay covers the page for the whole conversation and shows the
 session's label, the state in words, the draft and the words being heard,
 and, once the current request's reply has come, the reply's full text. It
 is modal: focus moves to its End control, and the page behind it is inert
-(not reachable by keyboard) until Close, which returns focus to Start, or
-to the session's heading while Start is disabled. When the token goes (a
+(not reachable by keyboard) until the overlay closes. In Desk, Close returns
+focus to Start, or to the session's heading while Start is disabled. In Drive,
+ordinary ends can close automatically (Drive view). When the token goes (a
 401, which is what a revoke becomes), the overlay keeps only the end reason: the reply,
 the draft and the session's label are dropped with the snapshot they came
 from, also from an overlay already closed, and the page behind keeps
@@ -1290,14 +1394,14 @@ reload.
 | `sending` | Sending. The mic is closed. | A ticket for the frozen identity, then `POST /desk/api/send {ticket, text, confirm: "voice", grant}`. No retry: a refusal ends the conversation silently, its reason on screen only ("not sent: <reason>" when the refusal proves nothing was handed off), and a send with no usable answer is unknown |
 | `waiting` | Sent. Waiting for the reply. The mic is closed. | After the "Sent." cue; follows the exact request id the send returned |
 | `speaking` | Reading the reply. The mic is closed. | The reply's `spoken` text exactly as received ("No spoken summary." when it is empty; the full text is in the overlay). On its `end` and the guard, `listening` with an empty draft and a new turn |
-| `ended` | Conversation ended: <reason>. | Mic and speech stopped, draft discarded, wake lock released. The overlay stays, with **Close**, until tapped; only a new tap starts another conversation |
+| `ended` | Conversation ended: <reason>. | Mic and speech stopped, draft discarded, wake lock released. The overlay stays with **Close** until tapped, except for ordinary Drive ends (Drive view); only a new tap starts another conversation |
 
 While a conversation runs or its closing cue plays, Dictate, Review, Send,
 Test and Play are disabled and the page doesn't speak new replies itself: a
-reply is spoken once, by the conversation, and is never spoken again after
-it ends. Nothing in a conversation clears a lock, retries a request,
-acknowledges a startup warning, changes the target or enrolls anything;
-those stay touch-only, as does starting one.
+reply is spoken once by the conversation. After it ends, Play or an unheard
+Drive tile can be tapped to speak a reply. Nothing in a conversation clears a
+lock, retries a request, acknowledges a startup warning, changes the target
+or enrolls anything; those stay touch-only, as does starting one.
 
 One-shot **Dictate** opens a mic too, so it follows the same completion
 rule: it starts only when no utterance of this page is queued or playing,
@@ -1344,7 +1448,8 @@ may still be speaking; wait until it is quiet.
 - A recognizer that hasn't reported audio 5 s after `start()`, any
   recognition error but `no-speech`, a failed `start()`, or three restarts
   in a row that each end within a second end the conversation.
-- Idle: three minutes without a final result. Turn: five minutes from the
+- Idle: three minutes without a final result or tapped command. A tapped
+  command restarts idle, not the turn limit. Turn: five minutes from the
   turn's first mic opening, which nothing resets or pauses (read-backs and
   cues count); it is disarmed for the send and the wait and starts again at
   the next turn.
@@ -1718,11 +1823,9 @@ follow the write) among them, leave delivery unknown.
 ### Voice readiness check
 
 The notice is best-effort guidance, and the hub can't see which model a
-session runs, so voice readiness is an operator gate. A voice round trip
+session runs, so the voice readiness check is recommended. A voice round trip
 needs both gates on (a grant is refused while voice is off), so the check
-switches them on for the test only. Run it before normal use is first
-authorized, and again before using a session on a model not yet tried in a
-conversation, in this order:
+switches them on for the test only. Run it in this order:
 
 1. Park the van.
 2. Enroll only a disposable test session: `desk unenroll` every other
@@ -1737,10 +1840,7 @@ conversation, in this order:
    unless the tap flow's own tablet checks have already authorized sends.
    Only then re-enroll other sessions.
 
-Normal use (voice on with real sessions enrolled) is authorized by Jacob
-separately, after a passing check, never by leaving the test's switches on.
-Even then, stage 1 has not been qualified for driving: a passing check
-covers parked use only.
+Jacob chooses when to enable the gates for normal use.
 
 ## Mac link (phase 2)
 
@@ -3765,9 +3865,8 @@ isolated policy files, throwaway credentials and a disposable session.
   the Mac relay logs, Pi journal or v1 snapshot after the exchange. A shorter,
   generic draft fragment also matched unrelated titles in the v1 snapshot.
 - **AirPods and audio routing — waits for the tablet:** check the tablet's
-  audio setup and the speaker-only conversation readiness check above. The
-  page can't verify the output route; conversation mode is not qualified
-  with AirPods.
+  audio setup and the conversation readiness check above. The page can't
+  verify the output route.
 
 ### Decisions made here
 
