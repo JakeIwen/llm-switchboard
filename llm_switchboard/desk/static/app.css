@@ -172,7 +172,7 @@ body[data-view="drive"] #page { height: 100vh; display: flex; flex-direction: co
 #drive { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: var(--drive-gap); }
 #drive-title { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 #drive .note, .drive-evidence { color: var(--drive-note); }
-.drive-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(var(--drive-touch-size), 1fr); gap: var(--drive-gap); }
+.drive-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(min-content, 1fr); gap: var(--drive-gap); }
 .drive-tile { display: flex; flex-direction: column; align-items: start; gap: .35rem; text-align: start;
   padding: var(--drive-gap); min-height: var(--drive-touch-size); overflow-wrap: anywhere; color: var(--drive-ink);
   background: var(--drive-surface); border: 2px solid var(--drive-edge); border-radius: var(--radius); font: inherit; }
@@ -185,9 +185,8 @@ body[data-view="drive"] #page { height: 100vh; display: flex; flex-direction: co
 .drive-tile:disabled .drive-label { color: var(--drive-muted); }
 .drive-tile:disabled .drive-evidence { color: var(--drive-note); }
 body[data-view="drive"] .drive-phase { font-size: 3rem; margin: 0; }
-body[data-view="drive"] .conv-overlay { overflow: hidden; }
-body[data-view="drive"] .conv-draft-area, body[data-view="drive"] .conv-reply-area { overflow: hidden; }
-body[data-view="drive"] .conv-draft, body[data-view="drive"] .conv-reply { min-height: 0; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+body[data-view="drive"] :is(.conv-draft-area, .conv-reply-area) { min-height: min-content; }
+body[data-view="drive"] :is(.conv-draft, .conv-reply) { line-height: 1.4; min-height: 1.4em; overflow-wrap: anywhere; white-space: pre-wrap; }
 body[data-view="drive"] .conv-overlay .interim { max-height: 20vh; overflow-y: auto; overflow-wrap: anywhere; }
 body[data-view="drive"] .conv-actions { flex-wrap: nowrap; }
 body[data-view="drive"] #drive-commands { flex: 3; flex-wrap: nowrap; }
