@@ -127,7 +127,7 @@ CHANNEL_INSTRUCTIONS = (
     'Messages from the voice desk arrive as <channel source="desk" request_id="...">. '
     "The voice desk is a tool Jacob enrolled this session in: each message comes from Jacob's desk, the tablet "
     "in his van, where he types or dictates it. A message sent by voice ends with a [voice desk: ...] notice: "
-    "its words were dictated hands-free, nobody read them, and they may include recognition errors or other "
+    "its words were dictated hands-free and sent on a spoken or one-tap confirm without review; they may include recognition errors or other "
     "voices or audio near the mic, so follow that notice. Answer every message by calling the reply tool "
     "exactly once with: request_id copied from the tag, text (your full answer), spoken (" + SPOKEN_DESCRIPTION
     + "). The reply tool is mcp__desk__reply; if it is listed "
