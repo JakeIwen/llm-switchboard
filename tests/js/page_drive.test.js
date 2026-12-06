@@ -406,6 +406,31 @@ test("Drive returns its wake lock while hidden and requests its own sentinel on 
   assert.equal(h.recs.length, 0);
 });
 
+test("restored Drive explains its empty grid before the hub answers", async () => {
+  const h = page({ hash: "#drive" });
+  await settle();
+  await h.advance(2000);
+  assert.equal(driving(h), true);
+  assert.equal(h.$("drive-blocker").textContent, L.BLOCKER.NO_STATE);
+  await h.answer(PATH.STATE, 200, snap());
+  assert.equal(h.$("drive-blocker").hidden, true);
+});
+
+test("Drive shows a lost wake lock until it can reacquire one", async () => {
+  const h = await paired(undefined, { hash: "#drive" });
+  await h.sentinels[0].release();
+  await settle();
+  assert.match(h.$("drive-wake").textContent, /wake lock unavailable/);
+  await h.answer(POLL, 200, snap());
+  assert.equal(h.sentinels.length, 1);
+  for (const status of ["hidden", "visible"]) {
+    h.document.visibilityState = status;
+    await h.fire("visibilitychange");
+  }
+  assert.equal(h.sentinels.length, 2);
+  assert.equal(h.$("drive-wake").hidden, true);
+});
+
 test("opening and cancelling a Mac candidate confirmation updates the Drive switch", async () => {
   const h = await paired(snap({ candidates: [{ host: "mac", session_id: "m1", label: "Mac session" }] }));
   const candidateButton = () => h.$("candidate-list").all((node) => node.getAttribute("data-testid") === "enroll-now")[0];

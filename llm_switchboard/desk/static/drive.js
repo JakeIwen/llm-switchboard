@@ -35,7 +35,8 @@
       if (!showing || retired || !visible()) {
         var old = wake;
         wake = pending = null;
-        wakeTried = wakeFailed = false;
+        wakeTried = false;
+        if (!showing || retired) wakeFailed = false;
         release(old);
         return;
       }
@@ -47,7 +48,14 @@
         if (pending !== attempt) return release(s);
         pending = null;
         wake = s;
-        s.addEventListener("release", function () { if (wake === s) { wake = null; wakeTried = false; } });
+        s.addEventListener("release", function () {
+          if (wake !== s) return;
+          wake = null;
+          // Retry only at the next visibility or view transition.
+          wakeFailed = true;
+          render();
+        });
+        if (wakeFailed) { wakeFailed = false; render(); }
       }, function () {
         if (pending !== attempt) return;
         pending = null;
@@ -151,7 +159,7 @@
       var targets = p.state ? p.state.targets : [];
       view.grid(targets.map(function (t) { return tileFor(t, p); }), p.fresh);
       view.notices(Array.from(notices.values()));
-      view.line("drive-blocker", p.state ? L.pageBlocker(p.state, p.start) || "" : "");
+      view.line("drive-blocker", L.pageBlocker(p.state, p.start) || "");
       view.line("drive-startup", p.waiting ? "A session is waiting at its startup warning. Open Desk." : "");
       view.line("drive-wake", wakeFailed ? "Screen wake lock unavailable." : "");
       view.line("drive-end", lastEnd);

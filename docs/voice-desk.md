@@ -1272,8 +1272,8 @@ stays until **Close**. An ordinary close leaves "<label>: Conversation ended:
 to the originating tile, or the Drive heading if it is gone or disabled.
 
 Drive holds its own screen wake lock while visible and showing, reacquiring
-on visibility changes. Failure shows "Screen wake lock unavailable." but
-blocks nothing. The conversation has its own wake lock and still ends if it
+on visibility changes. A refused or lost lock shows "Screen wake lock
+unavailable." until reacquired, but blocks nothing. The conversation has its own wake lock and still ends if it
 loses that lock. A current pairing's 401 purges Drive tiles, labels, reply
 states, notices and last-end line and cancels speech before returning to
 pairing; the conversation overlay retains the end reason and any delivery
