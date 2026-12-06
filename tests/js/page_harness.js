@@ -223,7 +223,17 @@ function page(opts) {
   win.window = win;
   vm.createContext(win);
   if (opts.fakeClock) vm.runInContext("Date.now = () => __now()", Object.assign(win, { __now: () => h.t }));
-  for (const name of SCRIPTS) vm.runInContext(fs.readFileSync(path.join(STATIC, name), "utf8"), win, { filename: name });
+  for (const name of SCRIPTS) {
+    if (name === "app.js" && opts.projectConversationView) {
+      const create = win.DeskConversation.create;
+      win.DeskConversation.create = (options) => {
+        const controller = create(options), view = controller.view;
+        controller.view = () => opts.projectConversationView(view());
+        return controller;
+      };
+    }
+    vm.runInContext(fs.readFileSync(path.join(STATIC, name), "utf8"), win, { filename: name });
+  }
 
   Object.assign(h, { win, document, synth, $: (id) => byId[id] });
   h.pending = (p) => h.calls.filter((c) => !c.done && (p.endsWith("=") ? c.path.startsWith(p) : c.path === p));

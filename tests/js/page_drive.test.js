@@ -186,10 +186,12 @@ test("the overlay's actual Send control binds the draft shown at render", async 
   const h = await paired(undefined, { hash: "#drive" });
   await start(h);
   assert.equal(command(h, L.COMMAND.SEND).disabled, true);
-  h.rec().hear("one");
+  const mic = h.recs.at(-1);
+  assert.ok(mic, "Start opened a recognizer");
+  mic.hear("one");
   const first = command(h, L.COMMAND.SEND);
   assert.equal(first.disabled, false);
-  h.rec().hear("two");
+  mic.hear("two");
   first.click();
   assert.equal(h.pending(PATH.TICKET).length, 0);
   assert.match(h.$("conv-draft").textContent, /one two/);
