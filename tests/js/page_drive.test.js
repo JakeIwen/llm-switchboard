@@ -141,6 +141,25 @@ test("Drive waits for every Clear and its on-screen unknown result", async () =>
   assert.equal(driving(h), true);
 });
 
+for (const status of [null, 200, 503]) {
+  test(`a Clear with ${status ? `a stalled ${status} body` : "no headers"} expires to unknown without retry`, async () => {
+    const h = await paired(snap({ targets: [target("s1", { lock: lock("one") }), target("s2")] }));
+    h.target("s1").click();
+    h.$("clear-btn").click();
+    h.$("clear-yes").click();
+    if (status) await h.headers(CLEAR, status);
+    await h.advance(19999);
+    assert.match(h.$("drive-why").textContent, /Clear is in progress/);
+    await h.advance(1);
+    assert.match(h.$("send-result").textContent, /Clear result unknown/);
+    assert.match(h.$("drive-why").textContent, /Clear result is unknown/);
+    h.target("s2").click();
+    toggle(h).click();
+    assert.equal(driving(h), true);
+    assert.equal(h.all(CLEAR).length, 1);
+  });
+}
+
 test("Drive waits for acknowledgement, even after its startup listing vanishes", async () => {
   const h = await paired(undefined, { fakeClock: true });
   await h.answer(STARTUP, 200, { sessions: [{ session_id: "s1", digest: "d", capture: "text" }] });

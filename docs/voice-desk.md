@@ -1193,11 +1193,15 @@ reason is:
 | "close Settings" | Open Settings |
 | "finish or cancel the confirmation" | Open Clear or enrollment confirmation |
 | "a tapped send is still in progress" | Its POST has not settled |
-| "a Clear is in progress" | Its POST has not settled |
+| "a Clear is in progress" | Its POST has not settled (20 s deadline) |
 | "a startup acknowledgement is in progress" | Its POST has not settled |
 | "the Clear result is unknown" | The Desk outcome is still shown |
 | "the startup acknowledgement result is unknown" | The Desk outcome is still shown |
 | "the desk may still be speaking; wait until it is quiet" | Page speech is queued or playing, or sound is not clear |
+
+A Clear whose answer cannot be confirmed by its 20 s deadline shows
+"Clear result unknown: the hub could not be reached." in Desk. It is
+never retried.
 
 Switching does not discard work or cancel speech to qualify. A remembered
 choice waits for the same checks. Unknown tap-send delivery and a handed-off

@@ -13,6 +13,7 @@
   var Activity = window.DeskActivityView, Stable = window.DeskStableDom;
   var activity = Activity.create(document, POLL_ABORT_MS);
   var SEND_DEADLINE_MS = 20000;
+  var CLEAR_DEADLINE_MS = 20000;
   var BUSY_NOTE = "This target is busy.";
 
   var pairing = null; // page_session.js: the lock, the token and its activation, created in wire()
@@ -654,16 +655,19 @@
     clearFrozen = null;
     clearCalls++;
     render();
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { ctl.abort(); }, CLEAR_DEADLINE_MS);
     function settled(r) {
+      clearTimeout(timer);
       clearCalls--;
       if (era === pairing.session() && askedFor === selected) {
-        if (!r) showResult("Clear result unknown: the hub could not be reached.", "warn", true);
+        if (ctl.signal.aborted || !r || (r.status === 200 && !r.data)) showResult("Clear result unknown: the hub could not be reached.", "warn", true);
         else if (r.status === 200) hideResult();
         else showResult("Not cleared: " + errorText(r) + ".", "bad");
       }
       render();
     }
-    api("POST", "/desk/api/clear", { session_id: frozen.session_id, lock_id: frozen.lock_id })
+    api("POST", "/desk/api/clear", { session_id: frozen.session_id, lock_id: frozen.lock_id }, { signal: ctl.signal })
       .then(settled, function () { settled(null); });
   }
 
