@@ -1398,7 +1398,8 @@ is unknown and updates if the send's answer establishes what happened.
 If a hand-off was already acknowledged but no reply has been seen, the
 end reason says the prompt was handed off and to check the session. The
 reply, draft and session's label are dropped with the snapshot they came
-from, also from an overlay already closed. Close dismisses the overlay and
+from, also from an overlay already closed. The visible dialog is titled
+"Conversation ended" when its destination label is gone. Close dismisses the overlay and
 reveals pairing. A 412 retirement ends the conversation as a page exit
 and keeps the token, the snapshot and the label; on a 412 that shows the
 warning the overlay is closed, and the page returns paired after its

@@ -27,6 +27,7 @@
   // End/Close controls.
   function create(doc, taps) {
     function $(id) { return doc.getElementById(id); }
+    var overlay = $("conv-overlay");
     var last = null;      // the last render's arguments, for the Close tap
     var closed = null;    // the serial of the ended conversation whose overlay was closed
     var open = false;     // whether the overlay is up
@@ -55,12 +56,18 @@
       why.textContent = blocker ? "Start conversation is unavailable: " + blocker + "." : "";
 
       var shown = v.phase !== PHASE.OFF && v.serial !== closed;
-      $("conv-overlay").hidden = !shown;
-      modal(shown, v);
-      if (taps.drive) taps.drive.overlay(v, taps.command, shown && taps.drive.showing());
+      var genericEnd = v.phase === PHASE.ENDED && !v.label;
+      overlay.hidden = !shown;
+      overlay.setAttribute("aria-labelledby", genericEnd ? "conv-ended-title" : "conv-dest");
+      $("conv-ended-title").hidden = !genericEnd;
+      $("conv-ended-title").textContent = L.CUE.ENDED;
+      $("conv-with").hidden = genericEnd;
+      $("conv-dest").hidden = genericEnd;
       // What came from the hub is written hidden or not, so what the
       // controller forgets (a dropped token) leaves the closed overlay too.
       $("conv-dest").textContent = v.label || "";
+      modal(shown, v);
+      if (taps.drive) taps.drive.overlay(v, taps.command, shown && taps.drive.showing());
       $("conv-draft").textContent = v.draft || "";
       $("conv-interim").textContent = v.interim || "";
       // The full reply, the spoken summary's source, as text.

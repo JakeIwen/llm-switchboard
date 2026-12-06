@@ -196,6 +196,16 @@ test("current unpairing purges private overlay text but keeps the silent end", a
   assert.equal(h.$("drive-end").textContent, "");
 });
 
+test("the conversation dialog keeps a generic accessible name after token loss", async () => {
+  const h = await listening(await paired(undefined, DRIVE));
+  const heading = () => h.$(overlay(h).getAttribute("aria-labelledby"));
+  assert.equal(heading().textContent, "label s1");
+  await h.answer(STARTUP, 401, { error: "unauthorized" });
+  assert.equal(overlay(h).hidden, false);
+  assert.equal(heading().textContent, L.CUE.ENDED);
+  assert.equal(heading().hidden, false);
+});
+
 test("token loss shows the outstanding voice send's late delivery without exposing its text", async () => {
   const h = await listening(await paired(undefined, DRIVE));
   await voiceSend(h, "private draft");
