@@ -1280,9 +1280,14 @@ and never repeats the POST. It looks up a lost or nonfinal answer every 2 s
 The page treats `no record` in the same hub run as not started, and in
 another or an unknown run as outcome unknown. A 412 after submission leaves the
 op unresolved for a lookup after activation with the same token. The page
-keeps at most four unresolved records in `desk-command-ops`, each with just
-`op_id`, `run_id`, `target_label`, `generation` and `sent_at_ms`. When storage
-is unavailable that list is memory-only and cannot survive reload. Neither
+keeps at most four unresolved records in `desk-command-ops:<hash>`, keyed by
+the SHA-256 of the persisted pairing token so another pairing never reads or
+overwrites them, each with just `op_id`, `run_id`, `target_label`,
+`generation` and `sent_at_ms`. Without the Web Lock, a persisted token or
+storage, the list is memory-only and cannot survive reload; unscoped records
+from before are ignored. A 503 or a duplicate-ID 409 on the POST is not a
+refusal: the page looks the op up without reposting. The last lookup is capped
+at the time left in the 15 minutes. Neither
 command text nor output is stored there. Dropping the token clears its ops;
 a new token cannot look them up.
 
