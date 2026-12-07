@@ -144,11 +144,13 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 .links [data-tone="bad"] { color: var(--bad); }
 .detail { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; }
 .detail-head { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
-/* Narrow tiles may wrap a chip between words, never inside one. */
-.activity { display: inline-flex; flex: 0 1 auto; min-width: min-content; max-width: 100%; align-items: center; align-self: flex-start; gap: .35em; padding: .1em .5em; white-space: normal; overflow-wrap: normal; word-break: normal; border-radius: var(--radius); background: var(--neutral-bg); color: var(--muted); font-size: var(--activity-size); line-height: 1.2; }
-.target .activity:not(:empty) { display: flex; width: fit-content; margin-top: .25rem; }
+/* Narrow tiles may wrap a chip between words, never inside one. Inline
+   content, not a flex box: the tablet's Chrome 119 sizes a blockified
+   inline-flex chip narrower than its text. */
+.activity { display: inline-block; flex: 0 1 auto; min-width: min-content; max-width: 100%; align-self: flex-start; padding: .1em .5em; white-space: normal; overflow-wrap: normal; word-break: normal; border-radius: var(--radius); background: var(--neutral-bg); color: var(--muted); font-size: var(--activity-size); line-height: 1.2; }
+.target .activity:not(:empty) { display: block; width: fit-content; margin-top: .25rem; }
 .activity:empty { display: none; }
-.activity > span { flex: 0 0 .55em; height: .55em; border-radius: 50%; background: currentColor; }
+.activity > span { display: inline-block; width: .55em; height: .55em; margin-inline-end: .35em; vertical-align: middle; border-radius: 50%; background: currentColor; }
 .activity[data-activity="working"] { background: var(--working-bg); color: var(--working); font-weight: 600; }
 .activity[data-activity="idle"] { background: var(--ok-bg); color: var(--ok); }
 @media (prefers-reduced-motion: no-preference) {
