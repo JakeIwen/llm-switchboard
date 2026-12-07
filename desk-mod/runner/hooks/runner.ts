@@ -90,18 +90,20 @@ export class Runner {
       try { appendText(texts, index, (await io.run(step)).text) }
       catch (e) { runError = errorClass(e) }
       const status = await this.completion(io, ticket, steps, index)
+      if (status === 'finished' && runError) return result('failed', 'command caller failed')
       if (status === 'failed') return result('failed', runError ?? 'Error')
       if (status !== 'finished') return runError ? result('failed', runError) : result('declined', unavailable)
     }
     return result('done')
   }
   private async completion(io: RunnerIO, ticket: string, steps: Step[], index: number) {
-    // A lost reply to a read is not a status. A checked step can still
-    // receive the guard's report on its next heartbeat. Never repeat a run.
+    // Missing or incomplete evidence isn't a cancellation. The guard may
+    // still report on its next heartbeat. Retry only the read, never the run.
     for (;;) {
       const a = await this.link.request(io, 'command_status', {ticket})
       const status = stepStatus(a, steps, index, false)
-      if (a !== noAnswer && status !== 'checked') return status
+      if (a.ok === false && a.reason === 'cancelled') return 'cancelled'
+      if (status === 'finished' || status === 'failed' || status === 'declined') return status
       await new Promise<void>(resolve => { io.after(2000, resolve) })
     }
   }

@@ -111,6 +111,24 @@ test('a lost final status retries the read, never the built-in or an invented de
   expect(f.results[0]?.pre_queue_index).toBe(undefined)
 })
 
+test('a readable incomplete completion retries the read without rerunning or declining', async ($, on) => {
+  let reads = 0
+  const f = await setup($, on, {alter: (tool, _, answer) =>
+    tool === 'command_status' && ++reads === 2 ? {ok: true} : answer})
+  await f.send()
+  expect(f.runs).toEqual(['clear ']); expect(f.results).toEqual([])
+  await f.clock.advance(2000)
+  expect(reads).toBe(3); expect(f.runs).toEqual(['clear '])
+  expect(f.results[0]?.outcome).toBe('done')
+})
+
+test('a caller rejection after guard completion stops the rest of the plan', async ($, on) => {
+  const f = await setup($, on, {name: 'm', arg: 'hl', rejectAfterFinish: true})
+  await f.send()
+  expect(f.runs).toEqual(['model haiku'])
+  expect(f.results[0]).toEqual(expect.objectContaining({outcome: 'failed', reason: 'command caller failed'}))
+})
+
 test('a lost declaration reply replays the exact declaration before any built-in', async ($, on) => {
   const declarations: unknown[] = []
   const f = await setup($, on, {alter: (tool, request, a) => {

@@ -226,7 +226,7 @@ class HubLink:
         hello = self._parent.propose()
         if hello is None:
             return False
-        self._report_after_clear(hello)
+        self._report_without_registration(hello)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         welcomed = False
         try:
@@ -282,17 +282,24 @@ class HubLink:
         for result in pending:
             op_id = result.payload["op_id"]
             if time.monotonic() >= frames.results[op_id]:
-                self._send(sock, MessageType.COMMAND_RESULT, **result.payload)
+                kind = MessageType.COMMAND_RESULT if result.notice_written else MessageType.COMMAND_UNDELIVERABLE
+                self._send(sock, kind, **result.payload)
                 frames.results[op_id] = time.monotonic() + COMMAND_RESULT_RETRY_SECONDS
 
-    def _report_after_clear(self, hello: ChannelHello) -> None:
-        if (not self._last_command_welcome or hello.launch_id is None
+    def _report_without_registration(self, hello: ChannelHello) -> None:
+        if (not self._last_command_welcome
                 or not valid_channel_identity(self._parent.pid, self._parent.start)):
             return
         _, pending = self._command_snapshot()
         for result in pending:
-            if result.session == hello.session_id:
-                continue
+            if result.notice_written:
+                if hello.launch_id is None or result.session == hello.session_id:
+                    continue
+                evidence = {"result": result.payload}
+            else:
+                if result.session == hello.session_id and result.payload["reason"] != CommandReason.SESSION_CHANGED:
+                    continue
+                evidence = {"undeliverable": result.payload}
             # This socket never publishes a registration. Older hubs may close
             # it without a response; the normal hello below must still be tried.
             try:
@@ -300,7 +307,7 @@ class HubLink:
                     sock.settimeout(WELCOME_WAIT_SECONDS)
                     sock.connect(self._socket_path)
                     self._send(sock, MessageType.COMMAND_REPORT, parent_pid=self._parent.pid,
-                               parent_start=self._parent.start, result=result.payload)
+                               parent_start=self._parent.start, **evidence)
                     kind, message = protocol.decode(LineReader(sock).read_line(WELCOME_WAIT_SECONDS))
                     if kind is MessageType.COMMAND_ACK and message["op_id"] == result.payload["op_id"]:
                         self._commands.acknowledge(message["op_id"])
@@ -337,7 +344,7 @@ class HubLink:
         elif kind is MessageType.EVENT:
             return self._deliver_event(sock, message, hello)
         elif kind is MessageType.COMMAND and frames is not None:
-            return self._deliver_command(sock, message, hello)
+            return self._deliver_command(sock, message, hello, frames)
         elif kind is MessageType.COMMAND_ACK and frames is not None and message["op_id"] in frames.results:
             self._commands.acknowledge(message["op_id"])
             del frames.results[message["op_id"]]
@@ -361,7 +368,7 @@ class HubLink:
             return UndeliverableReason.SESSION_CHANGED
         return None
 
-    def _deliver_command(self, sock: socket.socket, message: dict, hello: ChannelHello) -> bool:
+    def _deliver_command(self, sock: socket.socket, message: dict, hello: ChannelHello, frames: "_CommandFrames") -> bool:
         ticket = channel_commands.new_ticket()
 
         def reserve_then_write(write):
@@ -375,7 +382,10 @@ class HubLink:
         }, reserve_then_write)
         op_id = message["op_id"]
         if reason is not None:
+            if not self._commands.retain_non_delivery(message, reason):
+                return False
             self._send(sock, MessageType.COMMAND_UNDELIVERABLE, op_id=op_id, reason=reason)
+            frames.results[op_id] = time.monotonic() + COMMAND_RESULT_RETRY_SECONDS
             return reason is not CommandReason.SESSION_CHANGED
         if written:
             self._send(sock, MessageType.COMMAND_DELIVERED, op_id=op_id)
