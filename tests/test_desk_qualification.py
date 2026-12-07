@@ -53,6 +53,13 @@ class QualificationRecordTest(unittest.TestCase):
             json.dumps({"version": 1, "claude": [{"version": "2.1.1", "commands": True, "model": True, "date": DATE, "x": 1}]}).encode(),
             json.dumps({"version": 1, "claude": [{"version": "2.1.1", "commands": True, "model": True, "date": DATE}] * 2}).encode(),
             b"[" * 100 + b"]" * 100,
+            # `true` and 1.0 equal 1 in Python but are not the integer schema version.
+            b'{"version": true, "claude": []}',
+            b'{"version": 1.0, "claude": []}',
+            json.dumps({"version": 1, "claude": [{"version": "2.1.1", "commands": True, "model": True,
+                                                  "date": "2026-02-31T09:00:00Z"}]}).encode(),
+            json.dumps({"version": 1, "claude": [{"version": "2.1.1", "commands": True, "model": True,
+                                                  "date": "2026-13-07T25:00:00Z"}]}).encode(),
         ]
         for payload in bad:
             with self.subTest(payload=payload[:40]):
