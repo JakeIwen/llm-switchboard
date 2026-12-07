@@ -85,13 +85,14 @@
       var ended = v.phase === PHASE.ENDED;
       var state = $("conv-state");
       state.textContent = ended ? L.CUE.ENDED + ": " + v.reason + "." : stateText(v);
-      state.setAttribute("data-phase", v.phase);
+      state.setAttribute("data-phase", v.waitingForMic ? PHASE.STARTING : v.phase);
       $("conv-commands").hidden = ended;
       $("conv-draft-area").hidden = ended;
       $("conv-end").textContent = ended ? END_LABEL.ended : (taps.drive && taps.drive.showing() ? "End" : END_LABEL.active);
     }
 
     function stateText(v) {
+      if (v.waitingForMic) return "Waiting for the mic.";
       if (v.phase !== PHASE.SPEAKING) return STATE_TEXT[v.phase];
       if (v.stopReplyId == null) return "Reply finished. Waiting for the mic.";
       return v.stopListening ? "Reading the reply. Say 'stop it' or tap Stop." : STATE_TEXT[v.phase];

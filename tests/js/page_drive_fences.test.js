@@ -122,7 +122,9 @@ for (const [reason, trigger] of Object.entries({
   [REASON.HUB_UNREACHABLE]: async (h) => { tile(h).click(); h.pending(PATH.STATE)[0].fail(); await settle(); },
   [REASON.REC_HUNG]: async (h) => {
     h.deaf = true;
-    await listening(h);
+    await begin(h);
+    await h.answer(PATH.GRANT, 200, { grant: G.g1, expires_in: 15 });
+    assert.equal(h.state(), "Waiting for the mic.");
     await h.advance(L.LIMITS.WATCHDOG_MS);
   },
   [REASON.REC_LOOP]: async (h) => {

@@ -79,7 +79,8 @@
     }
 
     function overlay(v, command, showing, stop) {
-      line("drive-phase", showing ? L.PHASE_WORD[v.phase] || "" : "");
+      var label = v.waitingForMic ? "WAITING FOR MIC" : L.PHASE_WORD[v.phase];
+      line("drive-phase", showing ? label || "" : "");
       var next = doc.createElement("div");
       if (showing && v.active) COMMANDS.forEach(function (entry) {
         var cmd = entry[0], draft = cmd === C.COMMAND.SEND ? v.draft : undefined;

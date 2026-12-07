@@ -10,6 +10,39 @@ const {
   playFor, slowCancel, voiceSend
 } = require("./page_harness.js");
 
+for (const drive of [false, true]) {
+  test(`${drive ? "Drive" : "Desk"} shows listening only when this recognizer reports capture`, async () => {
+    const h = await paired(undefined, drive ? { hash: "#drive" } : {});
+    const start = drive ? h.$("drive-grid").querySelectorAll("[data-binding]")[0] : h.$("conv-start");
+    const status = drive ? () => h.$("drive-phase").textContent : h.state;
+    const waiting = drive ? "WAITING FOR MIC" : "Waiting for the mic.";
+    const listening = drive ? "LISTENING" : "Listening.";
+    h.deaf = true;
+    start.click();
+    await settle();
+    await h.answer(PATH.STATE, 200, snap());
+    assert.equal(h.recs.length, 0, "grant not acquired");
+    await h.answer(PATH.GRANT, 200, { grant: G.g1, expires_in: 15 });
+    const first = h.rec();
+    assert.equal(first.starts, 1);
+    assert.equal(status(), waiting);
+    first.onaudiostart({});
+    assert.equal(status(), listening);
+    assert.equal(h.said.length, 0, "no page-generated listening cue");
+    assert.ok(h.contexts.every((ctx) => ctx.notes.length === 0));
+    first.onaudioend({});
+    assert.equal(status(), waiting);
+    first.end();
+    assert.equal(h.rec().starts, 1);
+    first.onaudiostart({});
+    assert.equal(status(), waiting, "a stale callback cannot mark a restart ready");
+    h.rec().onaudiostart({});
+    assert.equal(status(), listening);
+    first.onaudioend({});
+    assert.equal(status(), listening, "a stale end cannot clear current readiness");
+  });
+}
+
 test("a Start tap voids an open review and its ticket", async () => {
   const h = await paired();
   h.$("draft").value = "hello";
