@@ -121,6 +121,7 @@ class QualificationChannel:
         kind = read_bounded(self.folder / FAULT_FILE, 32)
         if kind in PROBE_FAULTS and kind not in self.faults:
             self.faults.add(kind)
+            self._event("injected", fault=kind.decode("ascii"))
             self.send({"jsonrpc": "2.0", "method": "notifications/claude/channel", "params": {
                 "content": PROBE_FAULTS[kind], "meta": {"request_id": "qualification-" + kind.decode("ascii")},
             }})

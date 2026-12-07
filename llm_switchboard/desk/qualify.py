@@ -21,7 +21,7 @@ from .run_lock import RunLockHeld, probe
 from .qualify_runtime import Budget, DELAY_ENV, HAIKU, HEIGHT, Launch, LaunchUnsettled, MODEL_DELAY_MS, PANE, QualifyFailure, RUN_SECONDS, Runtime, SCOPE_SECONDS, Scope, Scopes, WIDTH, _runtime_root, installed_binary
 from .qualify_checks import Checks, Terminal, _checks, _idle
 # Names the tests and install_probe.py import from this module's former home.
-from .qualify_checks import HOOKS_HELD, WARM_HAIKU, WARM_SONNET  # noqa: F401
+from .qualify_checks import HOOKS_HELD, WARM_HAIKU  # noqa: F401
 from .qualify_runtime import Answer, CLEANUP_SECONDS, RUN_FILE, RUN_ROOT, SCOPE_PREFIX, SCOPE_SUFFIX  # noqa: F401
 
 

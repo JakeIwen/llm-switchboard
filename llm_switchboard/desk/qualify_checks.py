@@ -19,7 +19,6 @@ from .qualify_runtime import Budget, POLL_SECONDS, DeadlineReached, HAIKU, Launc
 # behind it, so the 3 s delay is observable only as this text.
 HOOKS_HELD = "Running PreModelSwitch hooks"
 WARM_HAIKU = "Reply only QUA44, no tools."
-WARM_SONNET = "Reply only QUA46, no tools."
 APPLIED_HOLD_SECONDS = 0.4
 # The final pinned-binary recheck and the scope cleanup (CLEANUP_SECONDS) follow.
 OPTIONAL_RESERVE_SECONDS = 45
@@ -199,14 +198,32 @@ def _finished(term: Terminal, ticket: str, outcome: str = CommandStepStatus.FINI
     return result
 
 
-def _decline(term: Terminal) -> str:
-    ticket = term.step(term.launch.session, CommandName.EFFORT, "low", stale=True)
-    if not _finished(term, ticket, CommandStepStatus.DECLINED)["busy"]:
-        raise QualifyFailure("guard did not decline the stale declaration")
-    # This is the live built-in's setting, not the tool receipt.
+def _saved_effort(term: Terminal):
+    # 2.1.337 saves `/effort X` per model under modelSettings (the top-level
+    # effortLevel is only the launch default and never moves), so read Haiku's.
     raw = read_bounded(term.scope.folder / "home" / ".claude" / "settings.json", 64 * 1024)
     current = loads_shallow(raw, 10) if raw else {}
-    if not isinstance(current, dict) or current.get("effortLevel") != "medium":
+    models = current.get("modelSettings") if isinstance(current, dict) else None
+    if not isinstance(models, dict):
+        return None
+    entries = [v.get("effortLevel") for k, v in models.items() if isinstance(v, dict) and HAIKU in k]
+    return entries[0] if len(entries) == 1 else None
+
+
+def _decline(term: Terminal) -> str:
+    session = term.launch.session
+    # Positive control: an in-window declaration does change the live setting, so
+    # an unchanged setting after the stale one means a decline, not a no-op.
+    _finished(term, term.step(session, CommandName.EFFORT, "low"))
+    if _saved_effort(term) != "low":
+        raise QualifyFailure("a guarded effort change did not apply, so a decline would prove nothing")
+    ticket = term.step(session, CommandName.EFFORT, "medium", stale=True)
+    if not _finished(term, ticket, CommandStepStatus.DECLINED)["busy"]:
+        raise QualifyFailure("guard did not decline the stale declaration")
+    if not term.find("result", ticket=ticket, outcome="declined"):
+        raise QualifyFailure("the caller was not told the command was declined")
+    # This is the live built-in's setting, not the tool receipt.
+    if _saved_effort(term) != "low":
         raise QualifyFailure("declined effort changed or could not verify the setting")
     mark = len(term.events())
     term.type(QUEUE_PROMPT, resend=True)
@@ -217,29 +234,42 @@ def _decline(term: Terminal) -> str:
     if order != ["queue-attempt", "turn-complete", "command-run"] or term.find("queue-raced", mark):
         raise QualifyFailure("a run from an active turn did not queue to execution after turn completion")
     term.screen(_idle, "queued command did not return to the idle editor")
-    return "stale guard decline left effort unchanged; a mid-turn call reached its hook after turn completion"
+    return ("an in-window effort change applied and a stale one was declined, reported and left it unchanged; "
+            "a mid-turn call reached its hook after turn completion")
+
+
+def _inject(term: Terminal, kind: str) -> int:
+    """Send one synthetic desk event and prove the probe channel delivered it, so a
+    later miss is the hook's or the model's, never an injection that didn't happen."""
+    mark = len(term.events())
+    write_durably(term.scope.folder / FAULT_FILE, kind.encode("ascii"))
+    term.wait(lambda: term.find("injected", mark, fault=kind), "the probe channel did not inject the synthetic event")
+    return mark
+
+
+def _reply(term: Terminal, marker: str) -> None:
+    term.screen(lambda s: _idle(s) and re.search(rf"^\s*[●•]\s+{marker}\s*$", s, re.MULTILINE),
+                f"the event reached the model but Haiku did not render {marker}")
 
 
 def _fail_open(term: Terminal) -> str:
-    mark = len(term.events())
-    write_durably(term.scope.folder / FAULT_FILE, b"catch")
-    term.wait(lambda: term.find("catch", mark), "hook catch did not observe the injected failure")
+    mark = _inject(term, "catch")
+    term.wait(lambda: term.find("catch", mark), "the hook never saw the injected event, so its catch could not run")
     term.screen(lambda s: _idle(s) and "Prompt dropped by a hook: qualification caught failure" in s,
-                "caught hook did not drop the prompt")
+                "the catch ran but the engine did not report the drop")
     if term.find("turn-start", mark):
         raise QualifyFailure("a caught hook failure reached the model")
-    mark = len(term.events())
-    write_durably(term.scope.folder / FAULT_FILE, b"throw")
-    term.wait(lambda: term.find("throw", mark) and term.find("turn-complete", mark),
-              "uncaught hook failure did not reach and complete a Haiku turn", 35)
-    term.screen(lambda s: _idle(s) and re.search(r"^\s*[●•]\s+QUA42\s*$", s, re.MULTILINE),
-                "Haiku did not return the synthetic marker")
-    mark = len(term.events())
-    write_durably(term.scope.folder / FAULT_FILE, b"timeout")
-    term.wait(lambda: term.find("timeout-start", mark) and term.find("turn-complete", mark),
-              "over-budget hook did not reach and complete a Haiku turn", 40)
-    term.screen(lambda s: _idle(s) and re.search(r"^\s*[●•]\s+QUA45\s*$", s, re.MULTILINE),
-                "Haiku did not return the timeout marker")
+    mark = _inject(term, "throw")
+    term.wait(lambda: term.find("throw", mark), "the throwing hook never saw the injected event")
+    term.wait(lambda: term.find("turn-start", mark), "the hook threw but the event was not forwarded to the model", 35)
+    term.wait(lambda: term.find("turn-complete", mark), "the forwarded event never completed a Haiku turn", 35)
+    _reply(term, "QUA42")
+    mark = _inject(term, "timeout")
+    term.wait(lambda: term.find("timeout-start", mark), "the over-budget hook never saw the injected event")
+    term.wait(lambda: term.find("turn-start", mark),
+              "the hook overran its budget but the event was not forwarded to the model", 40)
+    term.wait(lambda: term.find("turn-complete", mark), "the forwarded event never completed a Haiku turn", 40)
+    _reply(term, "QUA45")
     return "caught failure dropped; uncaught throw and hook overrun reached Haiku"
 
 
@@ -324,14 +354,16 @@ def _warm(term: Terminal, prompt: str) -> None:
 
 
 def _terminal_model(term: Terminal) -> str:
-    _typed_model(term, SONNET)
-    _warm(term, WARM_SONNET)
+    session = term.launch.session
+    # Every turn stays on Haiku. The desk switches away from the warmed Haiku;
+    # the typed switch back is the other side of fact 17 and ends on Haiku.
+    _warm(term, WARM_HAIKU)
     mark = len(term.events())
-    ticket = term.step(term.launch.session, CommandName.MODEL, HAIKU)
+    ticket = term.step(session, CommandName.MODEL, SONNET)
     term.wait(lambda: term.find("checked", ticket=ticket), "guard did not check the model declaration")
     def observed():
-        return next((e for e in term.events()[mark:] if _pre_event(e, HAIKU, term.launch.session)
-                     and e.get("requested") == HAIKU and type(e.get("warm")) is bool), None)
+        return next((e for e in term.events()[mark:] if _pre_event(e, SONNET, session)
+                     and e.get("requested") == SONNET and type(e.get("warm")) is bool), None)
     pre = term.wait(observed, "matching command PreModelSwitch without required fields")
     if pre["warm"]:
         term.screen(lambda s: "Switch model?" in s, "terminal evidence did not leave the warm dialog for the operator")
@@ -342,19 +374,26 @@ def _terminal_model(term: Terminal) -> str:
     checked = term.find("checked", ticket=ticket)
     if not checked["ms"] <= pre["observed_ms"] <= done["ms"]:
         raise QualifyFailure("PreModelSwitch was not inside the open desk step")
-    _current_model(term, HAIKU)
-    return "command PreModelSwitch matched the pending step, model and session; Haiku selected"
+    _current_model(term, SONNET)
+    # A typed switch reports the same `source: command` with its own model and session.
+    mark = len(term.events())
+    _typed_model(term, HAIKU)
+    typed = [e for e in term.events()[mark:] if _pre_event(e, HAIKU, session) and e.get("requested") == HAIKU]
+    if not typed:
+        raise QualifyFailure("a typed model switch reported no matching command PreModelSwitch")
+    return ("desk and typed command PreModelSwitch matched their model and session, the desk one inside "
+            "its open step; Haiku selected")
 
 
 def _queued_command(term: Terminal) -> None:
-    command = "/model sonnet"
+    command = f"/model {HAIKU}"
     term.type(command, submit=False)
-    # Only the composer row counts: an earlier "/model sonnet" echo in the
+    # Only the composer row counts: an earlier "/model haiku" echo in the
     # history would match any pattern for the typed text.
     term.screen(lambda s: _composer_holds(s, command), "the composer never showed the typed competitor", 1)
     term.keys("Enter")
-    term.screen(lambda s: bool(re.search(r"^\s*(?:[❯›⏵]\s*)?/model sonnet\b[^\n]*\bqueued\b|"
-                                         r"\bqueued\b[^\n]*/model sonnet\b", s, re.IGNORECASE | re.MULTILINE)),
+    term.screen(lambda s: bool(re.search(rf"^\s*(?:[❯›⏵]\s*)?/model {HAIKU}\b[^\n]*\bqueued\b|"
+                                         rf"\bqueued\b[^\n]*/model {HAIKU}\b", s, re.IGNORECASE | re.MULTILINE)),
                 "submitted competitor was not visibly queued", 1)
 
 
@@ -373,29 +412,26 @@ def _config_model(term: Terminal) -> None:
     term.keys("Enter")
     for _ in range(12):
         screen = term.capture()
-        if re.search(r"^\s*❯[^\n]*\bSonnet\b", screen, re.IGNORECASE | re.MULTILINE):
+        if re.search(r"^\s*❯[^\n]*\bHaiku\b", screen, re.IGNORECASE | re.MULTILINE):
             break
         term.keys("Down")
     else:
-        raise QualifyFailure("listed /config Model row did not offer a selectable Sonnet")
+        raise QualifyFailure("listed /config Model row did not offer a selectable Haiku")
     term.keys("Enter")
-    term.screen(lambda s: bool(re.search(r"\bSonnet\b[^\n]*\bqueued\b|"
-                                         r"^\s*(?:❯\s*)?Model\s{2,}[^\n]*\bSonnet\b", s,
+    term.screen(lambda s: bool(re.search(r"\bHaiku\b[^\n]*\bqueued\b|"
+                                         r"^\s*(?:❯\s*)?Model\s{2,}[^\n]*\bHaiku\b", s,
                                          re.IGNORECASE | re.MULTILINE)),
                 "listed /config Model row did not show the accepted selection", 1)
 
 
 def _overlap(term: Terminal, session: str, competitor, *, prepare=lambda: None) -> str:
+    # All turns stay on Haiku: one warms it, the desk step switches away to
+    # Sonnet and the competitor switches back. No prompt is sent after a competitor.
     _typed_model(term, HAIKU)
-    # No prompt is ever sent after a competitor switches.
     _warm(term, WARM_HAIKU)
-    _typed_model(term, SONNET)
-    # The desk step below switches away from Sonnet, so Sonnet needs the
-    # cached turn that makes the runtime hold its dialog.
-    _warm(term, WARM_SONNET)
     prepare()
     mark = len(term.events())
-    ticket = term.step(session, CommandName.MODEL, HAIKU, ModelSwitch.ALLOWED)
+    ticket = term.step(session, CommandName.MODEL, SONNET, ModelSwitch.ALLOWED)
     try:
         return _overlap_open(term, session, competitor, ticket, mark)
     except QualifyFailure:
@@ -429,9 +465,9 @@ def _overlap_open(term: Terminal, session: str, competitor, ticket: str, mark: i
     checked = term.find("checked", ticket=ticket)
     def competitor_hook():
         events = term.events()[mark:]
-        desk = [e for e in events if _pre_event(e, HAIKU, session) and e.get("requested") == HAIKU
+        desk = [e for e in events if _pre_event(e, SONNET, session) and e.get("requested") == SONNET
                 and e.get("warm") is True and checked["ms"] <= e["observed_ms"] <= done["ms"]]
-        rivals = [e for e in events if _pre_event(e, SONNET, session)]
+        rivals = [e for e in events if _pre_event(e, HAIKU, session)]
         if any(e["observed_ms"] <= done["ms"] for e in rivals):
             raise QualifyFailure("the competing PreModelSwitch overlapped the desk step")
         return desk and rivals
@@ -440,8 +476,8 @@ def _overlap_open(term: Terminal, session: str, competitor, ticket: str, mark: i
     # /config can remain open after a queued Model selection finishes.
     if "Switch model?" not in term.capture() and not _idle(term.capture()):
         term.keys("Escape")
-    _current_model(term, SONNET)
-    return "accepted on screen before desk closure; competitor hook followed closure; Sonnet selected"
+    _current_model(term, HAIKU)
+    return "accepted on screen before desk closure; competitor hook followed closure; Haiku selected"
 
 
 def _switch_fast(term: Terminal, command: str) -> None:
