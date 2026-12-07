@@ -16,11 +16,11 @@ from .codex_threads import CodexCatalog, codex_names
 from .conflict import Conflict
 from .desk.command_protocol import CommandReason
 from .desk.command_rule import CommandName, ParsedCommand, validate_argument
-from .names import Names, claude_names
+from .names import Names
 from .relocate import project_dir
 from .session_id import is_session_id
 from .session_names import MAX_TITLE_LEN
-from .store import Store
+from .store import Entry, Store
 
 FREE = 0
 TAKEN = 3
@@ -29,19 +29,6 @@ UNAVAILABLE = 4
 
 class NameCheckUnavailable(ValueError):
     """A name source could not be checked; its contents are not an answer."""
-
-
-class _ClaudeSnapshot:
-    """The read-only index interface claude_names needs for one check."""
-
-    def __init__(self, newest: dict[str, transcripts.Transcript]):
-        self._newest = newest
-
-    def all(self) -> list[transcripts.Transcript]:
-        return sorted(self._newest.values(), key=lambda row: row.mtime, reverse=True)
-
-    def get(self, session_id: str) -> transcripts.Transcript | None:
-        return self._newest.get(session_id)
 
 
 def _target_paths(directory: Path) -> list[Path]:
@@ -55,14 +42,17 @@ def _target_paths(directory: Path) -> list[Path]:
         return []
 
 
-def strict_claude_index(projects: Path, cwd: str) -> _ClaudeSnapshot:
-    """Read the target's complete set, retaining picker semantics for copies
-    of the same session outside it (the newest transcript stands for it).
+def _claude_names_in_folder(projects: Path, cwd: str, entries: list[Entry]):
+    """Strictly read this project and only resolve external copies of its IDs.
+
+    Include store-only candidates: a transcript in another project can
+    supersede the store's provisional name in the picker.
     """
     target = project_dir(projects, cwd)
     target_paths = _target_paths(target)
+    candidates = {path.stem for path in target_paths} | {entry.session_id for entry in entries}
     other_paths = (path for path in projects.glob("*/*.jsonl")
-                   if path.parent != target and is_session_id(path.stem))
+                   if path.parent != target and path.stem in candidates) if candidates else ()
     newest: dict[str, transcripts.Transcript] = {}
     for paths_to_scan, strict in ((target_paths, True), (other_paths, False)):
         for path in paths_to_scan:
@@ -79,7 +69,9 @@ def strict_claude_index(projects: Path, cwd: str) -> _ClaudeSnapshot:
                     continue
             if row.session_id not in newest or row.mtime > newest[row.session_id].mtime:
                 newest[row.session_id] = row
-    return _ClaudeSnapshot(newest)
+    yield from ((row.session_id, row.cwd, row.title)
+                for row in sorted(newest.values(), key=lambda row: row.mtime, reverse=True))
+    yield from ((entry.session_id, entry.cwd, entry.title) for entry in entries if entry.session_id not in newest)
 
 
 def check_name(cwd: str, session_id: str, title: str, *, projects: Path, store: Store,
@@ -89,15 +81,17 @@ def check_name(cwd: str, session_id: str, title: str, *, projects: Path, store: 
     if (not isinstance(parsed, ParsedCommand) or not is_session_id(session_id)
             or not Path(cwd).is_absolute() or not Path(cwd).is_dir()):
         raise NameCheckUnavailable
-    names = Names(claude_names(strict_claude_index(projects, cwd), store))
+    entries = [entry for entry in store.load().values() if entry.cwd == cwd]
+    rows = tuple(_claude_names_in_folder(projects, cwd, entries))
+    names = Names(lambda: rows)
     if codex is not None:
         # Check the catalog before duplicate detection, even if Claude would
         # otherwise return early. Do not accept Codex's stale cached rows.
         source = codex_names(codex)
-        rows = tuple(source())
+        codex_rows = tuple(source())
         if codex.error:
             raise NameCheckUnavailable
-        names.add_source(lambda: rows)
+        names.add_source(lambda: codex_rows)
     names.refuse_duplicate(cwd, parsed.arg, exclude=session_id)
 
 
