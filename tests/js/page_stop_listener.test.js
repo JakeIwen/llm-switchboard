@@ -193,3 +193,24 @@ for (const fence of ["visibilitychange", "freeze", "window:pagehide", "401", "41
     assert.equal(h.all(PATH.TICKET).length, 0);
   });
 }
+
+
+for (const code of ["service-not-allowed", "audio-capture", "not-allowed"]) {
+  test(`${code} ends only the allowed scope of stop recognition`, async () => {
+    const h = await paired(), a = reply("a"), b = reply("b", "Another reply.");
+    await after(h, [a]);
+    h.utt().fire("start");
+    const rec = h.rec();
+    rec.error(code);
+    rec.end();
+    await h.advance(LIMITS.STOP_RESTART_MS);
+    assert.equal(h.recs.length, 1);
+    assert.ok(stop(h), "recognition errors must not cut the reply");
+    h.utt().fire("end");
+    await h.advance(LIMITS.GUARD_MS);
+    await after(h, [a, b]);
+    h.utt().fire("start");
+    assert.equal(h.recs.length, code === "not-allowed" ? 1 : 2);
+    assert.equal(h.$("stop-listener-warning").hidden, code !== "not-allowed");
+  });
+}

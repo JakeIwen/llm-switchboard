@@ -201,7 +201,7 @@ test("stopping a conversation reply leaves the automatic queue intact", async ()
   await voiceSend(h, "run tests");
   await h.answer(PATH.SEND, 200, { request_id: "spoken", state: "handed_off" });
   h.utt().fire("end");
-  await after(h, [voiceRq("spoken", "answered", "Conversation reply."), reply("auto", "Queued.", { session_id: "s2" })], ts);
+  await after(h, [voiceRq("spoken", "answered", "Long reply ".repeat(80)), reply("auto", "Queued.", { session_id: "s2" })], ts);
   h.cancelTiming = "sync";
   h.$("conv-stop-control").firstChild.click();
   await h.advance(L.LIMITS.STOP_GUARD_MS);
@@ -210,4 +210,12 @@ test("stopping a conversation reply leaves the automatic queue intact", async ()
   h.utt().fire("end");
   await h.advance(4000);
   assert.equal(h.utt().text, "label s2: Queued.");
+  h.utt().fire("end");
+  await guard(h);
+  assert.equal(tile(h).disabled, false);
+  tile(h).click();
+  await settle();
+  assert.equal(h.pending(PATH.STATE).length, 1);
+  assert.ok(h.t < L.estimateMs("Long reply ".repeat(80)) * L.SPEECH_DEADLINE_FACTOR,
+    "the automatic reply and restart did not wait out the first reply's estimate");
 });

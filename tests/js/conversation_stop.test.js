@@ -182,3 +182,129 @@ for (const [why, end] of [[REASON.END_TAPPED, (h) => h.$("conv-end").click()],
     assert.equal(h.recs.length, 1);
   });
 }
+
+
+test("a duplicate settling terminal shifts the acoustic guard but does not open the mic twice", async () => {
+  const h = await replying(), u = h.utt();
+  h.cancelTiming = "never";
+  stop(h).click();
+  u.fire("end");
+  await h.advance(LIMITS.STOP_GUARD_MS - 100);
+  u.fire("error", { error: "canceled" });
+  await h.advance(100);
+  assert.equal(h.recs.length, 1);
+  await h.advance(LIMITS.GUARD_MS - 100);
+  assert.equal(h.state(), "Listening.");
+  assert.equal(h.recs.length, 2);
+  await h.advance(LIMITS.STOP_GUARD_MS);
+  assert.equal(h.recs.length, 2);
+});
+
+for (const release of ["never until after the timeout", "late before the callback"]) {
+  test(`normal reply end fails closed when a release arrives ${release}`, async () => {
+    const h = await replying();
+    const u = h.utt();
+    u.fire("start");
+    const rec = h.rec();
+    u.fire("end");
+    assert.equal(rec.aborts, 1);
+    if (release === "late before the callback") {
+      h.jump(LIMITS.STOP_RELEASE_MS + 1);
+      rec.end();
+    } else {
+      await h.advance(LIMITS.STOP_RELEASE_MS);
+    }
+    assert.equal(h.state(), ended(REASON.REC_HUNG));
+    assert.equal(h.store["desk.stopit"], "off");
+    assert.match(h.$("stop-listener-warning").textContent, /The mic did not close/);
+    h.$("conv-end").click();
+    if (release === "never until after the timeout") {
+      assert.equal(h.$("dictate").disabled, true);
+      assert.equal(h.$("conv-start").disabled, true);
+      h.$("dictate").click();
+      h.$("conv-start").click();
+      assert.equal(h.recs.length, 2);
+      rec.end();
+    }
+    assert.equal(h.recs.length, 2);
+    assert.equal(h.$("dictate").disabled, false);
+    assert.equal(h.$("conv-start").disabled, false);
+  });
+}
+
+test("stale stop-only interim and final results cannot reach the next voice send", async () => {
+  const h = await replying();
+  h.cancelTiming = "sync";
+  h.utt().fire("start");
+  const stale = h.rec();
+  stale.hear("stop it", false);
+  stale.hear("add foreign content", false);
+  stale.hear("send it", true);
+  stale.end();
+  await h.advance(LIMITS.STOP_GUARD_MS);
+  const dictation = h.rec();
+  dictation.hear("dictated words only");
+  stale.hear("append stale final", true);
+  stale.hear("append stale interim", false);
+  assert.equal(h.$("conv-draft").textContent, "dictated words only");
+  assert.equal(h.$("conv-interim").textContent, "");
+  assert.equal(h.all(PATH.TICKET).length, 1);
+  assert.equal(h.all(PATH.SEND).length, 1);
+  dictation.hear("send it");
+  await settle();
+  const ticket = await h.answer(PATH.TICKET, 200, { ticket: "next" });
+  assert.deepEqual(ticket.body, { host: "pi", session_id: "s1", generation: 3, epoch: "e1" });
+  assert.equal(h.all(PATH.TICKET).length, 2);
+  assert.equal(h.all(PATH.SEND).length, 2);
+  assert.deepEqual(h.pending(PATH.SEND)[0].body, { ticket: "next", text: "dictated words only", confirm: "voice",
+    grant: require("./grant_ids.js").G.g1 });
+});
+
+test("read-back and closing cues do not attach a stop-only recognizer even on speech start", async () => {
+  const h = await paired();
+  await converse(h);
+  h.rec().hear("private draft");
+  h.rec().hear("read it back");
+  assert.equal(h.utt().text, "private draft");
+  h.utt().fire("start");
+  assert.equal(h.recs.length, 1);
+  assert.equal(stop(h), null);
+  h.utt().fire("end");
+  await h.advance(LIMITS.GUARD_MS);
+  assert.equal(h.recs.length, 2);
+  h.$("conv-end").click();
+  assert.match(h.utt().text, /Conversation ended/);
+  h.utt().fire("start");
+  assert.equal(h.recs.length, 2);
+  assert.equal(stop(h), null);
+});
+
+test("settling a long reply does not erase the separate uncertainty of another tracked utterance", async () => {
+  const { harness, listening, sent, snap: controllerSnap, rq, flush, DEST } = require("./controller_harness.js");
+  const h = await listening(harness());
+  await sent(h, "r1");
+  const words = "Reply ".repeat(80);
+  h.ctl.snapshot(controllerSnap({ requests: [rq("r1", "answered", words)] }));
+  await h.finish();
+  const u = h.utt();
+  const other = new h.Utterance("Unsettled separate sound.");
+  // An additional tracker entry stands for an utterance with independent
+  // acoustic evidence. Neither its identity nor its deadline is the reply's.
+  h.ctl.track(other);
+  const v = h.view();
+  h.ctl.stopReply(v.serial, v.stopReplyId);
+  assert.equal(h.phase(), PHASE.STOPPING);
+  u.fire("error", { error: "interrupted" });
+  await flush();
+  await h.advance(LIMITS.STOP_GUARD_MS);
+  assert.equal(h.recs.length, 1);
+  assert.equal(h.ctl.soundClear(), false);
+  assert.equal(h.ctl.start(DEST), false);
+  const otherDue = L.estimateMs(other.text) * L.SPEECH_DEADLINE_FACTOR;
+  await h.advance(otherDue - LIMITS.STOP_GUARD_MS - 1);
+  assert.equal(h.recs.length, 1);
+  await h.advance(1);
+  assert.equal(h.phase(), PHASE.LISTENING);
+  assert.equal(h.recs.length, 2);
+  assert.equal(h.ctl.soundClear(), true);
+});
