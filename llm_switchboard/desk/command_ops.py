@@ -87,7 +87,7 @@ class CommandOps:
                 self._bump()
 
     def _register_command_state(self, registration: Registration) -> None:
-        if registration.host == HOST and getattr(registration.identity, "mods", False):
+        if registration.host == HOST and registration.identity.mods:
             registration.command_state_deadline = self._elapsed() + INITIAL_STATE_SECONDS
         else:
             registration.command_state = CommandChannelState.UNAVAILABLE

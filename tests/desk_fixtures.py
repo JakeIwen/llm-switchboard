@@ -4,7 +4,7 @@ client speaking the real socket protocol."""
 
 import atexit
 import dataclasses
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import contextlib
 import hashlib
 import json
@@ -156,6 +156,8 @@ class FakeIdentity:
     claude_pid: int
     claude_start: str
     session_id: str
+    # As on peer.PeerIdentity: an ordinary launch without the desk plugins.
+    mods: bool = field(default=False, kw_only=True)
 
 
 class FakePeer:
