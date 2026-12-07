@@ -95,6 +95,7 @@
   var R = root.DeskConversationRecognition || require("./conversation_recognition.js");
   var Stop = root.DeskStopListenerLogic || require("./stop_listener_logic.js");
   var W = root.DeskConversationWake || require("./conversation_wake.js");
+  var S = root.DeskConversationStraggler || require("./conversation_straggler.js");
   var browserEnv = root.DeskConversationBrowser || require("./conversation_browser.js");
   var PHASE = L.PHASE, FX = L.FX, EV = L.EV, TIMER = L.TIMER, SAY = L.SAY;
   var REASON = L.REASON, CUE = L.CUE, LIMITS = L.LIMITS;
@@ -131,10 +132,8 @@
     // {freshUntil} while the closing cue plays: the grant is still held, and
     // beaten and checked like a conversation's, until the cue ends or fails.
     var closing = null, endCue = null;
-    // {id, epoch}: an abandoned grant request, or the release of the grant
-    // it brought. Start waits for it, so it can't reach the hub after a
-    // newer acquisition and replace that grant (the hub keeps the latest).
-    var straggler = null;
+    // The grant request given up on, which Start waits for (conversation_straggler.js).
+    var straggler = S.create({ fetches: fetches, kind: FETCH.GRANT, release: release, changed: notify });
     // How many times the token was dropped (unpaired): a call made before
     // the last drop answers for an earlier pairing.
     var pairing = 0;
@@ -260,7 +259,7 @@
       var ending = active();
       if (ending && kind) fetches.lateCause(call);
       if (ending || send) dispatch({ type: EV.HUB_STATUS, status: status, earlier401: earlier401, own: ending && !!kind, send: send });
-      if (straggler && straggler.id === call) forgetStraggler(call);
+      straggler.forget(call);
     }
 
     // The answer of a fetch an end left behind, as the event its call
@@ -304,9 +303,7 @@
     }
 
     function took(state, from) {
-      if (from === SNAPSHOT_FROM.POLL && state && straggler && state.epoch !== straggler.epoch) {
-        forgetStraggler(straggler.id);
-      }
+      if (from === SNAPSHOT_FROM.POLL && state) straggler.epochSeen(state.epoch);
       if (!state) return silence(REASON.UNUSABLE);
       var why = !active() && closing && L.targetProblem(c.dest, state);
       dispatch({ type: EV.SNAPSHOT, snapshot: state, earlier: from === SNAPSHOT_FROM.EARLIER_PAIRING });
@@ -370,7 +367,7 @@
         if (!settle(FETCH.GRANT, id)) {
           if (r.status === 200) silence(REASON.GRANT_LOST);
           late(id, refused, r);
-          return straggled(id, got);
+          return straggler.answered(id, got);
         }
         clearTimer(TIMER.STEP);
         if (!got) return dispatch(refused);
@@ -390,36 +387,7 @@
       }
     }
 
-    // The grant request is left open when the conversation gives up on it,
-    // and never aborted: once the hub has read a request it runs it to
-    // completion, behind the state lock if need be, and grants whatever free
-    // target it names. Neither an abort nor a page-side timer proves it won't
-    // still do so, so Start waits until one of two things does: its response
-    // arrives (and a grant in it is released), or a poll shows a new hub
-    // epoch (the request named the old one, and its connection died with
-    // that hub process). A request that fails with no response, before or
-    // after the page gave up on it, leaves Start refused until the epoch
-    // changes or the page is reloaded.
-    function abandonGrant() {
-      var f = fetches.get(FETCH.GRANT);
-      if (!f) return false;
-      abandon(FETCH.GRANT, false);
-      straggler = { id: f.id, epoch: c.dest.epoch };
-      return true;
-    }
-
-    // An abandoned grant request answered: a grant it brought is released
-    // at once, and Start waits for that release to settle.
-    function straggled(id, got) {
-      if (!got) return forgetStraggler(id);
-      release(got).then(function () { forgetStraggler(id); });
-    }
-
-    function forgetStraggler(id) {
-      if (!straggler || straggler.id !== id) return;
-      straggler = null;
-      notify();
-    }
+    function abandonGrant() { return straggler.abandon(c.dest.epoch); }
 
     // One beat in flight, every BEAT_MS, abandoned after BEAT_ABORT_MS; only
     // the current beat's success renews freshness. Any other answer, a
@@ -680,7 +648,7 @@
     function active() { return L.active(c); }
 
     function canStart() {
-      if (active() || straggler || utt || sound.busy(env.now()) || (listener && listener.blocker())) return false;
+      if (active() || straggler.waiting() || utt || sound.busy(env.now()) || (listener && listener.blocker())) return false;
       // Not proof of quiet when false, but proof of sound when true.
       return !(env.synth && (env.synth.speaking || env.synth.pending));
     }
@@ -743,7 +711,7 @@
     // Why canStart() is false, for the view: a BLOCKER, or null when it is true.
     function blocker() {
       if (active()) return L.BLOCKER.IN_PROGRESS;
-      if (straggler) return L.BLOCKER.LETTING_GO;
+      if (straggler.waiting()) return L.BLOCKER.LETTING_GO;
       if (listener && listener.blocker()) return listener.blocker();
       return canStart() ? null : L.BLOCKER.NOT_QUIET;
     }
