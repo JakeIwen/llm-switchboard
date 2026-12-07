@@ -5,12 +5,17 @@ named constant here so the state machine, the adapters and the tests agree.
 """
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from enum import Enum, StrEnum
 import re
 
 from ..host_protocol import HOST_PATTERN
 from ..session_id import is_session_id
 from .refusals import Refusal
+
+if TYPE_CHECKING:
+    from .command_protocol import CommandChannelState
+    from .startup_identity import LaunchIdentity
 
 # The desk's fixed name for the Pi's own sessions; a Mac's sessions carry
 # its host name (v1's host-name rule) and reach the hub over the Mac link.
@@ -268,6 +273,11 @@ class Registration(LaunchScope):
     link_key: str | None = None
     machine: str | None = None
     launch_id: str | None = None
+    command_state: "CommandChannelState | None" = None
+    command_outstanding: str = ""
+    command_claude_version: str = ""
+    command_state_deadline: float | None = None
+    command_managed_pane: "LaunchIdentity | None" = None
 
 
 @dataclass(frozen=True)

@@ -43,6 +43,7 @@ class OperatorOp(str, Enum):
     CLEAR = "clear"
     SENDS = "sends"
     VOICE = "voice"
+    COMMANDS = "commands"
     ENROLL = "enroll"
     UNENROLL = "unenroll"
     STARTUP_VIEW = "startup_view"

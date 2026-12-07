@@ -247,6 +247,13 @@ class PairingTokens:
                 raise DeskError(403, Refusal.PAGE_OUT_OF_DATE)
             if prior != self._prior(token_hash):
                 raise DeskError(409, Refusal.ACTIVATION_RACED)
+            # Keep the old activation until the authorized write returns. Block
+            # registration of a new writer for this token during the wait.
+            if self._commands_for_token(token_hash):
+                self._wait_for_command_activation(token_hash)
+                token_hash = self._known_token(token)
+                if prior != self._prior(token_hash):
+                    raise DeskError(409, Refusal.ACTIVATION_RACED)
             count = self._activations.get(token_hash, [0, None])[0] + 1
             activation = self._token_bytes(ACTIVATION_BYTES).hex()
             self._activations[token_hash] = [count, activation]
@@ -307,7 +314,7 @@ class PairingTokens:
 
             def running() -> bool:
                 return any((token_id is None or key[:TOKEN_ID_LENGTH] == token_id) and key not in self._tokens
-                           for key in self._tokens_in_use)
+                           for key in self._tokens_in_use.keys() | self._command_writer_tokens())
             settled = self._changed.wait_for(lambda: not running(), self.revoke_wait_seconds)
             return Revoked(len(doomed), settled, stored)
 

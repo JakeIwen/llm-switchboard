@@ -143,7 +143,7 @@ class GuardTest(HttpCase):
     def test_activity_is_in_target_not_a_top_level_field(self):
         status, _, body = self.call("GET", "/desk/api/state", token=self.pair())
         self.assertEqual(status, 200)
-        self.assertEqual(set(body), {"version", "epoch", "sends_enabled", "voice_confirm_enabled",
+        self.assertEqual(set(body), {"version", "epoch", "run_id", "sends_enabled", "voice_confirm_enabled", "commands_enabled",
                                      "lock_store_error", "targets", "requests", "links", "admission_refusals",
                                      "candidates", "pi_enrollment_cap"})
         self.assertEqual(body["pi_enrollment_cap"], MAX_ENROLLED)
@@ -251,7 +251,7 @@ class PairingHttpTest(HttpCase):
                          (412, {"error": "stale page"}))
         status, _, view = self.call("GET", "/desk/api/state", token=self.activate(claimed["token"]))
         self.assertEqual(status, 200)
-        self.assertEqual(set(view), {"version", "epoch", "sends_enabled", "voice_confirm_enabled", "lock_store_error",
+        self.assertEqual(set(view), {"version", "epoch", "run_id", "sends_enabled", "voice_confirm_enabled", "commands_enabled", "lock_store_error",
                                      "targets", "requests", "links", "admission_refusals", "candidates", "pi_enrollment_cap"})
 
 

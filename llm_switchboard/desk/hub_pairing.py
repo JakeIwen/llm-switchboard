@@ -41,7 +41,8 @@ class HubPairing:
         return {}
 
     def _op_revoke(self, message: dict) -> dict:
-        """Not stored or not settled answers `ok: false` with both facts, so
+        """Unsettled means a startup acknowledgement or command writer is still
+        in flight. Not stored or not settled answers `ok: false` with both facts, so
         `desk revoke` can name each and the exact command to run again. Success
         says `stored: True` too: an older hub's success lacks it, and `desk
         revoke` takes only this hub's word that the file changed."""

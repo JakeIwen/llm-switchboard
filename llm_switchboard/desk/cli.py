@@ -63,6 +63,8 @@ def main(argv=None) -> int:
     sends.add_argument("value", choices=("on", "off"))
     voice = commands.add_parser("voice", help="allow or refuse sends confirmed by voice in a conversation (persisted)")
     voice.add_argument("value", choices=("on", "off"))
+    command_switch = commands.add_parser("commands", help="turn terminal commands on or off (persisted)")
+    command_switch.add_argument("value", choices=("on", "off"))
     for name, text in (("enroll", "let the desk route to a session"), ("unenroll", "stop routing to a session")):
         command = commands.add_parser(name, help=text)
         command.add_argument("session_id")
@@ -180,6 +182,10 @@ def _sends(args, config):
 
 def _voice(args, config):
     return _switch(args, config, OperatorOp.VOICE, DeskSettings.set_voice_confirm_enabled)
+
+
+def _commands(args, config):
+    return _operator(config, OperatorOp.COMMANDS, enabled=args.value == "on")
 
 
 def _enrollment_change(config: DeskConfig, op: OperatorOp, edit_file, **fields) -> bool | None:
@@ -360,7 +366,7 @@ def _install_config(args, config):
 
 _COMMANDS = {
     "serve": _serve, "pair": _pair, "revoke": _revoke, "status": _status, "clear": _clear,
-    "sends": _sends, "voice": _voice, "enroll": _enroll, "unenroll": _unenroll, "ack": _ack, "flags": _flags,
+    "sends": _sends, "voice": _voice, "commands": _commands, "enroll": _enroll, "unenroll": _unenroll, "ack": _ack, "flags": _flags,
     "install-config": _install_config, "clear-stopped": _clear_stopped, "link-fence": _link_fence,
     "link-authorize": _link_authorize, "link-revoke": _link_revoke, "relay": _relay,
     "relay-install": _relay_install,
