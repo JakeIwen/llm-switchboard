@@ -11,7 +11,7 @@ from .durable_write import write_durably
 from .qualify_channel import EVIDENCE_FILE, EVIDENCE_LIMIT, FAULT_FILE, REQUEST_FILE, OWN_RUNNER, OWN_PROMPT, QUEUE_PROMPT, write_probe_json
 from .shallow_json import loads_shallow
 from .terminal_status import status_rows
-from .qualify_runtime import Budget, DeadlineReached, HAIKU, Launch, PANE, QualifyFailure, SONNET, Scope, WIDTH
+from .qualify_runtime import Budget, POLL_SECONDS, DeadlineReached, HAIKU, Launch, PANE, QualifyFailure, SONNET, Scope, WIDTH
 
 
 # The screen while the desk step's PreModelSwitch hooks run (2.1.337): a
@@ -23,6 +23,7 @@ WARM_SONNET = "Reply only QUA46, no tools."
 APPLIED_HOLD_SECONDS = 0.4
 # The final pinned-binary recheck and the scope cleanup (CLEANUP_SECONDS) follow.
 OPTIONAL_RESERVE_SECONDS = 45
+CLEAR_BARRIER_SECONDS = 1.5
 SUBMIT_RETRIES = 3
 SUBMIT_SETTLE_SECONDS = 0.5
 _FAST = frozenset({"fast", "fast-mode"})
@@ -40,6 +41,12 @@ class Terminal:
             yield
         finally:
             self.budget = full
+
+    def settle(self, seconds: float) -> None:
+        stop = self.budget.runtime.clock() + seconds
+        while self.budget.runtime.clock() < stop:
+            self.budget.remaining()
+            self.budget.runtime.sleep(POLL_SECONDS)
 
     def tmux(self, *args: str) -> str:
         result = self.budget.command((*self.scope.tmux, *args), self.launch.env, maximum=1)
@@ -244,6 +251,10 @@ def _clear(term: Terminal, pid: int) -> str:
     if not new or new == old or not term.find("session-end", mark, session=old, reason="clear"):
         raise QualifyFailure("clear had no changed session id or matching session.end")
     term.wait(lambda: term.budget.runtime.session(term.scope.folder, pid) == new, "new session id not in registry")
+    # A negative claim needs the observer's reporting loop (every 250 ms) to have
+    # had its chances after the editor is idle again.
+    term.screen(_idle, "the cleared session did not return to an idle editor", 10)
+    term.settle(CLEAR_BARRIER_SECONDS)
     if term.find("session-start", mark):
         raise QualifyFailure("clear fired a new session.start")
     return "guard and registry agree on the successor; old session.end fired without session.start"

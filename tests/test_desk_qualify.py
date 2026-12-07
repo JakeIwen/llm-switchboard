@@ -47,6 +47,7 @@ class FakeLinux:
         self.pending = ""
         self.late_polls = 0
         self.restore_at = None
+        self.start_at = None
         self.lost_enter = False
 
     def clock(self):
@@ -56,6 +57,9 @@ class FakeLinux:
         self.now += seconds
         if self.channel is not None and self.scopes:
             self.channel.poll_request()
+            if self.start_at is not None and self.now >= self.start_at:
+                self.start_at = None
+                self.observe("session-start", session=self.current_session)
             if self.restore_at is not None and self.now >= self.restore_at:
                 self.restore_at = None
                 self.draft = OWN_PROMPT
@@ -165,6 +169,8 @@ class FakeLinux:
         elif name == "clear":
             self.observe("session-end", session=self.current_session, reason="clear")
             self.current_session = str(uuid4())
+            if self.behavior == "late-start":
+                self.start_at = self.now + 1.0
             self.finish()
         elif name == "model":
             self.pre(arg)
@@ -421,6 +427,11 @@ class QualificationTest(unittest.TestCase):
         self.assertTrue(any("ran out of its time budget" in line and line.startswith("FAIL model overlap")
                             for line in self.report), self.report)
         self.assertFalse(run.scopes)
+
+    def test_a_session_start_reported_after_the_clear_still_fails_fact_20(self):
+        run = FakeLinux(behavior="late-start")
+        self.assertEqual(self.run_qualification(run), 1, self.report)
+        self.assertTrue(any(l.startswith("FAIL fact 20") and "new session.start" in l for l in self.report), self.report)
 
     def test_daily_skip_says_what_is_and_is_not_qualified(self):
         for model, phrase in ((True, "already qualified"),
