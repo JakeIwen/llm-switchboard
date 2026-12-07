@@ -138,6 +138,15 @@
       invalidate();
       return !!reason;
     }
+    // Listening was paused page-wide: the session's results, its pending
+    // restart and the recognizer are revoked and the attachment gives up for
+    // this utterance, but its acoustic evidence stays, as after a recognizer
+    // failure, so a suspicious end is still classified.
+    function quiet() {
+      if (attachment) { attachment.gaveUp = true; attachment.onStop = null; }
+      abortSession();
+      opts.changed(false);
+    }
     function setEnabled(value) {
       enabled = value && !(held && held.timedOut);
       if (enabled && releaseWarning === CLOSED) releaseWarning = "";
@@ -162,7 +171,7 @@
         });
       };
     }
-    return { wire: wire, attach: attach, terminal: terminal, invalidate: invalidate, blocker: blocker, setEnabled: setEnabled,
+    return { wire: wire, attach: attach, terminal: terminal, invalidate: invalidate, quiet: quiet, blocker: blocker, setEnabled: setEnabled,
       draftingReleased: function () { start(attachment); }, enabled: function () { return enabled; }, warning: warning,
       releaseDue: function () { return held ? held.due : null; },
       listening: function (u) { return !!session && !session.errored && attachment.u === u; } };

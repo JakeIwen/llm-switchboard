@@ -6,11 +6,17 @@
 (function (root) {
   "use strict";
 
-  // `listening` is the only phase with an open mic.
+  // `listening` is the only phase with an open mic. `paused`: listening is
+  // paused page-wide (listen_pause.js) where the mic would have opened.
   var PHASE = Object.freeze({
     OFF: "off", STARTING: "starting", LISTENING: "listening", READING: "reading",
-    SENDING: "sending", WAITING: "waiting", SPEAKING: "speaking", STOPPING: "stopping", ENDED: "ended"
+    SENDING: "sending", WAITING: "waiting", SPEAKING: "speaking", STOPPING: "stopping", PAUSED: "paused", ENDED: "ended"
   });
+
+  // What a mic opening is for (toListening): a new turn (the draft cleared,
+  // fresh idle and turn limits), a recognizer restart inside the same turn
+  // (its limits kept), or a resume after a pause (the draft kept, fresh limits).
+  var OPEN = Object.freeze({ TURN: "turn", RESTART: "restart", RESUME: "resume" });
 
   // Mirrors model.ConfirmMode, model.RequestState and model.RegistrationState
   // (tests/test_desk_conversation_js.py fails if they drift).
@@ -38,6 +44,8 @@
     TURN_MS: 5 * 60 * 1000,
     ACK_WAIT_MS: 30 * 1000,
     REPLY_WAIT_MS: 10 * 60 * 1000,
+    // Time parked in `paused` before the conversation ends by itself.
+    PAUSE_MS: 10 * 60 * 1000,
     QUICK_END_MS: 1000,
     QUICK_ENDS: 3,
     BEAT_MS: 5000,
@@ -68,7 +76,8 @@
   // so one name can't mean two timers.
   var TIMER = Object.freeze({
     GUARD: "guard", WATCHDOG: "watchdog", IDLE: "idle", TURN: "turn", ACK: "ack", REPLY: "reply",
-    BEAT: "beat", BEAT_ABORT: "beat_abort", TICK: "tick", SPEECH: "speech", STEP: "step", STOP_SETTLE: "stop_settle"
+    BEAT: "beat", BEAT_ABORT: "beat_abort", TICK: "tick", SPEECH: "speech", STEP: "step", STOP_SETTLE: "stop_settle",
+    PAUSE: "pause"
   });
 
   // What an utterance is for; the end of the conversation's own last cue is
@@ -78,7 +87,9 @@
   var FX = Object.freeze({
     LISTEN: "listen", STOP_LISTEN: "stopListen", SAY: "say", INTERIM: "interim",
     TIMER: "timer", CLEAR_TIMER: "clearTimer", SNAPSHOT: "snapshot", WAKE_LOCK: "wakeLock",
-    GRANT: "grant", TICKET: "ticket", SEND: "send", END: "end", CUT_REPLY: "cutReply", SETTLED_CUT: "settledCut"
+    GRANT: "grant", TICKET: "ticket", SEND: "send", END: "end", CUT_REPLY: "cutReply", SETTLED_CUT: "settledCut",
+    // The spoken pause command: the controller has the page latch its flag.
+    PAUSE_ON: "pauseOn"
   });
 
   var EV = Object.freeze({
@@ -90,17 +101,19 @@
     TIMEOUT: "timeout", TICKET_OK: "ticket_ok", TICKET_FAIL: "ticket_fail",
     SEND_OK: "send_ok", SEND_REFUSED: "send_refused", SEND_UNKNOWN: "send_unknown",
     // A status other than 200 from the hub, on any call the page makes.
-    HUB_STATUS: "hub_status"
+    HUB_STATUS: "hub_status",
+    // The page-wide listening pause went on or off (listen_pause.js).
+    PAUSE: "pause", RESUME: "resume"
   });
 
   var SPEECH_TERMINAL = Object.freeze({ END: "end", ERROR: "error", WATCHDOG: "watchdog" });
   var SPEECH_ERROR = Object.freeze({ INTERRUPTED: "interrupted", CANCELED: "canceled", NOT_ALLOWED: "not-allowed" });
-  var COMMAND = Object.freeze({ SEND: "send", SCRATCH: "scratch", READBACK: "readback", STOP: "stop" });
+  var COMMAND = Object.freeze({ SEND: "send", SCRATCH: "scratch", READBACK: "readback", STOP: "stop", PAUSE: "pause" });
 
   // Both the recognizers and the controls take their phrases from here.
   var PHRASES = Object.freeze({
     [COMMAND.SEND]: "Send it", [COMMAND.SCRATCH]: "Scratch that",
-    [COMMAND.READBACK]: "Read it back", [COMMAND.STOP]: "Stop listening",
+    [COMMAND.READBACK]: "Read it back", [COMMAND.STOP]: "Stop listening", [COMMAND.PAUSE]: "Pause listening",
     [EV.STOP_REPLY]: "Stop it"
   });
   var STOP_WORDS = PHRASES[EV.STOP_REPLY].toLowerCase();
@@ -113,6 +126,7 @@
     OVERFLOW: "Too long. The draft was cleared.",
     CANT_SEND: "Can't send that",
     NO_SPOKEN: "No spoken summary.",
+    PAUSED: "Paused.",
     ENDED: "Conversation ended"
   });
 
@@ -159,7 +173,8 @@
     // Said after an end's cause once the send it left open was accepted.
     HANDED_OFF: "the prompt was handed off; check the session for its reply",
     NO_REPLY: "the request ended without a reply",
-    REPLY_TIMEOUT: "no reply came in ten minutes"
+    REPLY_TIMEOUT: "no reply came in ten minutes",
+    PAUSED: "listening was paused for ten minutes"
   });
 
   // Why Start conversation is refused right now, shown under the control.
@@ -183,7 +198,7 @@
   function withDetail(reason, detail) { return detail ? reason + ": " + detail : reason; }
 
   var api = {
-    PHASE: PHASE, CONFIRM: CONFIRM, REQUEST_STATE: REQUEST_STATE, REGISTRATION: REGISTRATION,
+    PHASE: PHASE, OPEN: OPEN, CONFIRM: CONFIRM, REQUEST_STATE: REQUEST_STATE, REGISTRATION: REGISTRATION,
     LIMITS: LIMITS, GRANT_ID: GRANT_ID, SPEECH_DEADLINE_FACTOR: SPEECH_DEADLINE_FACTOR, TIMER: TIMER,
     SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, PHRASES: PHRASES, STOP_WORDS: STOP_WORDS, SPEECH_TERMINAL: SPEECH_TERMINAL, SPEECH_ERROR: SPEECH_ERROR, CUE: CUE, REASON: REASON, BLOCKER: BLOCKER, withDetail: withDetail
   };

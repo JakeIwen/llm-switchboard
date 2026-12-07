@@ -364,3 +364,34 @@ test("Desk playback Stop remains the same single reachable control inside an end
   assert.equal(slot.parentElement, h.$("page"));
   assert.equal(stop(h), next);
 });
+
+for (const early of [true, false]) {
+  test(`quiet() revokes the stop-only session and restarts nothing; ${early ? "an early end is still" : "an ordinary end is not"} classified, with a delayed release`, async () => {
+    const h = await paired(), r = reply("r", "Words ".repeat(12));
+    await after(h, [r]);
+    const u = h.utt();
+    u.fire("start");
+    const rec = h.rec(), cancels = h.synth.cancels;
+    assert.equal(h.recs.length, 1);
+    h.listener.quiet();
+    assert.equal(rec.aborts, 1);
+    rec.hear("stop it", false);
+    rec.hear("stop it");
+    assert.equal(h.synth.cancels, cancels, "revoked results stop nothing");
+    assert.equal(h.synth.speaking, true, "the reply keeps playing");
+    if (early) u.fire("end");
+    await h.advance(1000);
+    rec.end(); // the release arrives within STOP_RELEASE_MS
+    await h.advance(LIMITS.STOP_RESTART_MS + 1000);
+    if (!early) u.fire("end");
+    await h.advance(LIMITS.STOP_RESTART_MS);
+    assert.equal(h.recs.length, 1, "no restart after quiet()");
+    const line = h.$("stop-listener-warning");
+    if (early) assert.match(line.textContent, /cut short/);
+    else assert.equal(line.hidden, true);
+    assert.doesNotMatch(line.textContent, /mic did not close/);
+    assert.equal(h.$("draft").value, "");
+    assert.equal(h.all(PATH.TICKET).length, 0);
+    assert.equal(h.all(PATH.SEND).length, 0);
+  });
+}

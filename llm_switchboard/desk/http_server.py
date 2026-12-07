@@ -68,6 +68,7 @@ STATIC_ROUTES = {
     "/desk/conversation_vocabulary.js": (STATIC_DIR / "conversation_vocabulary.js", _JS),
     "/desk/conversation_admission.js": (STATIC_DIR / "conversation_admission.js", _JS),
     "/desk/conversation_draft.js": (STATIC_DIR / "conversation_draft.js", _JS),
+    "/desk/conversation_pause.js": (STATIC_DIR / "conversation_pause.js", _JS),
     "/desk/conversation_browser.js": (STATIC_DIR / "conversation_browser.js", _JS),
     "/desk/conversation_logic.js": (STATIC_DIR / "conversation_logic.js", _JS),
     "/desk/sound_tracker.js": (STATIC_DIR / "sound_tracker.js", _JS),

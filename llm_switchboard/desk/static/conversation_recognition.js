@@ -68,8 +68,10 @@
         o.changed();
       };
       r.onresult = function (e) {
-        if (!mine()) return;
         for (var i = e.resultIndex; i < e.results.length; i++) {
+          // Checked per result: one result (pause listening, send it) can
+          // drop this recognizer, and the rest of its event goes with it.
+          if (!mine()) return;
           var result = e.results[i];
           if (result.isFinal) lastFinalAt = env.now();
           o.dispatch({ type: EV.RESULT, text: result[0].transcript, final: !!result.isFinal });

@@ -21,9 +21,12 @@
 //       wakeLock, AbortController}; `now` is a monotonic ms clock
 //       (performance.now), `wakeLock` is navigator.wakeLock or null.
 //     deps: {selectedId(), visible(), voiceAvailable(), onChange(view),
-//       lateSound()}: read at the moments the plan checks them; onChange
-//       after every change; lateSound() when a late end or error of the
-//       page's own speech arrives, true when it stopped a one-shot dictation.
+//       lateSound(), paused(), pauseOn()}: read at the moments the plan
+//       checks them; onChange after every change; lateSound() when a late
+//       end or error of the page's own speech arrives, true when it stopped
+//       a one-shot dictation; paused(), the page-wide listening pause,
+//       sampled into every event when it is dequeued (none: never paused);
+//       pauseOn(), the spoken "pause listening": the page latches its flag.
 //   start(dest)       The Start tap. dest = {host, session_id, generation,
 //                     label, epoch} frozen from the tapped control. False
 //                     (and nothing happens) unless canStart().
@@ -77,10 +80,14 @@
 //                     deps.onChange fires when it turns true (the guard and
 //                     the quiet period end on a timer). It says nothing about
 //                     a conversation: Dictate also needs !holds().
+//   listenPause(on)   The page-wide pause went on or off, after the page
+//                     latched its flag: applied in the outside-event order.
 //   view()            {phase, active, serial, dest, label, draft, interim, reason,
-//                     speaking, canStart, soundClear, reply}: everything the
-//                     view shows; `reply` is {text, spoken} of the current
-//                     request once a snapshot holds it, else null.
+//                     speaking, canStart, soundClear, reply, listenPaused,
+//                     opening}: everything the view shows; `reply` is {text,
+//                     spoken} of the current request once a snapshot holds
+//                     it, else null; `listenPaused` the flag now; `opening`
+//                     a resume waiting in `paused` for its guard.
 //   holds()           A conversation is active or its closing cue plays: the
 //                     page disables Dictate, Review, Send, Test, Play and its
 //                     own reply speech, and leaves speech to the controller.
@@ -165,6 +172,7 @@
           next.uncertainUntil = sound.uncertainUntil(next.type === EV.STOP_TERMINAL && settlement ? settlement.entry : null);
           if (next.type === EV.STOP_REPLY) next.liveReplyId = replyId();
           next.voice = !!deps.voiceAvailable();
+          next.paused = listenPaused();
           var r = L.reduce(c, next);
           c = r.c;
           r.fx.forEach(run);
@@ -176,6 +184,7 @@
     }
 
     function notify() { if (deps.onChange) deps.onChange(view()); }
+    function listenPaused() { return !!(deps.paused && deps.paused()); }
 
     var RUN = {};
     RUN[FX.LISTEN] = mic.start;
@@ -192,6 +201,7 @@
     RUN[FX.CUT_REPLY] = cutReply;
     RUN[FX.SETTLED_CUT] = function (fx) { sound.settledCut(settlement.entry, fx.until); abandonSettlement(); };
     RUN[FX.END] = function (fx) { teardown(fx.reason, fx.cue); };
+    RUN[FX.PAUSE_ON] = function () { if (deps.pauseOn) deps.pauseOn(); };
 
     function run(fx) { RUN[fx.fx](fx); }
 
@@ -722,7 +732,8 @@
         interim: interim, endCue: endCue, stopReplyId: replyId(), stopListening: !!(utt && listener && listener.listening(utt.u)),
         waitingForMic: c.phase === PHASE.LISTENING && !mic.capturing(),
         reason: c.reason, speaking: !!utt, canStart: canStart(), soundClear: soundClear(),
-        reply: L.currentReply(c), ownUnresolved: L.ownUnresolved(c)
+        reply: L.currentReply(c), ownUnresolved: L.ownUnresolved(c),
+        listenPaused: listenPaused(), opening: c.phase === PHASE.PAUSED && c.guardFor !== null
       };
     }
 
@@ -738,6 +749,9 @@
       command: function (cmd, draft) {
         if (c.phase !== PHASE.LISTENING || (cmd === L.COMMAND.SEND && (interim || draft !== c.draft))) return notify();
         clock.heard(false, function () { dispatch({ type: EV.COMMAND, command: cmd }); });
+      },
+      listenPause: function (on) {
+        clock.heard(false, function () { dispatch({ type: on ? EV.PAUSE : EV.RESUME }); });
       },
       endTap: function () { endIfActive(REASON.END_TAPPED); },
       hidden: function () { endIfActive(REASON.HIDDEN); },

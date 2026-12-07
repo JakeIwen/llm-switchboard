@@ -14,7 +14,7 @@
   var G = root.DeskConversationAdmission || require("./conversation_admission.js");
   var OUTSTANDING = G.OUTSTANDING, findTarget = G.findTarget, requestsFor = G.requestsFor;
   var requestsReadable = G.requestsReadable, targetProblem = G.targetProblem;
-  var PHASE = V.PHASE, CONFIRM = V.CONFIRM, REQUEST_STATE = V.REQUEST_STATE, REGISTRATION = V.REGISTRATION;
+  var PHASE = V.PHASE, OPEN = V.OPEN, CONFIRM = V.CONFIRM, REQUEST_STATE = V.REQUEST_STATE, REGISTRATION = V.REGISTRATION;
   var LIMITS = V.LIMITS, GRANT_ID = V.GRANT_ID, SPEECH_DEADLINE_FACTOR = V.SPEECH_DEADLINE_FACTOR;
   var TIMER = V.TIMER, SAY = V.SAY, FX = V.FX, EV = V.EV, COMMAND = V.COMMAND, CUE = V.CUE;
   var REASON = V.REASON, BLOCKER = V.BLOCKER, withDetail = V.withDetail;
@@ -23,6 +23,11 @@
   var D = root.DeskConversationDraft || require("./conversation_draft.js");
   var normalizeCommand = D.normalizeCommand, command = D.command, appendDraft = D.appendDraft;
   var draftProblem = D.draftProblem, estimateMs = D.estimateMs;
+  // The pause rules (conversation_pause.js), given the reducer's own steps
+  // (function declarations, so hoisted).
+  var P = (root.DeskConversationPause || require("./conversation_pause.js")).create({ finish: finish,
+    toListening: toListening, speakInTurn: speakInTurn, admissionProblem: admissionProblem, closeMic: closeMic,
+    revokeGuard: revokeGuard, timer: timer, clearTimer: clearTimer });
 
   // The ends the page decides by itself, the only ones its closing cue may
   // follow (the controller adds that the grant is held and fresh, the page
@@ -69,8 +74,11 @@
       // the request ids and lock owners seen on the target, judged when it settles.
       posted: false, evidence: null,
       current: null, seenCurrent: false, sentCueLive: false, pendingReply: null,
-      // Which mic opening the pending guard timer is for: "turn" or "resume".
+      // Which mic opening (an OPEN) the pending guard timer is for.
       guardFor: null, guardAfterStop: false, settlement: null,
+      // Set by a pause until a mic opens: the opening a resume makes (an
+      // OPEN), and when the pause limit falls due once parked.
+      pendingOpen: null, pauseAt: null,
       quickEnds: 0, listenAt: null, freshUntil: 0, snap: null,
       // The drafting deadlines as absolute times; their timers may fire late.
       turnAt: null, idleAt: null,
@@ -166,7 +174,7 @@
     c.draft = "";
     c.frozenText = null;
     c.pendingReply = null;
-    c.guardFor = c.settlement = null;
+    c.guardFor = c.settlement = c.pendingOpen = c.pauseAt = null;
     c.guardAfterStop = false;
     fx.push({ fx: FX.END, reason: c.reason, cue: !silent && SPOKEN_ENDS.indexOf(reason) !== -1 });
   }
@@ -186,20 +194,25 @@
   // Whether an ended conversation still listens for its send POST's answer.
   function awaitsSend(c) { return c.delivery === DELIVERY.OPEN || c.deliveryWords; }
 
-  // Every mic opening: only while admissionProblem finds nothing, and never
-  // sooner than the guard after this page's last sound. Until the guard has
-  // passed the phase stays where it is (starting, reading, speaking, or
-  // listening between recognizers).
-  function toListening(c, ev, fx, newTurn) {
+  // Every mic opening (`kind`, an OPEN, replaced by a pause's pending one):
+  // only while admissionProblem finds nothing, never at or after the pause
+  // limit, never while listening is paused (it parks: conversation_pause.js),
+  // and never sooner than the guard after this page's last sound. Until the
+  // guard has passed the phase stays where it is (starting, reading,
+  // speaking, paused, or listening between recognizers).
+  function toListening(c, ev, fx, kind) {
     var why = admissionProblem(c, ev);
     if (why) return finish(c, fx, why);
+    if (P.expired(c, ev)) return finish(c, fx, REASON.PAUSED);
+    kind = c.pendingOpen || kind;
+    if (ev.paused) return P.park(c, ev, fx, kind);
     if (ev.releaseDue != null && ev.now >= ev.releaseDue) return finish(c, fx, REASON.REC_HUNG);
     var due = Math.max(ev.quietAt + LIMITS.GUARD_MS, ev.stopGuardUntil || 0);
     if (c.guardAfterStop) due = Math.max(due, ev.uncertainUntil || 0);
     if (ev.releaseDue != null) due = Math.max(due, ev.releaseDue);
     var wait = due - ev.now;
     if (wait > 0) {
-      c.guardFor = newTurn ? "turn" : "resume";
+      c.guardFor = kind;
       fx.push(timer(TIMER.GUARD, wait));
       return;
     }
@@ -207,10 +220,11 @@
     c.guardFor = null;
     c.phase = PHASE.LISTENING;
     c.guardAfterStop = false;
-    if (newTurn) {
-      c.draft = "";
+    P.opened(c, fx);
+    if (kind !== OPEN.RESTART) {
+      if (kind === OPEN.TURN) c.draft = "";
       c.quickEnds = 0;
-      // The turn's deadline runs from its first mic opening; nothing resets it.
+      // The turn's deadline runs from its first mic opening; only a resume after a pause resets it.
       c.turnAt = ev.now + LIMITS.TURN_MS;
       c.idleAt = ev.now + LIMITS.IDLE_MS;
       fx.push(timer(TIMER.TURN, LIMITS.TURN_MS), timer(TIMER.IDLE, LIMITS.IDLE_MS));
@@ -221,8 +235,16 @@
 
   function closeMic(fx) { fx.push({ fx: FX.STOP_LISTEN }, clearTimer(TIMER.WATCHDOG), { fx: FX.INTERIM, text: "" }); }
 
+  // A guard armed for an earlier opening must never open a mic under a
+  // later utterance or a send.
+  function revokeGuard(c, fx) {
+    if (c.guardFor) fx.push(clearTimer(TIMER.GUARD));
+    c.guardFor = null;
+  }
+
   // A cue or read-back inside a turn: the mic is closed while it plays.
   function speakInTurn(c, fx, text, kind) {
+    revokeGuard(c, fx);
     c.phase = PHASE.READING;
     closeMic(fx);
     fx.push({ fx: FX.SAY, text: text, kind: kind });
@@ -362,18 +384,20 @@
     var why = targetProblem(c.dest, c.snap);
     if (why) return finish(c, fx, why);
     if (foreign(c, c.snap)) return finish(c, fx, REASON.BUSY);
-    toListening(c, ev, fx, true);
+    toListening(c, ev, fx, OPEN.TURN);
   }
 
   function onInput(c, fx, ev) {
     if (c.phase !== PHASE.LISTENING) return;
+    if (ev.paused) return P.heardWhilePaused(c, fx, ev);
     if (ev.type === EV.RESULT && !ev.final) { fx.push({ fx: FX.INTERIM, text: String(ev.text || "") }); return; }
     var why = admissionProblem(c, ev);
     if (why) return finish(c, fx, why);
+    var cmd = ev.type === EV.COMMAND ? ev.command : command(ev.text);
+    if (cmd === COMMAND.PAUSE) return P.accept(c, fx, true);
     c.quickEnds = 0;
     c.idleAt = ev.now + LIMITS.IDLE_MS;
     fx.push({ fx: FX.INTERIM, text: "" }, timer(TIMER.IDLE, LIMITS.IDLE_MS));
-    var cmd = ev.type === EV.COMMAND ? ev.command : command(ev.text);
     if (cmd === COMMAND.SEND) return onSendCommand(c, fx);
     if (cmd === COMMAND.SCRATCH) {
       c.draft = "";
@@ -394,7 +418,9 @@
     if (!c.draft) return speakInTurn(c, fx, CUE.NOTHING_TO_SEND, SAY.CUE);
     var problem = draftProblem(c.draft);
     if (problem) return speakInTurn(c, fx, CUE.CANT_SEND + ": " + problem + ".", SAY.CUE);
-    // Out of `listening` in the same step, before any request.
+    // Out of `listening` in the same step, before any request, and no guard
+    // left to open a mic while sending.
+    revokeGuard(c, fx);
     c.phase = PHASE.SENDING;
     c.frozenText = c.draft;
     c.posted = false;
@@ -417,7 +443,7 @@
     c.quickEnds = ev.now - c.listenAt < LIMITS.QUICK_END_MS ? c.quickEnds + 1 : 0;
     fx.push(clearTimer(TIMER.WATCHDOG), { fx: FX.INTERIM, text: "" });
     if (c.quickEnds >= LIMITS.QUICK_ENDS) return finish(c, fx, REASON.REC_LOOP);
-    toListening(c, ev, fx, false);
+    toListening(c, ev, fx, OPEN.RESTART);
   }
 
   // A no-speech error is not a failure: its `end` brings the restart.
@@ -457,8 +483,8 @@
       if (c.phase === PHASE.WAITING && c.pendingReply) speakReply(c, fx, c.pendingReply);
       return;
     }
-    if (c.phase === PHASE.READING && (ev.kind === SAY.CUE || ev.kind === SAY.READBACK)) toListening(c, ev, fx, false);
-    else if (c.phase === PHASE.SPEAKING && ev.kind === SAY.REPLY) toListening(c, ev, fx, true);
+    if (c.phase === PHASE.READING && (ev.kind === SAY.CUE || ev.kind === SAY.READBACK)) toListening(c, ev, fx, OPEN.RESTART);
+    else if (c.phase === PHASE.SPEAKING && ev.kind === SAY.REPLY) toListening(c, ev, fx, OPEN.TURN);
   }
 
   function onStopReply(c, fx, ev) {
@@ -476,7 +502,7 @@
     c.guardAfterStop = true;
     var until = ev.now + LIMITS.STOP_GUARD_MS;
     fx.push(clearTimer(TIMER.STOP_SETTLE), { fx: FX.SETTLED_CUT, until: until });
-    toListening(c, Object.assign({}, ev, { stopGuardUntil: until }), fx, true);
+    toListening(c, Object.assign({}, ev, { stopGuardUntil: until }), fx, OPEN.TURN);
   }
 
   var DRAFTING = {};
@@ -485,7 +511,7 @@
 
   var TIMEOUTS = {};
   TIMEOUTS[TIMER.GUARD] = function (c, fx, ev) {
-    if (c.guardFor) toListening(c, ev, fx, c.guardFor === "turn");
+    if (c.guardFor) toListening(c, ev, fx, c.guardFor);
   };
   TIMEOUTS[TIMER.STOP_SETTLE] = function (c, fx, ev) {
     if (c.settlement && ev.now >= c.settlement.due) finish(c, fx, REASON.SPEECH);
@@ -493,11 +519,12 @@
   TIMEOUTS[TIMER.WATCHDOG] = function (c, fx) {
     if (c.phase === PHASE.LISTENING) finish(c, fx, REASON.REC_HUNG);
   };
+  // A pause stops these clocks (deadline null) while a cue or read-back plays.
   TIMEOUTS[TIMER.IDLE] = function (c, fx) {
-    if (DRAFTING[c.phase]) finish(c, fx, REASON.IDLE);
+    if (DRAFTING[c.phase] && c.idleAt !== null) finish(c, fx, REASON.IDLE);
   };
   TIMEOUTS[TIMER.TURN] = function (c, fx) {
-    if (DRAFTING[c.phase]) finish(c, fx, REASON.TURN);
+    if (DRAFTING[c.phase] && c.turnAt !== null) finish(c, fx, REASON.TURN);
   };
   TIMEOUTS[TIMER.ACK] = function (c, fx) {
     if (c.phase === PHASE.WAITING && !c.seenCurrent) finish(c, fx, REASON.UNKNOWN);
@@ -505,6 +532,7 @@
   TIMEOUTS[TIMER.REPLY] = function (c, fx) {
     if (c.phase === PHASE.WAITING && !c.pendingReply) finish(c, fx, REASON.REPLY_TIMEOUT);
   };
+  TIMEOUTS[TIMER.PAUSE] = function (c, fx, ev) { P.onTimeout(c, fx, ev); };
 
   function onTimeout(c, fx, ev) {
     var handler = TIMEOUTS[ev.name];
@@ -542,8 +570,10 @@
   HANDLERS[EV.STOP_TERMINAL] = onStopTerminal;
   HANDLERS[EV.STOP_RELEASE] = function (c, fx, ev) {
     if (ev.expired) finish(c, fx, REASON.REC_HUNG, null, true);
-    else if (c.guardFor) toListening(c, ev, fx, c.guardFor === "turn");
+    else if (c.guardFor) toListening(c, ev, fx, c.guardFor);
   };
+  HANDLERS[EV.PAUSE] = function (c, fx, ev) { P.onPause(c, fx, ev); };
+  HANDLERS[EV.RESUME] = function (c, fx, ev) { P.onResume(c, fx, ev); };
   HANDLERS[EV.SAY_END] = onSayEnd;
   HANDLERS[EV.SAY_FAILED] = function (c, fx) { finish(c, fx, REASON.SPEECH); };
   HANDLERS[EV.TIMEOUT] = onTimeout;
@@ -725,7 +755,7 @@
   function hasOwnHandoff(c) { return Object.keys(c.own).some(function (id) { return c.handedOff[id]; }); }
 
   var api = {
-    PHASE: PHASE, CONFIRM: CONFIRM, REQUEST_STATE: REQUEST_STATE, REGISTRATION: REGISTRATION,
+    PHASE: PHASE, OPEN: OPEN, CONFIRM: CONFIRM, REQUEST_STATE: REQUEST_STATE, REGISTRATION: REGISTRATION,
     LIMITS: LIMITS, TIMER: TIMER, SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, PHRASES: V.PHRASES, CUE: CUE, REASON: REASON,
     BLOCKER: BLOCKER, SPEECH_DEADLINE_FACTOR: SPEECH_DEADLINE_FACTOR, SPOKEN_ENDS: SPOKEN_ENDS,
     GRANT_ID: GRANT_ID, DELIVERY: DELIVERY, targetProblem: targetProblem, awaitsSend: awaitsSend,
