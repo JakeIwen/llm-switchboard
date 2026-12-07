@@ -21,11 +21,10 @@
   var TIMER = V.TIMER, SAY = V.SAY, FX = V.FX, EV = V.EV, COMMAND = V.COMMAND, CUE = V.CUE;
   var REASON = V.REASON, BLOCKER = V.BLOCKER, withDetail = V.withDetail;
 
-  // Only an isolated phrase is a command; anything else is draft text.
-  var PHRASES = Object.freeze({
-    "send it": COMMAND.SEND, "scratch that": COMMAND.SCRATCH,
-    "read it back": COMMAND.READBACK, "stop listening": COMMAND.STOP
-  });
+  var COMMAND_BY_PHRASE = Object.freeze(Object.fromEntries(Object.values(COMMAND).map(function (cmd) {
+    return [normalizeCommand(V.PHRASES[cmd]), cmd];
+  })));
+  var SCRATCH_SUFFIX = " " + normalizeCommand(V.PHRASES[COMMAND.SCRATCH]);
 
   // The ends the page decides by itself, the only ones its closing cue may
   // follow (the controller adds that the grant is held and fresh, the page
@@ -73,7 +72,7 @@
       posted: false, evidence: null,
       current: null, seenCurrent: false, sentCueLive: false, pendingReply: null,
       // Which mic opening the pending guard timer is for: "turn" or "resume".
-      guardFor: null,
+      guardFor: null, guardAfterStop: false, settlement: null,
       quickEnds: 0, listenAt: null, freshUntil: 0, snap: null,
       // The drafting deadlines as absolute times; their timers may fire late.
       turnAt: null, idleAt: null,
@@ -108,10 +107,17 @@
 
   function utf8Bytes(text) { return new TextEncoder().encode(text).length; }
 
-  // "Send it." / " SEND IT " -> COMMAND.SEND; anything else -> null.
+  function normalizeCommand(text, splitPunctuation) {
+    return String(text).toLowerCase().replace(/\p{P}/gu, splitPunctuation ? " " : "").replace(/\s+/g, " ").trim();
+  }
+
   function command(text) {
-    var norm = String(text).toLowerCase().replace(/\p{P}/gu, "").replace(/\s+/g, " ").trim();
-    return Object.prototype.hasOwnProperty.call(PHRASES, norm) ? PHRASES[norm] : null;
+    var norm = normalizeCommand(text);
+    if (Object.prototype.hasOwnProperty.call(COMMAND_BY_PHRASE, norm)) return COMMAND_BY_PHRASE[norm];
+    // A recognizer may join a thought and its retraction in one final result.
+    // Scratch is safe at the end of that result; send still needs its own.
+    var words = normalizeCommand(text, true);
+    return (" " + words).endsWith(SCRATCH_SUFFIX) ? COMMAND.SCRATCH : null;
   }
 
   // Appends a final result word for word. A result that would take the
@@ -200,7 +206,8 @@
     c.draft = "";
     c.frozenText = null;
     c.pendingReply = null;
-    c.guardFor = null;
+    c.guardFor = c.settlement = null;
+    c.guardAfterStop = false;
     fx.push({ fx: FX.END, reason: c.reason, cue: !silent && SPOKEN_ENDS.indexOf(reason) !== -1 });
   }
 
@@ -226,14 +233,20 @@
   function toListening(c, ev, fx, newTurn) {
     var why = admissionProblem(c, ev);
     if (why) return finish(c, fx, why);
-    var wait = ev.quietAt + LIMITS.GUARD_MS - ev.now;
+    if (ev.releaseDue != null && ev.now >= ev.releaseDue) return finish(c, fx, REASON.REC_HUNG);
+    var due = Math.max(ev.quietAt + LIMITS.GUARD_MS, ev.stopGuardUntil || 0);
+    if (c.guardAfterStop) due = Math.max(due, ev.uncertainUntil || 0);
+    if (ev.releaseDue != null) due = Math.max(due, ev.releaseDue);
+    var wait = due - ev.now;
     if (wait > 0) {
       c.guardFor = newTurn ? "turn" : "resume";
       fx.push(timer(TIMER.GUARD, wait));
       return;
     }
+    if (c.guardFor) fx.push(clearTimer(TIMER.GUARD));
     c.guardFor = null;
     c.phase = PHASE.LISTENING;
+    c.guardAfterStop = false;
     if (newTurn) {
       c.draft = "";
       c.quickEnds = 0;
@@ -411,6 +424,7 @@
       return speakInTurn(c, fx, c.draft, SAY.READBACK);
     }
     if (cmd === COMMAND.STOP) return finish(c, fx, REASON.STOPPED);
+    if (ev.type === EV.RESULT && normalizeCommand(ev.text) === V.STOP_WORDS) return;
     var next = appendDraft(c.draft, ev.text);
     c.draft = next.draft;
     if (next.overflow) speakInTurn(c, fx, CUE.OVERFLOW, SAY.CUE);
@@ -487,6 +501,24 @@
     else if (c.phase === PHASE.SPEAKING && ev.kind === SAY.REPLY) toListening(c, ev, fx, true);
   }
 
+  function onStopReply(c, fx, ev) {
+    if (c.phase !== PHASE.SPEAKING || ev.serial !== c.serial || ev.id == null || ev.id !== ev.liveReplyId) return;
+    c.phase = PHASE.STOPPING;
+    c.settlement = { id: ev.id, due: ev.now + LIMITS.STOP_SETTLE_MS };
+    fx.push(timer(TIMER.STOP_SETTLE, LIMITS.STOP_SETTLE_MS), { fx: FX.CUT_REPLY });
+  }
+
+  function onStopTerminal(c, fx, ev) {
+    if (c.phase !== PHASE.STOPPING || !c.settlement || ev.id !== c.settlement.id) return;
+    if (!ev.settled || ev.now >= c.settlement.due) return finish(c, fx, REASON.SPEECH);
+    c.settlement = null;
+    c.phase = PHASE.SPEAKING;
+    c.guardAfterStop = true;
+    var until = ev.now + LIMITS.STOP_GUARD_MS;
+    fx.push(clearTimer(TIMER.STOP_SETTLE), { fx: FX.SETTLED_CUT, until: until });
+    toListening(c, Object.assign({}, ev, { stopGuardUntil: until }), fx, true);
+  }
+
   var DRAFTING = {};
   DRAFTING[PHASE.LISTENING] = true;
   DRAFTING[PHASE.READING] = true;
@@ -494,6 +526,9 @@
   var TIMEOUTS = {};
   TIMEOUTS[TIMER.GUARD] = function (c, fx, ev) {
     if (c.guardFor) toListening(c, ev, fx, c.guardFor === "turn");
+  };
+  TIMEOUTS[TIMER.STOP_SETTLE] = function (c, fx, ev) {
+    if (c.settlement && ev.now >= c.settlement.due) finish(c, fx, REASON.SPEECH);
   };
   TIMEOUTS[TIMER.WATCHDOG] = function (c, fx) {
     if (c.phase === PHASE.LISTENING) finish(c, fx, REASON.REC_HUNG);
@@ -543,6 +578,12 @@
   HANDLERS[EV.REC_END] = onRecEnd;
   HANDLERS[EV.REC_ERROR] = onRecError;
   HANDLERS[EV.REC_START_FAILED] = onRecStartFailed;
+  HANDLERS[EV.STOP_REPLY] = onStopReply;
+  HANDLERS[EV.STOP_TERMINAL] = onStopTerminal;
+  HANDLERS[EV.STOP_RELEASE] = function (c, fx, ev) {
+    if (ev.expired) finish(c, fx, REASON.REC_HUNG, null, true);
+    else if (c.guardFor) toListening(c, ev, fx, c.guardFor === "turn");
+  };
   HANDLERS[EV.SAY_END] = onSayEnd;
   HANDLERS[EV.SAY_FAILED] = function (c, fx) { finish(c, fx, REASON.SPEECH); };
   HANDLERS[EV.TIMEOUT] = onTimeout;
@@ -678,6 +719,8 @@
     }
     var handler = HANDLERS[ev.type];
     if (ev.type === EV.COMMAND && prev.phase !== PHASE.LISTENING) return { c: prev, fx: [] };
+    if (ev.type === EV.STOP_REPLY && (prev.phase !== PHASE.SPEAKING || ev.serial !== prev.serial ||
+        ev.id == null || ev.id !== ev.liveReplyId)) return { c: prev, fx: [] };
     if (!active(prev) && lateEvent(prev, ev)) {
       var ended = copy(prev);
       settleLate(ended, ev);
@@ -723,14 +766,14 @@
 
   var api = {
     PHASE: PHASE, CONFIRM: CONFIRM, REQUEST_STATE: REQUEST_STATE, REGISTRATION: REGISTRATION,
-    LIMITS: LIMITS, TIMER: TIMER, SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, CUE: CUE, REASON: REASON,
+    LIMITS: LIMITS, TIMER: TIMER, SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, PHRASES: V.PHRASES, CUE: CUE, REASON: REASON,
     BLOCKER: BLOCKER, SPEECH_DEADLINE_FACTOR: SPEECH_DEADLINE_FACTOR, SPOKEN_ENDS: SPOKEN_ENDS,
     GRANT_ID: GRANT_ID, DELIVERY: DELIVERY, targetProblem: targetProblem, awaitsSend: awaitsSend,
     initial: initial, reduce: reduce, active: active, fresh: fresh, renew: renew, withDetail: withDetail,
     ownUnresolved: function (c) { return sendUnsettled(c, false) || hasOwnHandoff(c); },
     startBlocker: G.startBlocker, targetStartBlocker: G.targetStartBlocker, deviceStartBlocker: G.deviceStartBlocker,
     outstanding: function (rq) { return !!OUTSTANDING[rq.state]; }, currentReply: currentReply, forget: forget, unresolved: unresolved,
-    command: command, appendDraft: appendDraft, draftProblem: draftProblem, estimateMs: estimateMs
+    STOP_WORDS: V.STOP_WORDS, SPEECH_TERMINAL: V.SPEECH_TERMINAL, SPEECH_ERROR: V.SPEECH_ERROR, normalizeCommand: normalizeCommand, command: command, appendDraft: appendDraft, draftProblem: draftProblem, estimateMs: estimateMs
   };
   root.DeskConversationLogic = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

@@ -22,7 +22,7 @@ test("Drive status precedence and evidence independent of action", () => {
   assert.deepEqual(JSON.parse(play.binding), [ACTION.PLAY, "pi", "s1", 3, "e1", "r1"]);
   const stop = tile({ blocked_by_session_id: "other-session" }, [waiting], unheard, { host: "pi", session_id: "s1", requestId: "r0" });
   assert.equal(stop.action, ACTION.STOP);
-  assert.equal(stop.status, "Playing. Tap to stop");
+  assert.equal(stop.status, L.PHRASES[L.EV.STOP_REPLY]);
   assert.match(stop.evidence, /^Busy on other-se — Open Desk/);
   assert.equal(tile({ lock }, [pending]).status, "Locked");
   assert.equal(tile({}, [pending]).status, "Request outstanding");

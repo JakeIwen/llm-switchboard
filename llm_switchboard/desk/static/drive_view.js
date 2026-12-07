@@ -4,7 +4,7 @@
   var L = root.DeskDriveLogic;
   var C = root.DeskConversationLogic;
   var Stable = root.DeskStableDom, Activity = root.DeskActivityView;
-  var COMMANDS = Object.freeze([[C.COMMAND.SEND, "Send"], [C.COMMAND.READBACK, "Read back"], [C.COMMAND.SCRATCH, "Scratch"]]);
+  var COMMANDS = Object.freeze([C.COMMAND.SEND, C.COMMAND.READBACK, C.COMMAND.SCRATCH]);
 
   // A click can land on a new control after a pointer goes down. Keep only
   // the pressed control's identity, not the node or its (possibly private) text.
@@ -78,18 +78,20 @@
       Stable.replaceIfChanged($("drive-notices"), next);
     }
 
-    function overlay(v, command, showing) {
-      line("drive-phase", showing ? L.PHASE_WORD[v.phase] || "" : "");
+    function overlay(v, command, showing, stop) {
+      var label = v.waitingForMic ? "WAITING FOR MIC" : L.PHASE_WORD[v.phase];
+      line("drive-phase", showing ? label || "" : "");
       var next = doc.createElement("div");
-      if (showing && v.active) COMMANDS.forEach(function (entry) {
-        var cmd = entry[0], draft = cmd === C.COMMAND.SEND ? v.draft : undefined;
-        var btn = el("button", { type: "button", "class": "btn", "data-command": cmd, text: entry[1] });
+      if (showing && v.active) COMMANDS.forEach(function (cmd) {
+        var draft = cmd === C.COMMAND.SEND ? v.draft : undefined;
+        var btn = el("button", { type: "button", "class": "btn", "data-command": cmd, text: C.PHRASES[cmd] });
         btn.disabled = v.phase !== C.PHASE.LISTENING || (cmd === C.COMMAND.SEND && (!draft || !!v.interim));
         // Include the confirmed words in the DOM identity, without writing them to an attribute.
         btn.setAttribute("data-serial", v.serial);
         bindAction(btn, function () { command(cmd, draft, v.serial); });
         next.appendChild(btn);
       });
+      if (stop) next.appendChild(stop);
       var controls = $("drive-commands");
       if (controls.confirmedDraft !== v.draft) controls.textContent = "";
       controls.confirmedDraft = showing ? v.draft : "";
@@ -100,5 +102,5 @@
       clear: function () { $("drive-grid").textContent = ""; $("drive-notices").textContent = "";
         ["drive-end", "drive-blocker", "drive-startup", "drive-wake", "drive-phase"].forEach(function (id) { line(id, ""); }); } };
   }
-  root.DeskDriveView = { create: create };
+  root.DeskDriveView = { create: create, pointerActions: pointerActions };
 })(window);

@@ -10,6 +10,39 @@ const {
   playFor, slowCancel, voiceSend
 } = require("./page_harness.js");
 
+for (const drive of [false, true]) {
+  test(`${drive ? "Drive" : "Desk"} shows listening only when this recognizer reports capture`, async () => {
+    const h = await paired(undefined, drive ? { hash: "#drive" } : {});
+    const start = drive ? h.$("drive-grid").querySelectorAll("[data-binding]")[0] : h.$("conv-start");
+    const status = drive ? () => h.$("drive-phase").textContent : h.state;
+    const waiting = drive ? "WAITING FOR MIC" : "Waiting for the mic.";
+    const listening = drive ? "LISTENING" : "Listening.";
+    h.deaf = true;
+    start.click();
+    await settle();
+    await h.answer(PATH.STATE, 200, snap());
+    assert.equal(h.recs.length, 0, "grant not acquired");
+    await h.answer(PATH.GRANT, 200, { grant: G.g1, expires_in: 15 });
+    const first = h.rec();
+    assert.equal(first.starts, 1);
+    assert.equal(status(), waiting);
+    first.onaudiostart({});
+    assert.equal(status(), listening);
+    assert.equal(h.said.length, 0, "no page-generated listening cue");
+    assert.ok(h.contexts.every((ctx) => ctx.notes.length === 0));
+    first.onaudioend({});
+    assert.equal(status(), waiting);
+    first.end();
+    assert.equal(h.rec().starts, 1);
+    first.onaudiostart({});
+    assert.equal(status(), waiting, "a stale callback cannot mark a restart ready");
+    h.rec().onaudiostart({});
+    assert.equal(status(), listening);
+    first.onaudioend({});
+    assert.equal(status(), listening, "a stale end cannot clear current readiness");
+  });
+}
+
 test("a Start tap voids an open review and its ticket", async () => {
   const h = await paired();
   h.$("draft").value = "hello";
@@ -210,7 +243,9 @@ test("a reply that arrives during a conversation is spoken once, by the controll
   await h.answer(POLL, 200, snap({ targets: [target("s1", { lock })], requests: [voiceRq("r1", "handed_off")] }));
   await h.answer(POLL, 200, snap({ requests: [voiceRq("r1", "answered", "All good.")] }));
   assert.equal(h.utt().text, "All good.");
-  assert.equal(h.state(), "Reading the reply. The mic is closed.");
+  const stop = h.$("conv-stop-control").firstChild;
+  assert.equal(stop.textContent, L.PHRASES[L.EV.STOP_REPLY]);
+  assert.equal(h.state(), `Reading the reply. Tap '${stop.textContent}' to interrupt.`);
   h.$("conv-end").click();
   await settle();
   h.utt().fire("end");
@@ -722,4 +757,24 @@ test("a render fault during the page's own speech is shown and the speech still 
   await settle();
   assert.equal(h.utt().text, "Earlier reply.");
   assert.equal(h.$("conn").getAttribute("data-state"), "fault");
+});
+
+test("Desk's End button names its spoken command only while listening", async () => {
+  const h = await paired();
+  await converse(h);
+  const end = h.$("conv-end");
+  assert.equal(end.textContent, L.PHRASES[L.COMMAND.STOP]);
+  assert.equal(L.command(end.textContent), L.COMMAND.STOP);
+  h.rec().hear("Scratch that.");
+  assert.equal(end.textContent, "End conversation");
+  end.click();
+  assert.equal(end.textContent, "Close");
+});
+
+test("one-shot Dictate has no spoken commands and keeps their words for review", async () => {
+  const h = await paired();
+  h.$("dictate").click();
+  h.rec().hear("Scratch that.");
+  assert.equal(h.$("draft").value, "Scratch that.");
+  assert.equal(h.$("dictate").textContent, "Stop");
 });

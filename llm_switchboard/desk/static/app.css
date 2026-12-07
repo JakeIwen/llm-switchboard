@@ -1,4 +1,6 @@
 :root {
+  color-scheme: light;
+  /* Drive keeps its dark-first surfaces for in-cab use. */
   --drive-label-size: 2rem;
   --drive-gap: 1rem;
   --drive-touch-size: 5.5rem;
@@ -21,8 +23,8 @@
   --line: #d3d8de;
   --accent: #1f5fbf;
   --accent-text: #ffffff;
-  --working: #5140a0;
-  --working-bg: #ece7fc;
+  --working: #1b1300;
+  --working-bg: #ffb020;
   --ok: #1d7a3a;
   --ok-bg: #dff3e4;
   --warn: #8a5a00;
@@ -30,28 +32,61 @@
   --bad: #a3231f;
   --bad-bg: #f9d9d7;
   --neutral-bg: #e6e9ed;
+  --activity-size: 1.6rem;
   --radius: 10px;
   --tap: 56px;
+
+  /* Chrome 119 needs plain colors. Both ways to choose dark share these values. */
+  --dark-bg: #14171a;
+  --dark-surface: #1e2328;
+  --dark-text: #e8ebee;
+  --dark-muted: #9aa4ae;
+  --dark-line: #353c44;
+  --dark-accent: #5b9bff;
+  --dark-accent-text: #0b1220;
+  --dark-ok: #6fd28a;
+  --dark-ok-bg: #173824;
+  --dark-warn: #f0c35a;
+  --dark-warn-bg: #3d2f0d;
+  --dark-bad: #ff8a85;
+  --dark-bad-bg: #431a18;
+  --dark-neutral-bg: #2b3239;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14171a;
-    --surface: #1e2328;
-    --text: #e8ebee;
-    --muted: #9aa4ae;
-    --line: #353c44;
-    --accent: #5b9bff;
-    --accent-text: #0b1220;
-    --working: #c1b1ff;
-    --working-bg: #30284a;
-    --ok: #6fd28a;
-    --ok-bg: #173824;
-    --warn: #f0c35a;
-    --warn-bg: #3d2f0d;
-    --bad: #ff8a85;
-    --bad-bg: #431a18;
-    --neutral-bg: #2b3239;
+  :root:is([data-theme="auto"], :not([data-theme])) {
+    color-scheme: dark;
+    --bg: var(--dark-bg);
+    --surface: var(--dark-surface);
+    --text: var(--dark-text);
+    --muted: var(--dark-muted);
+    --line: var(--dark-line);
+    --accent: var(--dark-accent);
+    --accent-text: var(--dark-accent-text);
+    --ok: var(--dark-ok);
+    --ok-bg: var(--dark-ok-bg);
+    --warn: var(--dark-warn);
+    --warn-bg: var(--dark-warn-bg);
+    --bad: var(--dark-bad);
+    --bad-bg: var(--dark-bad-bg);
+    --neutral-bg: var(--dark-neutral-bg);
   }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: var(--dark-bg);
+  --surface: var(--dark-surface);
+  --text: var(--dark-text);
+  --muted: var(--dark-muted);
+  --line: var(--dark-line);
+  --accent: var(--dark-accent);
+  --accent-text: var(--dark-accent-text);
+  --ok: var(--dark-ok);
+  --ok-bg: var(--dark-ok-bg);
+  --warn: var(--dark-warn);
+  --warn-bg: var(--dark-warn-bg);
+  --bad: var(--dark-bad);
+  --bad-bg: var(--dark-bad-bg);
+  --neutral-bg: var(--dark-neutral-bg);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -100,10 +135,11 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 .links [data-tone="bad"] { color: var(--bad); }
 .detail { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; }
 .detail-head { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
-.activity { display: inline-flex; align-items: center; align-self: flex-start; gap: .35em; padding: .1em .5em; border-radius: var(--radius); background: var(--neutral-bg); color: var(--muted); font-size: .8rem; }
+.activity { display: inline-flex; align-items: center; align-self: flex-start; gap: .35em; padding: .1em .5em; border-radius: var(--radius); background: var(--neutral-bg); color: var(--muted); font-size: var(--activity-size); line-height: 1.2; }
+.target .activity:not(:empty) { display: flex; width: fit-content; margin-top: .25rem; }
 .activity:empty { display: none; }
-.activity > span { width: .55em; height: .55em; border-radius: 50%; background: currentColor; }
-.activity[data-activity="working"] { background: var(--working-bg); color: var(--working); }
+.activity > span { flex: 0 0 .55em; height: .55em; border-radius: 50%; background: currentColor; }
+.activity[data-activity="working"] { background: var(--working-bg); color: var(--working); font-weight: 600; }
 .activity[data-activity="idle"] { background: var(--ok-bg); color: var(--ok); }
 @media (prefers-reduced-motion: no-preference) {
   .activity[data-activity="working"] > span { animation: working-pulse 1.6s ease-in-out infinite; }
@@ -115,6 +151,11 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .btn.warnbtn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
 .btn.quiet { background: transparent; }
+.theme-toggle { display: inline-flex; align-items: center; gap: .5em; }
+.theme-toggle [data-theme-icon] { display: none; }
+:root[data-theme="auto"] [data-theme-icon="auto"],
+:root[data-theme="light"] [data-theme-icon="light"],
+:root[data-theme="dark"] [data-theme-icon="dark"] { display: inline; }
 .btn:disabled { opacity: .45; }
 .label { display: block; font-weight: 600; margin-bottom: .3rem; }
 textarea, input[type="text"] { width: 100%; font: inherit; padding: .6rem; color: var(--text); background: var(--bg); border: 2px solid var(--line); border-radius: var(--radius); }
@@ -177,7 +218,10 @@ body[data-view="drive"] .conv-state[data-phase] { color: inherit; }
 body[data-view="drive"] #page { height: 100vh; display: flex; flex-direction: column; }
 #drive { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: var(--drive-gap); }
 #drive-title { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-#drive .note, .drive-evidence { color: var(--drive-note); }
+#drive .note, .drive-evidence, body[data-view="drive"] :is(#stop-listener-warning, #conv-stop-listener-warning, #page-playback .note) { color: var(--drive-note); }
+#page-playback, #stop-listener-warning { margin-inline: var(--drive-gap); }
+#page-playback:empty { display: none; }
+#page-playback .note { margin-inline-start: var(--drive-gap); overflow-wrap: anywhere; }
 .drive-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(min-content, 1fr); gap: var(--drive-gap); }
 .drive-tile { display: flex; flex-direction: column; align-items: start; gap: .35rem; text-align: start;
   padding: var(--drive-gap); min-height: var(--drive-touch-size); overflow-wrap: anywhere; color: var(--drive-ink);
@@ -199,19 +243,24 @@ body[data-view="drive"] :is(.conv-draft, .conv-reply) {
   overflow-wrap: anywhere; white-space: pre-wrap;
 }
 body[data-view="drive"] .conv-overlay .interim { max-height: 20vh; overflow-y: auto; overflow-wrap: anywhere; }
-body[data-view="drive"] .conv-actions { flex-wrap: nowrap; }
-body[data-view="drive"] #drive-commands { flex: 3; flex-wrap: nowrap; }
-body[data-view="drive"] #drive-commands .btn, body[data-view="drive"] .conv-actions > .btn { flex: 1; min-width: 0; min-height: var(--drive-command-size); }
-body[data-view="drive"] #drive-commands .btn { font-size: var(--drive-status-size); font-weight: 700; }
-@media (max-width: 50rem) { body[data-view="drive"] .conv-actions, body[data-view="drive"] #drive-commands { flex-wrap: wrap; } body[data-view="drive"] #drive-commands { flex: 1 1 100%; } }
 .drive-notice, .drive-badges { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 body[data-view="drive"] #conv-interim { color: var(--drive-note); font-style: italic; }
 body[data-view="drive"] .conv-draft { background: transparent; }
 body[data-view="drive"] .conv-reply { background: var(--drive-surface); }
 body[data-view="drive"] .conv-draft:empty::before { color: var(--drive-ink); }
-body[data-view="drive"] :is(.conv-actions, #drive-commands) { display: flex; flex-wrap: wrap; gap: var(--drive-gap); }
-body[data-view="drive"] :is(.conv-actions .btn, .drive-notice .btn) { min-height: var(--drive-touch-size); width: auto; padding: var(--drive-gap); }
-body[data-view="drive"] .conv-actions, body[data-view="drive"] #drive-commands { flex-wrap: nowrap; }
-body[data-view="drive"] .conv-actions > .btn { min-height: var(--drive-command-size); }
-@media (max-width: 50rem) { body[data-view="drive"] .conv-actions, body[data-view="drive"] #drive-commands { flex-wrap: wrap; } }
+body[data-view="drive"] :is(.conv-actions, #drive-commands) { display: flex; gap: var(--drive-gap); }
+body[data-view="drive"] #drive-commands { flex: 3; min-width: 0; flex-wrap: wrap; }
+body[data-view="drive"] :is(.conv-actions .btn, .drive-notice .btn, #page-playback .btn, #drive-allow-reading) { min-height: var(--drive-touch-size); width: auto; padding: var(--drive-gap); }
+/* Keep whole words together when sizing the row, and let narrow rows take fewer buttons. */
+body[data-view="drive"] #drive-commands .btn {
+  flex: 1 1 min-content; min-width: var(--drive-command-size); min-height: var(--drive-command-size);
+  font-size: var(--drive-status-size); font-weight: 700; white-space: normal; overflow-wrap: break-word;
+}
+body[data-view="drive"] .conv-actions > .btn {
+  flex: 1; min-width: max-content; min-height: var(--drive-command-size); white-space: nowrap;
+}
+@media (max-width: 50rem) {
+  body[data-view="drive"] .conv-actions { flex-wrap: wrap; }
+  body[data-view="drive"] #drive-commands { flex: 1 1 100%; }
+}
 @media (max-width: 34rem) { .drive-grid { grid-template-columns: minmax(0, 1fr); } }

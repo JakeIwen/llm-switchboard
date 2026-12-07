@@ -93,6 +93,8 @@
   var F = root.DeskConversationFetches || require("./conversation_fetches.js");
   var TM = root.DeskConversationTimers || require("./conversation_timers.js");
   var R = root.DeskConversationRecognition || require("./conversation_recognition.js");
+  var Stop = root.DeskStopListenerLogic || require("./stop_listener_logic.js");
+  var W = root.DeskConversationWake || require("./conversation_wake.js");
   var browserEnv = root.DeskConversationBrowser || require("./conversation_browser.js");
   var PHASE = L.PHASE, FX = L.FX, EV = L.EV, TIMER = L.TIMER, SAY = L.SAY;
   var REASON = L.REASON, CUE = L.CUE, LIMITS = L.LIMITS;
@@ -117,16 +119,18 @@
     var queue = [];
     var draining = false;
     var seq = 0;
+    var listener = opts.listener, settlement = null;
     var utt = null;          // {id, u, kind, estimate}
     var timers = {};         // TIMER name -> {id, handle}
     var clock = TM.create(env); // every timer below; each limit is the time it is due (heard)
     var fetches = F.create(nextId, env.AbortController, clock, bodyLost); // FETCH kind -> the one in flight
     var settle = fetches.settle, abandon = fetches.abandon;
-    var wake = null;         // {id, sentinel}
+    var wake = W.create({ env: env, clock: clock, fetches: fetches, nextId: nextId, dispatch: dispatch,
+      setTimer: setTimer, clearTimer: clearTimer, logic: L, FETCH: FETCH, SPEC: SPEC });
     var grant = null;        // the grant id this conversation holds
     // {freshUntil} while the closing cue plays: the grant is still held, and
     // beaten and checked like a conversation's, until the cue ends or fails.
-    var closing = null;
+    var closing = null, endCue = null;
     // {id, epoch}: an abandoned grant request, or the release of the grant
     // it brought. Start waits for it, so it can't reach the hub after a
     // newer acquisition and replace that grant (the hub keeps the latest).
@@ -134,11 +138,14 @@
     // How many times the token was dropped (unpaired): a call made before
     // the last drop answers for an earlier pairing.
     var pairing = 0;
-    var sound = T.create({ env: env, onChange: notify, onLate: lateSound });
+    var sound = T.create({ env: env, onChange: notify, onLate: lateSound, beforeCancel: function () {
+      if (listener) listener.invalidate();
+      if (deps.playbackCancelled) deps.playbackCancelled();
+    } });
     var cutsAtStart = 0;     // sound.cuts() at the Start tap: more means this conversation cut one off
     var interim = "";
-    var mic = R.create({ env: env, nextId: nextId, dispatch: dispatch,
-      phase: function () { return c.phase; }, quietAt: function () { return sound.quietAt(); } });
+    var mic = R.create({ env: env, nextId: nextId, dispatch: dispatch, changed: notify,
+      released: deps.draftingReleased || function () {}, phase: function () { return c.phase; }, quietAt: function () { return sound.quietAt(); } });
 
     function nextId() { return ++seq; }
 
@@ -154,7 +161,10 @@
         while (queue.length) {
           var next = queue.shift();
           next.now = env.now();
-          next.quietAt = sound.quietAt();
+          next.quietAt = sound.quietAt(); next.stopGuardUntil = sound.stopGuardUntil();
+          next.releaseDue = listener ? listener.releaseDue() : null;
+          next.uncertainUntil = sound.uncertainUntil(next.type === EV.STOP_TERMINAL && settlement ? settlement.entry : null);
+          if (next.type === EV.STOP_REPLY) next.liveReplyId = replyId();
           next.voice = !!deps.voiceAvailable();
           var r = L.reduce(c, next);
           c = r.c;
@@ -176,10 +186,12 @@
     RUN[FX.TIMER] = function (fx) { setTimer(fx.name, fx.ms); };
     RUN[FX.CLEAR_TIMER] = function (fx) { clearTimer(fx.name); };
     RUN[FX.SNAPSHOT] = fetchStartSnapshot;
-    RUN[FX.WAKE_LOCK] = takeWakeLock;
+    RUN[FX.WAKE_LOCK] = wake.take;
     RUN[FX.GRANT] = requestGrant;
     RUN[FX.TICKET] = requestTicket;
     RUN[FX.SEND] = function (fx) { postSend(fx.ticket, fx.text); };
+    RUN[FX.CUT_REPLY] = cutReply;
+    RUN[FX.SETTLED_CUT] = function (fx) { sound.settledCut(settlement.entry, fx.until); abandonSettlement(); };
     RUN[FX.END] = function (fx) { teardown(fx.reason, fx.cue); };
 
     function run(fx) { RUN[fx.fx](fx); }
@@ -341,51 +353,6 @@
         clearTimer(TIMER.STEP);
         dispatch(ev);
       }
-    }
-
-    function takeWakeLock() {
-      if (!env.wakeLock) return dispatch({ type: EV.FAIL, reason: REASON.NO_WAKE });
-      var id = fetches.begin(FETCH.WAKE, SPEC[FETCH.WAKE]);
-      setTimer(TIMER.STEP, LIMITS.STEP_MS);
-      Promise.resolve().then(function () { return env.wakeLock.request("screen"); }).then(function (sentinel) {
-        clock.heard(false, function () { woke(id, sentinel); });
-      }, function () {
-        clock.heard(true, function () {
-          if (!settle(FETCH.WAKE, id)) return;
-          clearTimer(TIMER.STEP);
-          dispatch({ type: EV.FAIL, reason: REASON.NO_WAKE });
-        });
-      });
-    }
-
-    function woke(id, sentinel) {
-      if (!settle(FETCH.WAKE, id)) {
-        releaseSentinel(sentinel);
-        return;
-      }
-      clearTimer(TIMER.STEP);
-      var wid = nextId();
-      wake = { id: wid, sentinel: sentinel };
-      sentinel.addEventListener("release", function () {
-        if (!wake || wake.id !== wid) return;
-        wake = null;
-        dispatch({ type: EV.END, reason: REASON.WAKE });
-      });
-      dispatch({ type: EV.WAKE_OK });
-    }
-
-    function releaseSentinel(sentinel) {
-      try {
-        var p = sentinel.release();
-        if (p && p.catch) p.catch(function () { /* already released */ });
-      } catch (e) { /* already released */ }
-    }
-
-    function releaseWake() {
-      if (!wake) return;
-      var s = wake.sentinel;
-      wake = null;
-      releaseSentinel(s);
     }
 
     function requestGrant() {
@@ -562,37 +529,55 @@
       return true;
     }
 
+    function replyId() { return utt && utt.kind === SAY.REPLY ? utt.id : null; }
+
+    function stopReply(serial, id) {
+      clock.heard(false, function () { dispatch({ type: EV.STOP_REPLY, serial: serial, id: id }); });
+    }
+
+    function abandonSettlement() {
+      if (settlement) settlement.entry.settling = false;
+      settlement = null;
+    }
+
+    function cutReply() {
+      settlement = utt;
+      settlement.entry.settling = true;
+      cancelSpeech();
+    }
+
     function speak(text, kind, requestId) {
       cutSpeech();
       var u = new env.Utterance(text);
       u.lang = "en-US";
       var id = nextId();
       var estimate = L.estimateMs(text);
-      var heard = sound.submit(estimate);
-      utt = { id: id, u: u, kind: kind, estimate: estimate };
-      function mine() { return !!utt && utt.id === id; }
-      u.onend = function () {
-        heard(false);
-        if (!mine()) return notify();
+      var submitted = sound.submit(estimate), serial = c.serial;
+      var speech = { id: id, u: u, kind: kind, entry: submitted.entry };
+      utt = speech;
+      function done(error, code) {
+        var suspect = listener && listener.terminal(u, error ? Stop.TERMINAL.ERROR : Stop.TERMINAL.END);
+        var settling = settlement === speech;
+        submitted.heard(error || suspect, settling);
+        if (settling) return dispatch({ type: EV.STOP_TERMINAL, id: id,
+          settled: !error || code === L.SPEECH_ERROR.INTERRUPTED || code === L.SPEECH_ERROR.CANCELED });
+        if (utt !== speech) return notify();
         utt = null;
         clearTimer(TIMER.SPEECH);
-        said(kind, true);
-      };
-      // An error is a stop before the end: uncertain, and cancel as cleanup.
-      u.onerror = function () {
-        heard(true);
-        if (!mine()) return notify();
-        utt = null;
-        clearTimer(TIMER.SPEECH);
-        sound.cancel();
-        said(kind, false);
-      };
+        if (error || suspect) sound.cancel();
+        said(kind, !error && !suspect);
+      }
+      u.onend = function () { done(false); };
+      u.onerror = function (e) { done(true, e && e.error); };
+      if (kind === SAY.REPLY && listener) listener.attach(u, function () { stopReply(serial, id); });
       setTimer(TIMER.SPEECH, estimate * L.SPEECH_DEADLINE_FACTOR);
       try {
         env.synth.speak(u);
         if (requestId && deps.replySubmitted) deps.replySubmitted(requestId, c.dest.host);
+        return true;
       } catch (e) {
-        if (mine()) u.onerror({ error: "speak failed" });
+        if (utt === speech) u.onerror({ error: "speak failed" });
+        return false;
       }
     }
 
@@ -613,6 +598,7 @@
 
     // No `end` within twice the estimate: cancel as cleanup and fail.
     function speechTimedOut() {
+      if (utt && listener) listener.terminal(utt.u, Stop.TERMINAL.WATCHDOG);
       var cut = cancelSpeech();
       if (cut) said(cut.kind, false);
     }
@@ -632,9 +618,10 @@
     // `spoken`: the reducer's word that the page decided this end itself
     // (SPOKEN_ENDS); every other end is silent.
     function teardown(reason, spoken) {
-      // Every cut ends the conversation, so any cut since the start was on the way here.
+      abandonSettlement();
+      if (listener) listener.invalidate();
       cutSpeech();
-      var cut = sound.cuts() !== cutsAtStart;
+      var cut = sound.unsettledSince(cutsAtStart);
       mic.stop();
       var held = grant;
       // Even an end the page decided is silent when the grant isn't held
@@ -650,8 +637,9 @@
         if (kind === FETCH.GRANT) abandonGrant();
         else if (!(cue && kind === FETCH.BEAT)) abandon(kind, kind !== FETCH.SEND);
       });
-      releaseWake();
+      wake.release();
       interim = "";
+      endCue = cue ? null : false;
       if (!held) return;
       if (!cue) {
         grant = null;
@@ -662,7 +650,7 @@
       // answer that silences the page (silence) cuts the cue short.
       closing = { freshUntil: c.freshUntil };
       setTimer(TIMER.TICK, LIMITS.TICK_MS);
-      speak(CUE.ENDED + ": " + reason + ".", SAY.END);
+      endCue = speak(CUE.ENDED + ": " + reason + ".", SAY.END);
     }
 
     // The closing cue ended or failed, or was cut: the grant is let go.
@@ -692,13 +680,14 @@
     function active() { return L.active(c); }
 
     function canStart() {
-      if (active() || straggler || utt || sound.busy(env.now())) return false;
+      if (active() || straggler || utt || sound.busy(env.now()) || (listener && listener.blocker())) return false;
       // Not proof of quiet when false, but proof of sound when true.
       return !(env.synth && (env.synth.speaking || env.synth.pending));
     }
 
     function start(dest) {
       if (!dest || !canStart()) return false;
+      endCue = null;
       cutsAtStart = sound.cuts();
       fetches.forgetLate();
       dispatch({ type: EV.START, dest: Object.freeze({
@@ -720,14 +709,16 @@
     // A page utterance that hasn't ended within twice its estimate is
     // cancelled as cleanup and counts as cut off; its real end or error,
     // whenever it comes, still moves the guard.
-    function track(u) {
-      sound.track(u, function () {
+    function track(u, beforeTerminal) {
+      var unsubmitted = sound.track(u, function () {
+        if (listener) listener.terminal(u, Stop.TERMINAL.WATCHDOG);
         var cut = cancelSpeech();
         if (cut) said(cut.kind, false);
         notify();
-      });
+      }, beforeTerminal);
       // Start's enabled state changed.
       notify();
+      return unsubmitted;
     }
 
     function holds() { return active() || !!utt; }
@@ -753,13 +744,15 @@
     function blocker() {
       if (active()) return L.BLOCKER.IN_PROGRESS;
       if (straggler) return L.BLOCKER.LETTING_GO;
+      if (listener && listener.blocker()) return listener.blocker();
       return canStart() ? null : L.BLOCKER.NOT_QUIET;
     }
 
     function view() {
       return {
         phase: c.phase, active: active(), serial: c.serial, dest: c.dest, label: c.label, draft: c.draft,
-        interim: interim,
+        interim: interim, endCue: endCue, stopReplyId: replyId(), stopListening: !!(utt && listener && listener.listening(utt.u)),
+        waitingForMic: c.phase === PHASE.LISTENING && !mic.capturing(),
         reason: c.reason, speaking: !!utt, canStart: canStart(), soundClear: soundClear(),
         reply: L.currentReply(c), ownUnresolved: L.ownUnresolved(c)
       };
@@ -767,7 +760,12 @@
 
     return {
       start: start, canStart: canStart, blocker: blocker, snapshot: snapshot, track: track, view: view, holds: holds,
-      soundClear: soundClear, stopPageSpeech: stopPageSpeech, hubStatus: hubStatus, bodyLost: bodyLost,
+      reserveSound: sound.reserve, soundClear: soundClear, stopPageSpeech: stopPageSpeech, hubStatus: hubStatus, bodyLost: bodyLost,
+      stopReply: stopReply, micOwned: mic.owned,
+      listenerChanged: function (expired) {
+        if (active() && (expired || c.guardFor)) dispatch({ type: EV.STOP_RELEASE, expired: expired });
+        else notify();
+      },
       pageSounding: function () { return sound.sounding() > 0; },
       command: function (cmd, draft) {
         if (c.phase !== PHASE.LISTENING || (cmd === L.COMMAND.SEND && (interim || draft !== c.draft))) return notify();

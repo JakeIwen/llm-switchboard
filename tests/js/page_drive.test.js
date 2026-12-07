@@ -78,7 +78,7 @@ test("Drive selection followed by Start uses the existing route, destination and
   assert.equal(driving(h), true);
 });
 
-test("Drive cannot strand Desk drafts, Settings, or speech, and never auto-speaks in Drive", async () => {
+test("Drive cannot strand Desk drafts or Settings; current playback survives a view change", async () => {
   const h = await paired(snap({ requests: [rq("history", "answered", "silence")] }));
   tapTicket(h);
   assert.match(h.$("drive-why").textContent, /empty the draft/);
@@ -90,16 +90,15 @@ test("Drive cannot strand Desk drafts, Settings, or speech, and never auto-speak
   var first = rq("desk", "answered", "read on Desk");
   await h.answer(POLL, 200, snap({ requests: [first] }));
   assert.equal(h.utt().text, "read on Desk");
-  assert.match(h.$("drive-why").textContent, /wait until it is quiet/);
-  toggle(h).click();
-  assert.equal(driving(h), false);
-  h.utt().fire("end");
-  await h.advance(L.LIMITS.GUARD_MS);
+  const stop = h.$("page-playback").firstChild;
   toggle(h).click();
   assert.equal(driving(h), true);
+  assert.equal(h.$("page-playback").firstChild, stop);
+  h.utt().fire("end");
+  await h.advance(L.LIMITS.GUARD_MS);
   assert.match(tile(h).textContent, /Tap to talk/);
   assert.equal(tile(h).querySelectorAll("[data-status]")[0].getAttribute("data-status"), ACTION.START);
-  const next = rq("drive", "answered", "only on tap");
+  const next = rq("drive", "answered", "new reply");
   await h.answer(POLL, 200, snap({ requests: [next, first] }));
   assert.equal(h.said.length, 1);
   const play = tile(h);
@@ -109,8 +108,8 @@ test("Drive cannot strand Desk drafts, Settings, or speech, and never auto-speak
   assert.equal(h.said.length, 1);
   h.document.visibilityState = "visible";
   play.click();
-  assert.equal(h.utt().text, "label s1: only on tap");
-  assert.match(tile(h).textContent, /Playing\. Tap to stop/);
+  assert.equal(h.utt().text, "label s1: new reply");
+  assert.equal(tile(h).querySelectorAll("[data-status]")[0].textContent, L.PHRASES[L.EV.STOP_REPLY]);
   tile(h).click();
   await settle();
   assert.doesNotMatch(tile(h).textContent, /Reply waiting|Tap to talk/);
@@ -442,4 +441,17 @@ test("opening and cancelling a Mac candidate confirmation updates the Drive swit
   cancel().click();
   assert.equal(toggle(h).disabled, false);
   assert.equal(h.$("drive-why").hidden, true);
+});
+
+test("Drive conversation controls display the phrases the reducer recognizes", async () => {
+  const h = await paired(undefined, { hash: "#drive" });
+  await start(h);
+  for (const cmd of [L.COMMAND.SEND, L.COMMAND.READBACK, L.COMMAND.SCRATCH]) {
+    const text = command(h, cmd).textContent;
+    assert.equal(text, L.PHRASES[cmd]);
+    assert.equal(L.command(text), cmd);
+  }
+  const end = h.$("conv-end").textContent;
+  assert.equal(end, L.PHRASES[L.COMMAND.STOP]);
+  assert.equal(L.command(end), L.COMMAND.STOP);
 });
