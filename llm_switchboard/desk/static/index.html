@@ -22,6 +22,8 @@
   <button id="drive-toggle" type="button" class="btn quiet" aria-describedby="drive-why" hidden>Drive</button>
   <button id="settings-toggle" type="button" class="btn quiet" aria-expanded="false" aria-controls="settings">Settings</button>
 </header>
+<div id="page-playback"></div>
+<p id="stop-listener-warning" class="note" role="status" hidden></p>
 <p id="drive-why" class="note" role="status" hidden></p>
 
 <div id="banner-sends" class="banner warn" data-testid="banner-sends" hidden>Sends are off</div>
@@ -37,6 +39,8 @@
 </section>
 
 <section id="settings" class="panel" hidden>
+  <label><input id="stop-listener-enabled" type="checkbox" checked aria-describedby="stop-listener-hint"> Listen for 'stop it' while a reply is read</label>
+  <p id="stop-listener-hint" class="note">Chrome can send cabin sound, including reply audio, to Google's speech service without a tap while a reply is read.</p>
   <h2>Enrollment</h2>
   <ul id="enroll-list" class="plain"></ul>
   <div id="unenroll-confirm"></div>
@@ -158,6 +162,7 @@
   <p id="drive-startup" class="note" hidden></p>
   <p id="drive-wake" class="note" hidden></p>
   <p id="drive-end" class="note" role="status" hidden></p>
+  <p id="drive-reading-paused" class="note" hidden>Drive can't read replies aloud yet. <button id="drive-allow-reading" class="btn quiet" type="button">Allow reading</button></p>
   <div id="drive-notices"></div>
   <div id="drive-grid" class="drive-grid"></div>
 </section>
@@ -170,6 +175,7 @@
   <span id="conv-activity" class="activity" hidden></span>
   <p id="drive-phase" class="drive-phase" aria-hidden="true" hidden></p>
   <p id="conv-state" class="conv-state" data-testid="conv-state" role="status" aria-live="polite"></p>
+  <p id="conv-stop-listener-warning" class="note" role="status" hidden></p>
   <p id="conv-commands" class="note conv-commands">Pause for the start tone before each thought. Say each command on its own: "send it", "read it back", "scratch that", "stop listening".</p>
   <div id="conv-draft-area" class="conv-draft-area">
     <h3>Draft</h3>
@@ -182,6 +188,7 @@
   </div>
   <div class="conv-actions">
     <div id="drive-commands"></div>
+    <div id="conv-stop-control" hidden></div>
     <button id="conv-end" type="button" class="btn conv-end" data-testid="conv-end">End conversation</button>
   </div>
 </section>
@@ -201,6 +208,8 @@
 <script src="/desk/conversation_recognition.js"></script>
 <script src="/desk/conversation_browser.js"></script>
 <script src="/desk/conversation_wake.js"></script>
+<script src="/desk/stop_listener_logic.js"></script>
+<script src="/desk/stop_listener.js"></script>
 <script src="/desk/conversation.js"></script>
 <script src="/desk/conversation_view.js"></script>
 <script src="/desk/page_audio.js"></script>

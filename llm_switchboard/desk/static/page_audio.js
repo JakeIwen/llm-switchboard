@@ -11,6 +11,8 @@
   var Stable = root.DeskStableDom || require("./stable_dom.js");
   var L = root.DeskConversationLogic || require("./conversation_logic.js");
 
+  var Stop = root.DeskStopListenerLogic || require("./stop_listener_logic.js");
+
   var MAX_UNOBSERVED_CLAIMS = 256;
 
   // opts: {win: the page's window, $(id) -> element, conv: the controller,
@@ -19,7 +21,8 @@
   // depend on it}.
   function create(opts) {
     var win = opts.win, $ = opts.$, conv = opts.conv, el = opts.el;
-    var recognition = null;
+    var recognition = null, playback = null, serial = 0;
+    var listener = opts.listener, bindAction = root.DeskDriveView.pointerActions(win.document);
     var replies = new Map();
     var claims = new Set(); // a reply submitted from a controller snapshot this poll has not seen
     var primed = false;     // the first state after pairing must not speak old replies
@@ -40,14 +43,63 @@
       if ("speechSynthesis" in win) conv.stopPageSpeech();
     }
 
-    // Tracked, so the page's own speech counts toward Start's quiet rule.
-    function speak(text) {
-      if (!voiceAvailable() || !text || conv.holds()) return false;
+    function cancelled() { playback = null; }
+
+    function stopPlayback(id) {
+      if (!playback || playback.id !== id || conv.holds()) return;
+      opts.stopped();
+      stopSpeaking();
+      opts.changed();
+    }
+
+    function fence() {
+      listener.invalidate();
+      if (playback) stopSpeaking();
+    }
+
+    function renderPlayback() {
+      var next = win.document.createElement("div"), current = playback;
+      if (current) {
+        var btn = el("button", { type: "button", "class": "btn", "data-playback": current.id,
+          text: "Stop reading " + current.label });
+        bindAction(btn, function () { stopPlayback(current.id); });
+        next.appendChild(btn);
+      }
+      Stable.replaceIfChanged($("page-playback"), next);
+    }
+
+    function play(rq, label, text, auto, retry) {
+      if (!opts.allowed() || !voiceAvailable() || !text || conv.holds() || dictating()) return false;
       conv.stopPageSpeech();
       var u = new win.SpeechSynthesisUtterance(text);
       u.lang = "en-US";
-      conv.track(u);
-      win.speechSynthesis.speak(u);
+      var key = replyKey(rq), unread = replies.get(key) === true, era = opts.epoch();
+      var current = { id: ++serial, host: rq.host, session_id: rq.session_id,
+        request_id: rq.request_id, utterance: u, auto: auto, label: label };
+      playback = current;
+      replies.set(key, current.id);
+      function terminal(error, event) {
+        listener.terminal(u, error ? Stop.TERMINAL.ERROR : Stop.TERMINAL.END);
+        if (playback !== current) return;
+        playback = null;
+        if (error && !current.started && era === opts.epoch() && replies.get(key) === current.id &&
+            retry && event && (event.error === L.SPEECH_ERROR.NOT_ALLOWED || event.name === "NotAllowedError")) {
+          if (retry(rq)) replies.set(key, true);
+        }
+      }
+      listener.attach(u, function () { stopPlayback(current.id); });
+      u.addEventListener("start", function () {
+        if (playback !== current) return;
+        current.started = true;
+        if (!auto) opts.manualStarted();
+      });
+      var unsubmitted = conv.track(u, terminal);
+      try { win.speechSynthesis.speak(u); }
+      catch (e) {
+        terminal(true, e || {});
+        if (!retry && replies.get(key) === current.id) replies.set(key, unread);
+        unsubmitted();
+      }
       return true;
     }
 
@@ -69,15 +121,18 @@
       }
     }
 
-    function repliesArrived(next, selected, drive) {
+    function repliesArrived(next, selected, drive, queued) {
       next.requests.forEach(function (rq) {
         var key = replyKey(rq);
         if (!rq.reply || replies.has(key)) return;
         var claimed = claims.delete(key);
         var unheard = primed && !claimed;
         replies.set(key, unheard);
-        if (!drive && unheard && rq.confirm !== L.CONFIRM.VOICE && Logic.sameTarget(rq, selected) &&
-            win.document.visibilityState === "visible" && speak(rq.reply.spoken)) submitted(rq.request_id, rq.host);
+        if (drive && unheard) queued(rq);
+        if (!drive && unheard && rq.confirm !== L.CONFIRM.VOICE && Logic.sameTarget(rq, selected)) {
+          var target = Logic.findTarget(next, rq);
+          play(rq, target ? target.label || target.session_id : rq.session_id, rq.reply.spoken, true);
+        }
       });
       primed = true;
     }
@@ -107,15 +162,21 @@
           li.appendChild(el("div", { "class": "reply-text", "data-testid": "reply-text", text: rq.reply.text }));
           var play = el("button", { type: "button", "class": "btn quiet", "data-testid": "play",
             "data-spoken": JSON.stringify(rq.reply.spoken), text: "Play" });
-          play.disabled = conv.holds();
-          play.addEventListener("click", function () { if (speak(rq.reply.spoken)) submitted(rq.request_id, rq.host); });
+          play.disabled = conv.holds() || dictating();
+          play.addEventListener("click", function () { playReply(rq, t); });
           var row = el("div", { "class": "row" }, [play]);
+          if (dictating()) row.appendChild(el("span", { "class": "note", text: "Play is unavailable: Dictate is listening." }));
           if (!voiceAvailable()) row.appendChild(el("span", { "class": "note", text: "No speech voice on this device" }));
           li.appendChild(row);
         }
         list.appendChild(li);
       });
       Stable.replaceIfChanged($("replies"), list);
+    }
+
+    function playReply(rq, target) {
+      if (dictating()) { opts.note("Play is unavailable: Dictate is listening."); return; }
+      play(rq, target.label || target.session_id, rq.reply.spoken, false);
     }
 
     function describeState(rq) {
@@ -129,6 +190,7 @@
     // guard and quiet period, conv.soundClear()) and no conversation holds
     // the voice; the controller's onChange re-renders when that changes.
     function dictateBlocker() {
+      if (listener.blocker()) return listener.blocker();
       if (!conv.soundClear()) return L.BLOCKER.NOT_QUIET;
       if (conv.holds()) return L.BLOCKER.IN_PROGRESS;
       return null;
@@ -215,7 +277,8 @@
 
     return {
       voiceAvailable: voiceAvailable, speechInputAvailable: speechInputAvailable, stopSpeaking: stopSpeaking,
-      speak: speak, repliesArrived: repliesArrived, forgetReplies: forgetReplies, pruneReplies: pruneReplies,
+      play: play, playback: function () { return playback; }, stopPlayback: stopPlayback, cancelled: cancelled,
+      renderPlayback: renderPlayback, fence: fence, replyKey: replyKey, repliesArrived: repliesArrived, forgetReplies: forgetReplies, pruneReplies: pruneReplies,
       dictating: dictating, dictateBlocker: dictateBlocker, startDictation: startDictation, stopDictation: stopDictation,
       renderReplies: renderReplies, lateSound: lateSound, submitted: submitted, unheard: function (rq) { return replies.get(replyKey(rq)) === true; }
     };

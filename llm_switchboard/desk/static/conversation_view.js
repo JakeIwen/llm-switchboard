@@ -12,14 +12,15 @@
   var Activity = root.DeskActivityView || require("./activity_view.js");
   var Logic = root.DeskLogic || require("./desk_logic.js");
 
-  // Each phase in plain words; the mic is open only while listening.
+  // The reply phase distinguishes the stop-only listener from dictation.
   var STATE_TEXT = {};
   STATE_TEXT[PHASE.STARTING] = "Starting. The mic is closed.";
   STATE_TEXT[PHASE.LISTENING] = "Listening.";
   STATE_TEXT[PHASE.READING] = "Speaking. The mic is closed.";
   STATE_TEXT[PHASE.SENDING] = "Sending. The mic is closed.";
   STATE_TEXT[PHASE.WAITING] = "Sent. Waiting for the reply. The mic is closed.";
-  STATE_TEXT[PHASE.SPEAKING] = "Reading the reply. The mic is closed.";
+  STATE_TEXT[PHASE.SPEAKING] = "Reading the reply. Tap Stop to interrupt.";
+  STATE_TEXT[PHASE.STOPPING] = "Stopping.";
 
   var END_LABEL = { active: "End conversation", ended: "Close" };
 
@@ -27,7 +28,8 @@
   // End/Close controls.
   function create(doc, taps) {
     function $(id) { return doc.getElementById(id); }
-    var overlay = $("conv-overlay");
+    var overlay = $("conv-overlay"), stopControl = $("conv-stop-control");
+    var Stable = root.DeskStableDom, bindAction = root.DeskDriveView.pointerActions(doc);
     var last = null;      // the last render's arguments, for the Close tap
     var closed = null;    // the serial of the ended conversation whose overlay was closed
     var open = false;     // whether the overlay is up
@@ -76,14 +78,33 @@
       var activity = $("conv-activity");
       activity.hidden = !shown || !v.dest || v.phase === PHASE.ENDED;
       if (!activity.hidden) Activity.write(activity, Logic.findTarget(snapshot, v.dest), isFresh ? isFresh() : false);
+      renderStop(v, shown);
       if (!shown) return;
       var ended = v.phase === PHASE.ENDED;
       var state = $("conv-state");
-      state.textContent = ended ? L.CUE.ENDED + ": " + v.reason + "." : STATE_TEXT[v.phase];
+      state.textContent = ended ? L.CUE.ENDED + ": " + v.reason + "." : stateText(v);
       state.setAttribute("data-phase", v.phase);
       $("conv-commands").hidden = ended;
       $("conv-draft-area").hidden = ended;
       $("conv-end").textContent = ended ? END_LABEL.ended : (taps.drive && taps.drive.showing() ? "End" : END_LABEL.active);
+    }
+
+    function stateText(v) {
+      if (v.phase !== PHASE.SPEAKING) return STATE_TEXT[v.phase];
+      if (v.stopReplyId == null) return "Reply finished. Waiting for the mic.";
+      return v.stopListening ? "Reading the reply. Say 'stop it' or tap Stop." : STATE_TEXT[v.phase];
+    }
+
+    function renderStop(v, shown) {
+      stopControl.hidden = !shown || v.stopReplyId == null;
+      var next = doc.createElement("div");
+      if (!stopControl.hidden) {
+        var btn = Stable.element(doc, "button", { type: "button", "class": "btn", text: "Stop",
+          "data-stop-serial": v.serial, "data-stop-utterance": v.stopReplyId });
+        bindAction(btn, function () { taps.stopReply(v.serial, v.stopReplyId); });
+        next.appendChild(btn);
+      }
+      Stable.replaceIfChanged(stopControl, next);
     }
 
     // The overlay is modal in fact: while it is up the page behind it is

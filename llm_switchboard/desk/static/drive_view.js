@@ -100,5 +100,5 @@
       clear: function () { $("drive-grid").textContent = ""; $("drive-notices").textContent = "";
         ["drive-end", "drive-blocker", "drive-startup", "drive-wake", "drive-phase"].forEach(function (id) { line(id, ""); }); } };
   }
-  root.DeskDriveView = { create: create };
+  root.DeskDriveView = { create: create, pointerActions: pointerActions };
 })(window);

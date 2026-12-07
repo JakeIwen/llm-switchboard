@@ -204,7 +204,7 @@ body[data-view="drive"] .conv-draft { background: transparent; }
 body[data-view="drive"] .conv-reply { background: var(--drive-surface); }
 body[data-view="drive"] .conv-draft:empty::before { color: var(--drive-ink); }
 body[data-view="drive"] :is(.conv-actions, #drive-commands) { display: flex; flex-wrap: wrap; gap: var(--drive-gap); }
-body[data-view="drive"] :is(.conv-actions .btn, .drive-notice .btn) { min-height: var(--drive-touch-size); width: auto; padding: var(--drive-gap); }
+body[data-view="drive"] :is(.conv-actions .btn, .drive-notice .btn, #page-playback .btn, #drive-allow-reading) { min-height: var(--drive-touch-size); width: auto; padding: var(--drive-gap); }
 body[data-view="drive"] .conv-actions, body[data-view="drive"] #drive-commands { flex-wrap: nowrap; }
 body[data-view="drive"] .conv-actions > .btn { min-height: var(--drive-command-size); }
 @media (max-width: 50rem) { body[data-view="drive"] .conv-actions, body[data-view="drive"] #drive-commands { flex-wrap: wrap; } }

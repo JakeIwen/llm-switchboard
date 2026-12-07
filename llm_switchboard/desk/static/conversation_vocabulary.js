@@ -9,7 +9,7 @@
   // `listening` is the only phase with an open mic.
   var PHASE = Object.freeze({
     OFF: "off", STARTING: "starting", LISTENING: "listening", READING: "reading",
-    SENDING: "sending", WAITING: "waiting", SPEAKING: "speaking", ENDED: "ended"
+    SENDING: "sending", WAITING: "waiting", SPEAKING: "speaking", STOPPING: "stopping", ENDED: "ended"
   });
 
   // Mirrors model.ConfirmMode, model.RequestState and model.RegistrationState
@@ -25,6 +25,12 @@
     // tablet spike heard no leak with 1,500 ms; 500 ms is the plan's figure.
     // One constant for every mic opening.
     GUARD_MS: 500,
+    STOP_SETTLE_MS: 3000,
+    STOP_GUARD_MS: 1500,
+    STOP_RELEASE_MS: 2000,
+    STOP_RESTART_MS: 250,
+    STOP_BLAME_MS: 1500,
+    STOP_MIN_ESTIMATE_MS: 3000,
     // A start() that brings no audiostart in this time ends the conversation:
     // the restart gap measured 160 to 220 ms to audiostart, so this is a hang.
     WATCHDOG_MS: 5000,
@@ -62,7 +68,7 @@
   // so one name can't mean two timers.
   var TIMER = Object.freeze({
     GUARD: "guard", WATCHDOG: "watchdog", IDLE: "idle", TURN: "turn", ACK: "ack", REPLY: "reply",
-    BEAT: "beat", BEAT_ABORT: "beat_abort", TICK: "tick", SPEECH: "speech", STEP: "step"
+    BEAT: "beat", BEAT_ABORT: "beat_abort", TICK: "tick", SPEECH: "speech", STEP: "step", STOP_SETTLE: "stop_settle"
   });
 
   // What an utterance is for; the end of the conversation's own last cue is
@@ -72,12 +78,13 @@
   var FX = Object.freeze({
     LISTEN: "listen", STOP_LISTEN: "stopListen", SAY: "say", INTERIM: "interim",
     TIMER: "timer", CLEAR_TIMER: "clearTimer", SNAPSHOT: "snapshot", WAKE_LOCK: "wakeLock",
-    GRANT: "grant", TICKET: "ticket", SEND: "send", END: "end"
+    GRANT: "grant", TICKET: "ticket", SEND: "send", END: "end", CUT_REPLY: "cutReply", SETTLED_CUT: "settledCut"
   });
 
   var EV = Object.freeze({
     START: "start", SNAPSHOT_FETCHED: "snapshot_fetched", WAKE_OK: "wake_ok", GRANT_OK: "grant_ok",
     FAIL: "fail", END: "end", SNAPSHOT: "snapshot", TICK: "tick", BEAT_OK: "beat_ok",
+    STOP_REPLY: "stop_reply", STOP_TERMINAL: "stop_terminal", STOP_RELEASE: "stop_release",
     COMMAND: "command", RESULT: "result", REC_AUDIOSTART: "rec_audiostart", REC_END: "rec_end", REC_ERROR: "rec_error",
     REC_START_FAILED: "rec_start_failed", SAY_END: "say_end", SAY_FAILED: "say_failed",
     TIMEOUT: "timeout", TICKET_OK: "ticket_ok", TICKET_FAIL: "ticket_fail",
@@ -87,6 +94,9 @@
   });
 
   // The phrases the reducer recognizes as commands (conversation_logic.js).
+  var STOP_WORDS = "stop it";
+  var SPEECH_TERMINAL = Object.freeze({ END: "end", ERROR: "error", WATCHDOG: "watchdog" });
+  var SPEECH_ERROR = Object.freeze({ INTERRUPTED: "interrupted", CANCELED: "canceled", NOT_ALLOWED: "not-allowed" });
   var COMMAND = Object.freeze({ SEND: "send", SCRATCH: "scratch", READBACK: "readback", STOP: "stop" });
 
   var CUE = Object.freeze({
@@ -158,6 +168,7 @@
     NO_RECOGNIZER: "this tablet has no speech recognition",
     NO_VOICE: REASON.NO_VOICE,
     TAP_SEND: "a tapped send is still in progress",
+    MIC_CLOSING: "the mic is still closing", MIC_HUNG: "The mic did not close. Reload the page.",
     NOT_QUIET: "the desk may still be speaking; wait until it is quiet",
     IN_PROGRESS: "a conversation is in progress",
     LETTING_GO: "the hub has not answered the last conversation's grant request; reload the page if it never does"
@@ -168,7 +179,7 @@
   var api = {
     PHASE: PHASE, CONFIRM: CONFIRM, REQUEST_STATE: REQUEST_STATE, REGISTRATION: REGISTRATION,
     LIMITS: LIMITS, GRANT_ID: GRANT_ID, SPEECH_DEADLINE_FACTOR: SPEECH_DEADLINE_FACTOR, TIMER: TIMER,
-    SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, CUE: CUE, REASON: REASON, BLOCKER: BLOCKER, withDetail: withDetail
+    SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, STOP_WORDS: STOP_WORDS, SPEECH_TERMINAL: SPEECH_TERMINAL, SPEECH_ERROR: SPEECH_ERROR, CUE: CUE, REASON: REASON, BLOCKER: BLOCKER, withDetail: withDetail
   };
   root.DeskConversationVocabulary = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

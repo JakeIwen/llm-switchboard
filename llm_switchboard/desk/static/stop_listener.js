@@ -1,0 +1,157 @@
+// Holds only utterance and recognizer identities. Heard words are compared
+// here and never returned, stored, or passed to the conversation recognizer.
+(function (root) {
+  "use strict";
+  var L = root.DeskConversationLogic || require("./conversation_logic.js");
+  var R = root.DeskStopListenerLogic || require("./stop_listener_logic.js");
+  var LIMITS = L.LIMITS, KEY = "desk.stopit";
+  var CUT = "Listening for 'stop it' was turned off: speech was cut short while it listened. Reload to try again.";
+  var STALL = "Listening for 'stop it' was turned off: speech stalled while it listened. Reload to try again.";
+  var PERMISSION = "Listening for 'stop it' was turned off: microphone permission was denied. Reload to try again.";
+
+  function create(win, env, opts) {
+    var attachment = null, session = null, restart = null, held = null;
+    var suspended = false, enabled = true, warning = "";
+    try { enabled = win.localStorage.getItem(KEY) !== "off"; } catch (e) { /* Memory only. */ }
+
+    function save() {
+      try { win.localStorage.setItem(KEY, enabled ? "on" : "off"); return true; }
+      catch (e) { return false; }
+    }
+    function clearRestart() {
+      if (restart) env.clearTimeout(restart.handle);
+      restart = null;
+    }
+    function timeout(rec) {
+      if (held !== rec || rec.timedOut) return;
+      rec.timedOut = suspended = true;
+      enabled = false;
+      warning = L.BLOCKER.MIC_HUNG;
+      if (!save()) warning += " Turn off 'Listen for stop it' in Settings after reloading.";
+      invalidate();
+      opts.changed(true);
+    }
+    function invalidate() {
+      attachment = null;
+      clearRestart();
+      session = null;
+      var rec = held;
+      if (!rec || rec.due !== null) return;
+      rec.due = env.now() + LIMITS.STOP_RELEASE_MS;
+      rec.timer = env.setTimeout(function () { timeout(rec); }, LIMITS.STOP_RELEASE_MS);
+      try { rec.browser.abort(); } catch (e) { /* Only its end is release. */ }
+    }
+    function qualifies(a) {
+      return !!a && attachment === a && a.startedAt !== null && !a.gaveUp && enabled && !suspended && opts.allowed();
+    }
+    function released(rec) {
+      if (held !== rec) return;
+      if (rec.due !== null && env.now() >= rec.due) timeout(rec);
+      var natural = session === rec && qualifies(rec.who);
+      held = session = null;
+      if (rec.timer !== null) env.clearTimeout(rec.timer);
+      if (natural) schedule(rec.who, rec.startedAt);
+      else if (!rec.timedOut && rec.due !== null) start(attachment);
+      opts.changed(false);
+    }
+    function schedule(a, startedAt) {
+      a.quick = env.now() - startedAt < LIMITS.QUICK_END_MS ? a.quick + 1 : 0;
+      if (a.quick >= LIMITS.QUICK_ENDS) { a.gaveUp = true; return; }
+      var ticket = {};
+      restart = ticket;
+      ticket.handle = env.setTimeout(function () {
+        if (restart !== ticket) return;
+        restart = null;
+        start(a);
+      }, LIMITS.STOP_RESTART_MS);
+    }
+    function result(rec, e) {
+      if (session !== rec || rec.errored || !qualifies(rec.who)) return;
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        if (!e.results[i][0] || !R.matches(e.results[i][0].transcript)) continue;
+        var stop = rec.who.onStop;
+        invalidate();
+        stop();
+        return;
+      }
+    }
+    function error(rec, code) {
+      if (session !== rec) return;
+      rec.errored = true;
+      if (code === L.SPEECH_ERROR.NOT_ALLOWED || code === "service-not-allowed" || code === "audio-capture") {
+        if (code === L.SPEECH_ERROR.NOT_ALLOWED) { suspended = true; warning = PERMISSION; }
+        invalidate();
+      }
+      opts.changed(false);
+    }
+    function start(a) {
+      if (!qualifies(a) || held || restart || !env.Recognition) return;
+      var browser;
+      try { browser = new env.Recognition(); } catch (e) { a.gaveUp = true; return; }
+      var rec = { browser: browser, who: a, startedAt: env.now(), due: null, timer: null };
+      browser.lang = "en-US";
+      browser.continuous = false;
+      browser.interimResults = true;
+      browser.maxAlternatives = 1;
+      browser.onend = function () { released(rec); };
+      browser.onerror = function (e) { error(rec, e.error); };
+      browser.onresult = function (e) { result(rec, e); };
+      held = session = rec;
+      try { browser.start(); } catch (e) {
+        if (held === rec) { held = session = null; if (rec.timer !== null) env.clearTimeout(rec.timer); }
+        a.gaveUp = true;
+        return;
+      }
+      a.sessionAt = rec.startedAt;
+      opts.changed(false);
+    }
+    function attach(u, onStop) {
+      invalidate();
+      var a = { u: u, onStop: onStop, startedAt: null, sessionAt: null, quick: 0, gaveUp: false };
+      attachment = a;
+      u.addEventListener("start", function () {
+        if (attachment !== a || a.startedAt !== null) return;
+        a.startedAt = env.now();
+        start(a);
+      });
+    }
+    // Callers do this before the same terminal event can reach the reducer.
+    // Page-caused cancellation has already revoked the attachment.
+    function terminal(u, type) {
+      var a = attachment;
+      if (!a || a.u !== u) return false;
+      var reason = R.suspension({ type: type, hadSession: a.sessionAt !== null, startedAt: a.startedAt,
+        sessionAt: a.sessionAt, estimate: L.estimateMs(u.text), now: env.now(), open: !!session });
+      if (reason) { suspended = true; warning = reason === R.SUSPEND.STALL ? STALL : CUT; }
+      invalidate();
+      return !!reason;
+    }
+    function setEnabled(value) {
+      enabled = value;
+      save();
+      if (!enabled) invalidate();
+      opts.changed(false);
+    }
+    function blocker() {
+      return held ? held.timedOut ? L.BLOCKER.MIC_HUNG : L.BLOCKER.MIC_CLOSING : null;
+    }
+    function wire($) {
+      var box = $("stop-listener-enabled");
+      box.addEventListener("change", function () { setEnabled(box.checked); });
+      return function render() {
+        box.checked = enabled;
+        ["stop-listener-warning", "conv-stop-listener-warning"].forEach(function (id) {
+          $(id).textContent = warning;
+          $(id).hidden = !warning;
+        });
+      };
+    }
+    return { wire: wire, attach: attach, terminal: terminal, invalidate: invalidate, blocker: blocker, setEnabled: setEnabled,
+      enabled: function () { return enabled; }, warning: function () { return warning; },
+      releaseDue: function () { return held ? held.due : null; },
+      listening: function (u) { return !!session && !session.errored && session.who.u === u; } };
+  }
+  var exported = { create: create };
+  root.DeskStopListener = exported;
+  if (typeof module !== "undefined" && module.exports) module.exports = exported;
+})(typeof window !== "undefined" ? window : globalThis);

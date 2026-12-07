@@ -13,7 +13,8 @@
     var doc = win.document, $ = doc.getElementById.bind(doc), conv = opts.conv, audio = opts.audio;
     var showing = false, retired = false, wanted = win.location.hash === HASH || stored();
     var wake = null, pending = null, wakeTried = false, wakeFailed = false;
-    var playing = null, endTimer = null, lastEnd = "", serial = null;
+    var queue = new Map(), pass = null, paused = false, exited = false;
+    var endTimer = null, lastEnd = "", serial = null;
     var tone = root.DeskEndTone.create(win, conv.reserveSound), toneHandled = null;
     var notices = new Map(), noticeId = 0;
     var view = root.DeskDriveView.create(doc, { el: opts.el, hostBadge: opts.hostBadge, tap: tap,
@@ -87,28 +88,52 @@
       render();
     }
 
-    function stop() {
-      if (!playing) return;
-      playing = null;
-      conv.stopPageSpeech();
+    function playReply(rq, label, auto) {
+      var words = (rq.reply.spoken || "").trim();
+      return audio.play(rq, label, label + ": " + (words || "no spoken summary."), auto, auto ? retry : null);
     }
-    function play(tile) {
-      if (!visible() || conv.holds() || audio.dictating() || !audio.voiceAvailable()) return;
-      var rq = tile.reply, words = (rq.reply.spoken || "").trim();
-      var u = new win.SpeechSynthesisUtterance(tile.label + ": " + (words || "no spoken summary."));
-      u.lang = "en-US";
-      conv.stopPageSpeech();
-      playing = { host: rq.host, session_id: rq.session_id, requestId: rq.request_id };
-      conv.track(u);
-      try {
-        win.speechSynthesis.speak(u);
-        audio.submitted(rq.request_id, rq.host);
-      } catch (e) { stop(); }
+    function enqueue(rq) { queue.set(audio.replyKey(rq), { host: rq.host, request_id: rq.request_id }); }
+    function retry(rq) {
+      var p = opts.page(), key = audio.replyKey(rq);
+      if (retired || !p.state || !p.state.requests.some(function (r) { return audio.replyKey(r) === key && r.reply; })) return false;
+      paused = true;
+      queue = new Map([[key, { host: rq.host, request_id: rq.request_id }]].concat(Array.from(queue)));
+      return true;
+    }
+    function allowReading() { paused = false; render(); }
+    function playbackStopped() { if (showing) queue.clear(); }
+    function pruneQueue() {
+      queue.forEach(function (rq, key) { if (!audio.unheard(rq)) queue.delete(key); });
+    }
+    function schedule() {
+      if (pass || paused || retired || !showing || !queue.size) return;
+      var ticket = { era: opts.pairing() };
+      pass = ticket;
+      win.setTimeout(function () {
+        if (pass !== ticket) return;
+        pass = null;
+        if (ticket.era === opts.pairing()) readOne();
+      }, 0);
+    }
+    function readOne() {
+      var p = opts.page();
+      if (paused || exited || !showing || !visible() || !eligible(p) || overlayOpen() || conv.holds() ||
+          audio.dictating() || opts.listener.blocker() || !conv.soundClear() || !audio.voiceAvailable() || !p.state) return;
+      var candidates = new Map(p.state.requests.filter(function (r) { return r.reply; })
+        .map(function (rq) { return [audio.replyKey(rq), rq]; }));
+      for (var key of queue.keys()) {
+        var rq = candidates.get(key), t = rq && D.findTarget(p.state, rq);
+        if (!t || !audio.unheard(rq)) continue;
+        queue.delete(key);
+        playReply(rq, t.label || t.session_id, true);
+        return;
+      }
     }
     function tileFor(t, p) {
-      return L.tile(t, p.state, L.pageBlocker(p.state, p.start), audio.unheard, playing);
+      return L.tile(t, p.state, L.pageBlocker(p.state, p.start), audio.unheard, audio.playback());
     }
-    var actions = Object.freeze({ [L.ACTION.STOP]: stop, [L.ACTION.PLAY]: play,
+    var actions = Object.freeze({ [L.ACTION.STOP]: function (tile) { audio.stopPlayback(tile.playbackId); },
+      [L.ACTION.PLAY]: function (tile) { playReply(tile.reply, tile.label, false); },
       [L.ACTION.START]: function (tile) {
         if (!visible()) return;
         tone.unlock();
@@ -126,6 +151,11 @@
       if (!endTimer) return;
       win.clearTimeout(endTimer.handle);
       endTimer = null;
+    }
+    function fence() {
+      exited = true;
+      fenceTone();
+      audio.fence();
     }
     function fenceTone() {
       toneHandled = conv.view().serial;
@@ -154,6 +184,7 @@
     }
     function closed(v) {
       cancelEnd();
+      schedule();
       if (showing && !retired && L.ordinaryEnd(v)) {
         lastEnd = v.label + ": " + C.CUE.ENDED + ": " + v.reason + ".";
         view.line("drive-end", lastEnd);
@@ -163,7 +194,7 @@
     function render() {
       if (retired) return;
       var p = opts.page(), blocked = L.switchBlocker(p.switches), allowed = eligible(p);
-      if (!allowed) { setShowing(false); stop(); }
+      if (!allowed) setShowing(false);
       else if (!overlayOpen() && showing !== wanted && (showing || !blocked)) setShowing(wanted);
       $("drive-toggle").hidden = !allowed;
       $("drive-toggle").textContent = showing ? "Desk" : "Drive";
@@ -171,7 +202,9 @@
       view.line("drive-why", allowed && !showing && blocked ? "Drive is unavailable: " + blocked + "." : "");
       updateEnd(conv.view());
       if (!showing) return;
-      if (playing && !conv.pageSounding()) playing = null;
+      pruneQueue();
+      schedule();
+      $("drive-reading-paused").hidden = !paused;
       var targets = p.state ? p.state.targets : [];
       view.grid(targets.map(function (t) { return tileFor(t, p); }), p.fresh);
       view.notices(Array.from(notices.values()));
@@ -195,33 +228,46 @@
       notices.forEach(function (n, id) { if (answered.has(n.requestId)) notices.delete(id); });
     }
     function purge() {
+      resetReading();
       setShowing(false);
       fenceTone();
-      stop();
+      audio.fence();
       cancelEnd();
       notices.clear();
       lastEnd = "";
       view.clear();
+    }
+    function resetReading() {
+      queue.clear();
+      paused = false;
+      pass = null;
     }
     function retire() {
       retired = true;
       fenceTone();
       cancelEnd();
       syncWake();
-      stop();
+      pass = null;
+      audio.fence();
       $("drive").inert = true;
       $("drive-toggle").disabled = true;
     }
 
+    $("drive-allow-reading").addEventListener("click", allowReading);
     $("drive-toggle").addEventListener("click", switchView);
     win.addEventListener("hashchange", hashChanged);
     doc.addEventListener("visibilitychange", function () {
-      if (!visible()) { fenceTone(); stop(); }
+      if (!visible()) fence();
+      else { exited = false; schedule(); }
       syncWake();
     });
 
-    return { showing: function () { return showing; }, render: render, purge: purge, retire: retire,
-      fenceTone: fenceTone, remember: remember, reconcile: reconcile, closed: closed, focus: view.focus, overlay: view.overlay };
+    function resumed() { exited = false; schedule(); }
+    doc.addEventListener("resume", resumed);
+    win.addEventListener("pageshow", resumed);
+    return { enqueue: enqueue, resetReading: resetReading, allowReading: allowReading, playbackStopped: playbackStopped,
+      foreground: function () { return visible() && !exited; }, showing: function () { return showing; }, render: render, purge: purge, retire: retire,
+      fence: fence, remember: remember, reconcile: reconcile, closed: closed, focus: view.focus, overlay: view.overlay };
   }
   root.DeskDrive = { create: create };
 })(window);

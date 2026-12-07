@@ -210,7 +210,7 @@ test("a reply that arrives during a conversation is spoken once, by the controll
   await h.answer(POLL, 200, snap({ targets: [target("s1", { lock })], requests: [voiceRq("r1", "handed_off")] }));
   await h.answer(POLL, 200, snap({ requests: [voiceRq("r1", "answered", "All good.")] }));
   assert.equal(h.utt().text, "All good.");
-  assert.equal(h.state(), "Reading the reply. The mic is closed.");
+  assert.equal(h.state(), "Reading the reply. Tap Stop to interrupt.");
   h.$("conv-end").click();
   await settle();
   h.utt().fire("end");

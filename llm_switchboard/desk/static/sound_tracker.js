@@ -32,25 +32,45 @@
     // path cancels through cancel() before it speaks.
     var latest = null;
     var quietAt = -Infinity; // the latest end, error or cancel of this page's speech
-    var uncertainUntil = 0;  // Start stays refused until then
+    var uncertainty = new Map(), retiredCut = 0;
     var reservations = 0, reservationGuardUntil = 0;
     var cuts = 0;            // utterances stopped before their end, ever
     var quietHandle = null;  // tells the page when the quiet rules have passed
 
     function changed() { if (opts.onChange) opts.onChange(); }
 
-    function markUncertain(estimate) {
-      cuts++;
-      var until = env.now() + estimate * L.SPEECH_DEADLINE_FACTOR;
-      if (until > uncertainUntil) uncertainUntil = until;
+    function pruneUncertainty() {
+      var now = env.now();
+      uncertainty.forEach(function (cut, key) {
+        if (cut.until > now || key.settling) return;
+        retiredCut = Math.max(retiredCut, cut.number);
+        uncertainty.delete(key);
+      });
     }
+
+    function markUncertain(estimate, owner) {
+      pruneUncertainty();
+      uncertainty.set(owner || {}, { number: ++cuts, until: env.now() + estimate * L.SPEECH_DEADLINE_FACTOR });
+    }
+
+    function uncertainUntil(except) {
+      var until = 0;
+      uncertainty.forEach(function (cut, key) { if (key !== except) until = Math.max(until, cut.until); });
+      return until;
+    }
+
+    function unsettledSince(number) {
+      return retiredCut > number || Array.from(uncertainty.values()).some(function (cut) { return cut.number > number; });
+    }
+
+    function settledCut(entry) { uncertainty.delete(entry); soundChanged(); }
 
     // Start's quiet period and the guard pass with time, not with an event:
     // one timer tells the page when they have.
     function soundChanged() {
       if (quietHandle !== null) env.clearTimeout(quietHandle);
       quietHandle = null;
-      var wait = Math.max(uncertainUntil, quietAt + L.LIMITS.GUARD_MS) - env.now();
+      var wait = Math.max(uncertainUntil(), quietAt + L.LIMITS.GUARD_MS) - env.now();
       if (wait > 0) quietHandle = env.setTimeout(function () { quietHandle = null; changed(); }, wait);
     }
 
@@ -71,19 +91,22 @@
 
     // Registers a submitted utterance; the returned `heard(error)` is its
     // own terminal event, early or late.
-    function submit(estimate) { return heardBy(enter(estimate)); }
+    function submit(estimate) {
+      var entry = enter(estimate);
+      return { entry: entry, heard: heardBy(entry) };
+    }
 
     function heardBy(entry) {
       var estimate = entry.estimate;
-      return function heard(error) {
+      return function heard(error, settling) {
         quietAt = env.now();
         var i = sounding.indexOf(entry);
         if (i >= 0) {
           sounding.splice(i, 1);
           entry.offAt = quietAt;
-          if (error) markUncertain(estimate);
+          if (error) markUncertain(estimate, entry);
         }
-        if (i < 0 && opts.onLate) opts.onLate(entry);
+        if (i < 0 && !settling && opts.onLate) opts.onLate(entry);
         // After the late-event decision, which may renew the uncertain
         // period: the page is told when that one has passed too.
         soundChanged();
@@ -101,10 +124,11 @@
       sounding = [];
       stopped.forEach(function (entry) {
         entry.offAt = env.now();
-        markUncertain(entry.estimate);
+        markUncertain(entry.estimate, entry);
         disarm(entry);
       });
       if (between) between();
+      if (opts.beforeCancel) opts.beforeCancel();
       if (stopped.length) quietAt = env.now();
       try { env.synth.cancel(); } catch (e) { /* nothing queued */ }
       soundChanged();
@@ -115,14 +139,15 @@
     // while that very utterance is the one the engine plays; a superseded
     // or cancelled one has no authority over newer speech. Its real end or
     // error, whenever it comes, still moves the guard.
-    function track(u, overdue) {
+    function track(u, overdue, beforeTerminal) {
       var entry = enter(L.estimateMs(u.text || ""));
       var heard = heardBy(entry);
       entry.watchdog = env.setTimeout(function () {
         entry.watchdog = null;
         if (entry === latest && sounding.indexOf(entry) !== -1) overdue();
       }, entry.estimate * L.SPEECH_DEADLINE_FACTOR);
-      function done(error) {
+      function done(error, e) {
+        if (beforeTerminal) beforeTerminal(error, e);
         var current = entry === latest && sounding.indexOf(entry) !== -1;
         disarm(entry);
         heard(error);
@@ -132,14 +157,21 @@
         if (error && current) cancel();
         changed();
       }
-      u.addEventListener("end", function () { done(false); });
-      u.addEventListener("error", function () { done(true); });
+      u.addEventListener("end", function (e) { done(false, e); });
+      u.addEventListener("error", function (e) { done(true, e); });
+      return function unsubmitted() {
+        var i = sounding.indexOf(entry);
+        if (i < 0) return;
+        sounding.splice(i, 1);
+        disarm(entry);
+        changed();
+      };
     }
 
     // Something of this page's may still be sounding at `now`: an utterance
     // with no terminal event, or an uncertain period running.
     function busy(now) {
-      return sounding.length > 0 || reservations > 0 || now < Math.max(uncertainUntil, reservationGuardUntil);
+      return sounding.length > 0 || reservations > 0 || now < Math.max(uncertainUntil(), reservationGuardUntil);
     }
 
     function reserve() {
@@ -157,6 +189,7 @@
     }
 
     return {
+      settledCut: settledCut, uncertainUntil: uncertainUntil, unsettledSince: unsettledSince,
       reserve: reserve, submit: submit, cancel: cancel, track: track, busy: busy, markUncertain: markUncertain,
       sounding: function () { return sounding.length; },
       quietAt: function () { return quietAt; },

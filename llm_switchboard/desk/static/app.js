@@ -43,6 +43,7 @@
   var enrollView = null; // enroll_view.js: enrollment, candidates and Enroll now, created in wire()
   var conv = null, convView = null; // conversation.js's controller and conversation_view.js, created in wire()
   var drive = null, clearCalls = 0, clearUnknown = false;
+  var listener = null, renderListener = null;
   var audio = null; // page_audio.js: reply speech, Play and one-shot Dictate, created in wire()
 
   function $(id) { return document.getElementById(id); }
@@ -216,7 +217,7 @@
     batch(function () {
       runAll([
         function () { reconcile(next, startSeq); },
-        function () { audio.repliesArrived(next, selected, drive.showing()); },
+        function () { audio.repliesArrived(next, selected, drive.showing(), drive.enqueue); },
         function () { conv.snapshot(next); },
         function () { audio.pruneReplies(next.requests); drive.reconcile(next); }
       ]);
@@ -300,7 +301,7 @@
 
   function render() {
     if (held) return;
-    runAll([renderTargets, renderDetail, function () { enrollView.render(state); }, function () { linkView.render(state); },
+    runAll([renderListener, audio.renderPlayback, renderTargets, renderDetail, function () { enrollView.render(state); }, function () { linkView.render(state); },
       function () { convView.render(conv.view(), startBlocker(), state, activityFresh); }, drive.render]);
   }
 
@@ -347,7 +348,7 @@
   function changeSelection(key) {
     if (Logic.sameTarget(key, selected)) return;
     // Invalidate the interaction, not the unresolved delivery ledger.
-    var wasSelected = !!selected;
+    var wasSelected = !!findTarget(selected);
     selected = key;
     $("draft").value = "";
     $("interim").textContent = "";
@@ -618,7 +619,7 @@
       switches: { draft: !!$("draft").value, review: compose.phase === "review", dictating: audio.dictating(),
         settings: !$("settings").hidden, confirmation: !!clearFrozen || enrollView.confirming(), sending: !!tapSendCalls.length,
         clearing: !!clearCalls, acknowledging: ack.ack, clearUnknown: clearUnknown, ackUnknown: ack.unknown,
-        sound: !conv.soundClear() } };
+        sound: !audio.playback() && !conv.soundClear() } };
   }
 
   // A started conversation owns the target: the tap flow's review, ticket and dictation go.
@@ -687,21 +688,26 @@
   // ---- Wiring -------------------------------------------------------------
 
   function wire() {
-    conv = window.DeskConversation.create({ api: api, env: window.DeskConversation.browserEnv(window), deps: {
+    var env = window.DeskConversation.browserEnv(window);
+    listener = window.DeskStopListener.create(window, env, { changed: function (expired) { conv.listenerChanged(expired); },
+      allowed: function () { return pairing.active() && !retirement.retired() && !conv.micOpen() && !audio.dictating() && drive.foreground(); } });
+    renderListener = listener.wire($);
+    conv = window.DeskConversation.create({ api: api, env: env, listener: listener, deps: {
       selectedId: selectedSessionId, selection: function () { return selected; },
       visible: function () { return document.visibilityState === "visible"; },
       voiceAvailable: function () { return audio.voiceAvailable(); }, onChange: renderForController,
-      replySubmitted: function (id, host) { audio.submitted(id, host); }, lateSound: function () { return audio.lateSound(); } } });
-    audio = window.DeskPageAudio.create({ win: window, $: $, conv: conv, el: el, note: setNote, changed: renderForController });
+      playbackCancelled: function () { audio.cancelled(); }, replySubmitted: function (id, host) { audio.submitted(id, host); }, lateSound: function () { return audio.lateSound(); } } });
+    audio = window.DeskPageAudio.create({ win: window, $: $, conv: conv, el: el, note: setNote, changed: renderForController, listener: listener,
+      stopped: function () { drive.playbackStopped(); }, manualStarted: function () { drive.allowReading(); }, allowed: function () { return pairing.active() && !retirement.retired() && drive.foreground(); }, epoch: function () { return pairing.session(); } });
     linkView = window.DeskLinkView.create(document);
     enrollView = window.DeskEnrollView.create({ doc: document, api: api, hostBadge: linkView.hostBadge,
       changed: function () { drive.render(); },
       paired: function () { return pairing.active() && !retirement.retired(); },
       online: function () { return $("conn").getAttribute("data-state") === "online"; } });
     drive = window.DeskDrive.create(window, { conv: conv, audio: audio, el: el, hostBadge: linkView.hostBadge,
-      page: drivePage, start: function (key) { batch(function () { changeSelection(key); startConversation(); }); },
+      page: drivePage, pairing: function () { return pairing.session(); }, listener: listener, start: function (key) { batch(function () { changeSelection(key); startConversation(); }); },
       close: function () { convView.close(); } });
-    convView = window.DeskConversationView.create(document, { start: startConversation, end: conv.endTap, drive: drive,
+    convView = window.DeskConversationView.create(document, { start: startConversation, end: conv.endTap, drive: drive, stopReply: conv.stopReply,
       command: function (cmd, draft, serial) { if (drive.showing() && conv.view().serial === serial) conv.command(cmd, draft); } });
     startup = window.DeskStartup.create({
       api: api, changed: drive.render,
@@ -711,6 +717,7 @@
     pairing = window.DeskPageSession.create({ $: $, win: window, api: api, errorText: errorText, onActive: function () {
       $("desk").hidden = false;
       audio.forgetReplies();
+      drive.resetReading();
       enrollView.sessionsWanted();
       startStateLoop();
       startup.start();
@@ -781,7 +788,7 @@
     // being unloaded or frozen can't be relied on to finish a cue.
     function leave() {
       if (!pairing.started()) return;
-      batch(function () { drive.fenceTone(); conv.pageExit(); audio.stopSpeaking(); });
+      batch(function () { drive.fence(); conv.pageExit(); audio.stopSpeaking(); });
     }
     document.addEventListener("freeze", leave);
     window.addEventListener("pagehide", leave);

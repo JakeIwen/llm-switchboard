@@ -7,7 +7,7 @@
   var STATUS = Object.freeze({ [ACTION.START]: "Tap to talk", [ACTION.PLAY]: "Reply waiting",
     [ACTION.STOP]: "Playing. Tap to stop" });
   var PHASE_WORD = Object.freeze({ [L.PHASE.STARTING]: "STARTING", [L.PHASE.LISTENING]: "LISTENING",
-    [L.PHASE.READING]: "SPEAKING", [L.PHASE.SPEAKING]: "SPEAKING", [L.PHASE.SENDING]: "SENDING",
+    [L.PHASE.READING]: "SPEAKING", [L.PHASE.SPEAKING]: "SPEAKING", [L.PHASE.STOPPING]: "SPEAKING", [L.PHASE.SENDING]: "SENDING",
     [L.PHASE.WAITING]: "WAITING", [L.PHASE.ENDED]: "ENDED" });
   var ORDINARY = Object.freeze([L.REASON.STOPPED, L.REASON.END_TAPPED, L.REASON.IDLE]);
   var SWITCH_BLOCKERS = Object.freeze({ draft: "empty the draft", review: "finish or discard the review",
@@ -45,8 +45,8 @@
     }
     var label = t.label || t.session_id;
     var collision = snap.targets.some(function (other) { return !D.sameTarget(t, other) && (other.label || other.session_id) === label; });
-    var requestId = action === ACTION.PLAY ? reply.request_id : (action === ACTION.STOP ? playing.requestId : null);
-    return { target: t, label: label, status: status || STATUS[action], reply: reply,
+    var requestId = action === ACTION.PLAY ? reply.request_id : (action === ACTION.STOP ? playing.id : null);
+    return { target: t, label: label, playbackId: action === ACTION.STOP ? playing.id : null, status: status || STATUS[action], reply: reply,
       evidence: lock ? D.badgeFor(t).text + " — Open Desk to check or clear" : "",
       detail: collision ? [t.cwd, t.session_id.slice(0, 8), D.piTargetKind(t, snap)].filter(Boolean).join(" · ") : "",
       binding: JSON.stringify([action || null, t.host, t.session_id, t.generation, snap.epoch, requestId]), action: action };
