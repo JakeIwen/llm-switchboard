@@ -20,7 +20,7 @@
   });
 
   // The hub's op states (command_protocol.CommandOpState) and the two ends a
-  // lookup alone can give: the hub never saw the op in the same run, or it
+  // lookup alone can give: the hub did not admit the op in the same run, or it
   // can't say.
   var STATE = Object.freeze({
     PENDING: "pending", SENT: "sent", DELIVERED: "delivered", REFUSED: "refused", RAN: "ran", PARTIAL: "partial",
@@ -39,7 +39,7 @@
     RUN: "Run command",
     RUNNING: "Running…",
     UNKNOWN: "Outcome unknown; look at the terminal",
-    NEVER_RECEIVED: "Not run: the hub never received this command.",
+    NOT_ADMITTED: "Not admitted",
     // docs/voice-desk.md: the one sentence for a command refused as busy.
     BUSY: "A command is refused when Claude was working when the desk notice reached the session, or between " +
       "then and the command being queued, or when the command waited more than 2 s to run.",
@@ -98,7 +98,7 @@
   function newOp(f) {
     return { op_id: f.opId, run_id: typeof f.runId === "string" ? f.runId : "", label: f.label,
       generation: f.generation, key: f.key || null, text: f.text || "", draftRevision: f.draftRevision, sent_at_ms: f.now, session: f.session,
-      posting: true, state: null, final: false, outcome: null, answer: null, resumed: false };
+      posting: true, state: null, final: false, outcome: null, answer: null, postError: "", resumed: false };
   }
 
   // The record kept in storage: never the text, a reply or any output.
@@ -158,8 +158,8 @@
 
   // What one answer does to an op. `r` is {status, data}, or null when no
   // answer came; `kind` is "post" or "lookup". Returns {step, outcome}:
-  //   step "final": the op ends, `outcome` {state|never|unknown, answer}
-  //   step "continue": lookups go on (the op keeps what it knew)
+  //   step "final": the op ends, `outcome` {state, answer, notAdmitted?}
+  //   step "continue": lookups go on (optionally keep a readable POST 503 error)
   //   step "hold": a 412 after hand-off: unresolved, nothing more is asked
   //     until a re-activation resumes it
   // Never throws on a malformed body: what can't be read keeps lookups going.
@@ -170,10 +170,11 @@
     if (r.status === 412 || r.status === 401) return { step: "hold" };
     if (r.status === 200 && data) {
       if (data.state === NO_RECORD) {
-        // The same run never saw the op, so nothing ran; another run (or an
-        // unknown one) can't say.
+        if (kind !== "lookup") return { step: "continue" };
+        // The same run did not admit the op; another run (or an unknown
+        // one) can't say.
         if (op.run_id && typeof data.run_id === "string" && data.run_id === op.run_id) {
-          return { step: "final", outcome: { state: STATE.UNKNOWN, never: true, answer: data } };
+          return { step: "final", outcome: { state: STATE.UNKNOWN, notAdmitted: true, answer: data } };
         }
         return { step: "final", outcome: { state: STATE.UNKNOWN, answer: data } };
       }
@@ -186,6 +187,7 @@
     if (kind === "post") {
       // The hub can answer 503 after dispatch, or 409 if it already saw
       // this op ID. Neither tells us the outcome of the original command.
+      if (r.status === 503 && error) return { step: "continue", postError: error };
       if (r.status === 409 && error === COMMAND_SEEN) return { step: "continue" };
       if (error && [400, 403, 404, 409, 429].indexOf(r.status) !== -1) return refusedBy(error);
       return { step: "continue" };
@@ -205,6 +207,7 @@
   // Applies a judgment to the op in place (the controller owns the objects).
   function apply(op, judgment) {
     op.posting = false;
+    if (judgment.postError) op.postError = judgment.postError;
     if (judgment.answer) { op.answer = judgment.answer; op.state = judgment.answer.state; }
     if (judgment.step === "final") {
       op.final = true;
@@ -246,9 +249,9 @@
     var state = op.final ? (op.outcome ? op.outcome.state : op.state) : op.state;
     if (!op.final) {
       view.headline = TEXT.RUNNING;
-    } else if (op.outcome && op.outcome.never) {
+    } else if (op.outcome && op.outcome.notAdmitted) {
       view.tone = "warn";
-      view.headline = TEXT.NEVER_RECEIVED;
+      view.headline = op.postError ? TEXT.NOT_ADMITTED + ": " + op.postError.replace(/\.$/, "") + "." : TEXT.NOT_ADMITTED + ".";
     } else if (state === STATE.RAN) {
       view.tone = "ok";
       view.headline = "Finished running.";

@@ -122,7 +122,7 @@
       var stored = readStored();
       if (!stored) return startPairing();
       token = stored;
-      activate(++session, 1);
+      startActivation(++session);
     }
 
     // ---- The boot panel: waiting for the lock, activating ------------------
@@ -215,10 +215,21 @@
       token = claimedToken;
       activation = null;
       if (!memoryOnly && !writeStored(token)) saveFailed = true;
-      activate(mySession, 1);
+      startActivation(mySession);
     }
 
     // ---- Activation --------------------------------------------------------
+
+    // A 401 on the first activation request needs the scope to clear this
+    // pairing's stored command records before dropping the token.
+    async function startActivation(mySession) {
+      bootStatus(TEXT.CONNECTING, false);
+      var hash = null;
+      try { hash = await sha256Hex(token); } catch (e) { /* Activate without a scope. */ }
+      if (mySession !== session) return;
+      pairingHash = hash;
+      activate(mySession, 1);
+    }
 
     // Reads where the token stands, then activates with that `prior`. Only
     // these two calls carry the bare token (credential below).
@@ -265,16 +276,10 @@
       $("pairing").hidden = true;
       $("banner-memory").textContent = saveFailed ? TEXT.MEMORY_ONLY : "";
       $("banner-memory").hidden = !saveFailed;
-      var mySession = session;
-      sha256Hex(token).then(ready, function () { ready(null); });
-      function ready(hash) {
-        if (mySession !== session) return;
-        pairingHash = hash;
-        // As `desk status` prints it: the first 8 hex of the token's SHA-256.
-        var id = hash && hash.slice(0, 8);
-        $("pairing-id").textContent = id ? "This tablet's pairing: " + id + ". To end it, on the Pi run: " + REVOKE_COMMAND + id : "";
-        o.onActive();
-      }
+      // As `desk status` prints it: the first 8 hex of the token's SHA-256.
+      var pairingId = pairingHash && pairingHash.slice(0, 8);
+      $("pairing-id").textContent = pairingId ? "This tablet's pairing: " + pairingId + ". To end it, on the Pi run: " + REVOKE_COMMAND + pairingId : "";
+      o.onActive();
     }
 
     return {
