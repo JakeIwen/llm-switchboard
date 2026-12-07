@@ -88,6 +88,21 @@
   --bad-bg: var(--dark-bad-bg);
   --neutral-bg: var(--dark-neutral-bg);
 }
+/* Drive stays dark in every theme, so its chips and status dots take the dark palette. */
+body[data-view="drive"] {
+  color-scheme: dark;
+  --muted: var(--dark-muted);
+  --line: var(--dark-line);
+  --accent: var(--dark-accent);
+  --accent-text: var(--dark-accent-text);
+  --ok: var(--dark-ok);
+  --ok-bg: var(--dark-ok-bg);
+  --warn: var(--dark-warn);
+  --warn-bg: var(--dark-warn-bg);
+  --bad: var(--dark-bad);
+  --bad-bg: var(--dark-bad-bg);
+  --neutral-bg: var(--dark-neutral-bg);
+}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { font-size: 18px; }
@@ -129,7 +144,7 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 .links [data-tone="bad"] { color: var(--bad); }
 .detail { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; }
 .detail-head { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
-.activity { display: inline-flex; align-items: center; align-self: flex-start; gap: .35em; padding: .1em .5em; border-radius: var(--radius); background: var(--neutral-bg); color: var(--muted); font-size: var(--activity-size); line-height: 1.2; }
+.activity { display: inline-flex; flex: none; align-items: center; align-self: flex-start; gap: .35em; padding: .1em .5em; white-space: nowrap; overflow-wrap: normal; word-break: normal; border-radius: var(--radius); background: var(--neutral-bg); color: var(--muted); font-size: var(--activity-size); line-height: 1.2; }
 .target .activity:not(:empty) { display: flex; width: fit-content; margin-top: .25rem; }
 .activity:empty { display: none; }
 .activity > span { flex: 0 0 .55em; height: .55em; border-radius: 50%; background: currentColor; }
