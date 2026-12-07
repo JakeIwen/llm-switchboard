@@ -7,6 +7,7 @@
   var Rule = window.DeskTextRule;
   var Logic = window.DeskLogic;
   var Hosts = window.DeskHosts;
+  var Terminal = window.DeskTerminalLogic;
   var ANSWERED = window.DeskConversationLogic.REQUEST_STATE.ANSWERED;
   var TEST_TEXT = 'Desk test: reply with "desk OK" and nothing else.';
   var POLL_ABORT_MS = 35000;
@@ -44,6 +45,7 @@
   var conv = null, convView = null; // conversation.js's controller and conversation_view.js, created in wire()
   var drive = null, clearCalls = 0, clearUnknown = false;
   var audio = null; // page_audio.js: reply speech, Play and one-shot Dictate, created in wire()
+  var commands = null, terminalView = null; // terminal_commands.js and terminal_view.js, created in wire()
 
   function $(id) { return document.getElementById(id); }
 
@@ -111,6 +113,7 @@
     pairing.drop();
     state = null;
     batch(function () {
+      commands.forget(); // its token's ops can't be looked up by another token
       conv.unpaired();
       voidCompose(null);
       audio.stopSpeaking();
@@ -311,7 +314,8 @@
 
   function render() {
     if (held) return;
-    runAll([renderTargets, renderDetail, function () { enrollView.render(state); }, function () { linkView.render(state); },
+    runAll([renderTargets, renderDetail, function () { terminalView.render(commands.ops()); },
+      function () { enrollView.render(state); }, function () { linkView.render(state); },
       function () { convView.render(conv.view(), startBlocker(), state, activityFresh); }, drive.render]);
   }
 
@@ -517,21 +521,50 @@
       dest.appendChild(el("dd", { text: pair[1] }));
     });
     $("review-text").textContent = compose.text;
-    var problem = Rule.checkText(compose.text);
+    // A draft starting with "/" is a terminal command: its own lines, and Run command for Send.
+    var command = Terminal.isCommandDraft(compose.text) ? Terminal.reviewOf(compose.text, compose.dest) : null;
+    terminalView.review(command, compose.dest.label);
+    var problem = command ? (command.mac ? null : command.problem) : Rule.checkText(compose.text);
+    var wait = command && !problem && !command.mac ? Terminal.runBlocker(commands.ops(), Logic.keyOf(compose.dest)) : "";
+    var off = command && state && state.commands_enabled === false ? Terminal.TEXT.COMMANDS_OFF : "";
     var p = $("review-problem");
-    p.hidden = !problem;
-    p.textContent = problem ? "This text cannot be sent: " + problem + "." : "";
+    p.hidden = !problem && !wait && !off;
+    p.textContent = problem ? Terminal.problemText(problem) : (wait || off);
     var sending = compose.phase === "sending";
-    var ready = !problem && !!compose.ticket && !compose.ticketPending && !!state && state.sends_enabled === true &&
-      !state.lock_store_error;
+    var ready = !problem && !wait && !off && !!compose.ticket && !compose.ticketPending && !!state &&
+      state.sends_enabled === true && !state.lock_store_error && (!command || command.runnable);
+    $("send-btn").hidden = !!(command && command.mac);
     $("send-btn").disabled = !ready || sending || conv.holds();
-    $("send-btn").textContent = compose.ticketPending ? "Getting ticket..." : (sending ? "Sending..." : "Send");
+    $("send-btn").textContent = compose.ticketPending ? "Getting ticket..." : (sending ? "Sending..." :
+      (command ? Terminal.TEXT.RUN : "Send"));
     $("edit-btn").disabled = sending;
     $("discard-btn").disabled = sending;
   }
 
+  // Run command: the op is recorded as unresolved before its POST (terminal_commands.js);
+  // the ticket is spent, the draft stays until the op says `ran`.
+  function doRunCommand() {
+    var review = Terminal.reviewOf(compose.text, compose.dest), dest = compose.dest;
+    if (!review.runnable) return;
+    var started = commands.run({ ticket: compose.ticket, text: compose.text, key: Logic.keyOf(dest), label: dest.label,
+      generation: dest.generation });
+    if (started.refused) { setNote(started.refused); return render(); }
+    voidCompose(null);
+    hideResult();
+    render();
+  }
+
+  // A command that ran empties the draft it came from, if that draft is still on screen.
+  function commandRan(op) {
+    if (selected && op.key && Logic.sameTarget(selected, op.key) && Rule.normalizeText($("draft").value) === op.text) {
+      $("draft").value = "";
+    }
+    render();
+  }
+
   function doSend() {
     if (compose.phase !== "review" || !compose.ticket) return;
+    if (Terminal.isCommandDraft(compose.text)) return doRunCommand();
     var text = compose.text;
     if (Rule.checkText(text)) return;
     var seq = compose.seq;
@@ -671,6 +704,23 @@
       .then(settled, function () { settled(null); });
   }
 
+  // ---- Settings -----------------------------------------------------------
+
+  function setSettings(open) {
+    $("settings").hidden = !open;
+    $("settings-toggle").setAttribute("aria-expanded", String(open));
+    enrollView.sessionsWanted();
+    drive.render();
+  }
+
+  // A cleared conversation's panel points to Settings' "After /clear".
+  function showAfterClear() {
+    if (!pairing.started()) return;
+    setSettings(true);
+    var area = $("session-list-area");
+    if (area.scrollIntoView) area.scrollIntoView();
+  }
+
   // ---- Retirement (page_retire.js) ---------------------------------------
 
   // The tap compose's part of a 412's decision: a send POST in flight other
@@ -719,18 +769,27 @@
       // The startup view lists the Pi's supervisor panes only.
       labelFor: function (id) { var t = findTarget({ host: Logic.PI, session_id: id }); return t ? t.label : null; }
     });
+    commands = window.DeskTerminalCommands.create({ api: api, store: window.DeskCommandStore.create(window),
+      session: function () { return pairing.session(); }, retired: function () { return retirement.retired(); },
+      runId: function () { return state && typeof state.run_id === "string" ? state.run_id : ""; },
+      changed: renderForController, onRan: commandRan, now: function () { return Date.now(); },
+      randomHex: function (bytes) { return window.DeskTerminalCommands.randomHex(window, bytes); },
+      setTimer: function (fn, ms) { return setTimeout(fn, ms); }, clearTimer: function (id) { clearTimeout(id); } });
+    terminalView = window.DeskTerminalView.create(document, { dismiss: commands.dismiss, link: showAfterClear });
     pairing = window.DeskPageSession.create({ $: $, win: window, api: api, errorText: errorText, onActive: function () {
       $("desk").hidden = false;
       audio.forgetReplies();
       enrollView.sessionsWanted();
       startStateLoop();
       startup.start();
+      commands.resume();
       drive.render();
     } });
     $("pair-new").addEventListener("click", function () { pairing.startPairing(); });
     $("boot-reload").addEventListener("click", function () { window.location.reload(); });
     retirement = window.DeskPageRetire.create({
-      senders: [tapUnresolved, function (opts) { return conv.unresolved(opts.call); }, startup.unresolved],
+      senders: [tapUnresolved, function (opts) { return conv.unresolved(opts.call); }, startup.unresolved,
+        commands.unresolved],
       snapshot: function () { return state; }, silence: retireLocally,
       // The conversation overlay would cover the warning and its Reload.
       warn: function (text) { convView.close(); $("retired-text").textContent = text; $("banner-retired").hidden = false; },
@@ -739,11 +798,7 @@
     $("retired-reload").addEventListener("click", function () { window.location.reload(); });
     $("settings-toggle").addEventListener("click", function () {
       if (!pairing.started()) return;
-      var open = $("settings").hidden;
-      $("settings").hidden = !open;
-      $("settings-toggle").setAttribute("aria-expanded", String(open));
-      enrollView.sessionsWanted();
-      drive.render();
+      setSettings($("settings").hidden);
     });
     $("draft").addEventListener("input", function () {
       resetAfterResult();

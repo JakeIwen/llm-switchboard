@@ -5,8 +5,9 @@
 // Whether to reload by itself is decided once, before the flag is set and
 // before anything is silenced: every part of the page that can send or
 // acknowledge (the tap compose, the conversation controller, the startup
-// view) answers for itself whether it holds an outcome the hub has not
-// settled on this screen, and the last snapshot adds any request it listed
+// view, the terminal commands) answers for itself whether it holds an
+// outcome the hub has not settled on this screen, and the last snapshot adds
+// any request it listed
 // as outstanding. Nothing unresolved: one reload, which activates afresh.
 // Otherwise the screen stays as it was, with the warning and Reload.
 // No DOM of its own, so node can load it.
