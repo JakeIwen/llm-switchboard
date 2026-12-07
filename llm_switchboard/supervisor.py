@@ -186,7 +186,9 @@ class Supervisor:
 
         # Read policy only when actually starting a pane, not when adopting or
         # observing one. Re-open it even if a previous launch could read it.
-        flags = self._desk.launch_flags if Enrollment(self._desk.enrolled_file).is_enrolled(sid) else ()
+        flags = ()
+        if Enrollment(self._desk.enrolled_file).is_enrolled(sid):
+            flags = self._desk.launch_flags + self._desk.mod_flags
         if transcript:
             status.rc_name = entry.name or transcript.title or os.path.basename(transcript.cwd) or short_id(sid)
             cwd, command = transcript.cwd, pane_command(sid, transcript.cwd, status.rc_name, flags)

@@ -11,7 +11,7 @@ Linux only in phase 1: the peer pid comes from SO_PEERCRED.
 Standard library only.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import socket
@@ -21,11 +21,11 @@ from typing import Callable
 
 from .linux_process import (ProcessRecord, process_start, read_parent_pid, read_process,
                             read_process_entry, process_presence)
-from .launch_options import ordinary_destination
+from .launch_options import desk_mods, ordinary_destination
 from .config import DeskConfig
 from .managed_marker import read_managed_marker
 from .model import CHANNEL_START_PATTERN
-from .startup_identity import check_launch_argv
+from .startup_identity import StartupRefusal, launch_argv_mods
 from .session_identity import MAX_SESSION_FILE_BYTES, MAX_SESSION_FILE_DEPTH, read_session_file
 
 
@@ -37,6 +37,7 @@ class PeerIdentity:
     claude_start: str
     session_id: str
     launch_id: str | None = None
+    mods: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -129,16 +130,19 @@ def corroborate_peer(pid: int, hello_session_id: str, config: DeskConfig, *, lau
     except (OSError, ValueError):
         raise PeerRefused("parent's managed marker cannot be checked") from None
     if launch_id is not None:
-        if marker != launch_id or check_launch_argv(parent.argv, launch_id, config) is not None:
+        mods = launch_argv_mods(parent.argv, launch_id, config)
+        if marker != launch_id or isinstance(mods, StartupRefusal):
             raise PeerRefused("parent was not launched for the proposed managed session")
+        return ManagedIdentity(peer.pid, peer.start, parent.pid, parent.start, hello_session_id, launch_id, mods=mods)
     elif not ordinary_destination(parent.argv, marker, hello_session_id):
         # A nested hand-started claude inherits the marker, not its parent's argv.
         # An ambiguous chooser or a respawned MCP child of the cleared parent must not
         # obtain an ordinary, unbound registration (even after an installer update).
         raise PeerRefused("changed managed session requires managed hello")
-    if launch_id is not None:
-        return ManagedIdentity(peer.pid, peer.start, parent.pid, parent.start, hello_session_id, launch_id)
-    return PeerIdentity(peer.pid, peer.start, parent.pid, parent.start, hello_session_id)
+    mods = desk_mods(parent.argv, config.launch_flags, config.mod_flags)
+    if mods is None:
+        raise PeerRefused("parent was not launched with the pinned desk plugins")
+    return PeerIdentity(peer.pid, peer.start, parent.pid, parent.start, hello_session_id, mods=mods)
 
 
 def verify_peer(pid: int, hello_session_id: str, config: DeskConfig,

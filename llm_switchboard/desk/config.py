@@ -206,3 +206,9 @@ class DeskConfig:
         """What an enrolled session's claude is started with."""
         return ("--mcp-config", str(self.mcp_config), "--dangerously-load-development-channels", "server:desk")
 
+    @property
+    def mod_flags(self) -> tuple[str, ...]:
+        """Pi supervisor only; the Mac's `desk flags --lines` stays four lines."""
+        root = self.repo / "desk-mod"
+        return ("--plugin-dir", str(root / "runner"), "--plugin-dir", str(root / "guard"))
+

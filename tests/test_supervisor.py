@@ -71,7 +71,8 @@ class SupervisorTest(unittest.TestCase):
         self.sup.reconcile()
         self.assertEqual(self.tmux.killed, [first])
         args = shlex.split(shlex.split(self.tmux.started[-1][1])[3])
-        self.assertEqual(args[-len(config.launch_flags):], list(config.launch_flags))
+        flags = config.launch_flags + config.mod_flags
+        self.assertEqual(args[-len(flags):], list(flags))
         enrollment.unenroll(SID)
         self.sup.reconcile()
         self.assertEqual(len(self.tmux.started), 3)

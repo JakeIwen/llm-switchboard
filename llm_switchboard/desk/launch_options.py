@@ -34,6 +34,28 @@ def session_choice(argv: tuple[str, ...]) -> str | None:
     return options[at + 1]
 
 
+def desk_mods(argv: tuple[str, ...], launch_flags: tuple[str, ...], mod_flags: tuple[str, ...]) -> bool | None:
+    """True for the pinned block; None for malformed uses of its paths.
+
+    An old launch may have unrelated plugin options. It never gains command
+    capability from them or from anything after the end-of-options marker.
+    """
+    options = argv[1:argv.index("--")] if "--" in argv else argv[1:]
+    paths = frozenset(mod_flags[1::2])
+    if not any(arg in paths or arg.partition("=")[2] in paths for arg in options):
+        return False
+    block = launch_flags + mod_flags
+    starts = [i for i in range(len(options)) if options[i:i + len(block)] == block]
+    if len(starts) != 1:
+        return None
+    at = starts[0] + len(launch_flags)
+    other_options = options[:at] + options[at + len(mod_flags):]
+    if any(mod_flags[0] in option_names(arg) or arg in paths or arg.partition("=")[2] in paths
+           for arg in other_options):
+        return None
+    return True
+
+
 def ordinary_destination(argv: tuple[str, ...], marker: str | None, session_id: str) -> bool:
     """A nested manual claude can inherit the launch marker, but not the managed parent's argv."""
     return marker in (None, session_id) or session_choice(argv) in (None, session_id)
