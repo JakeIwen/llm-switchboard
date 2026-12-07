@@ -26,10 +26,15 @@ function rq(id, state, spoken) {
   return { request_id: id, session_id: "s1", state: state, reply: spoken === undefined ? null : { text: "t", spoken: spoken } };
 }
 
-function harness() {
+// `opts.pause`: the page's listening-pause flag as deps (h.paused, which
+// pauseOn latches); `h.order` records pauseOn, every abort and every speak
+// with the flag as it was then.
+function harness(opts) {
+  const o = opts || {};
   const h = {
     t: 1000, timers: [], handle: 0, recs: [], said: [], calls: [], selected: "s1", visible: true, voice: true,
-    autoAudio: true, honorAbort: true, recThrows: false, sentinels: [], wakeFails: false, changes: []
+    autoAudio: true, honorAbort: true, recThrows: false, sentinels: [], wakeFails: false, changes: [],
+    paused: false, pauseOns: 0, order: []
   };
   class FakeRecognition {
     constructor() { this.starts = 0; this.aborts = 0; h.recs.push(this); }
@@ -38,7 +43,7 @@ function harness() {
       this.starts++;
       if (h.autoAudio) queueMicrotask(() => this.fire("audiostart"));
     }
-    abort() { this.aborts++; }
+    abort() { this.aborts++; h.order.push(["abort", h.paused]); }
     fire(name, ev) { if (this["on" + name]) this["on" + name](ev || {}); }
     result(text, final) {
       const result = [{ transcript: text }];
@@ -57,7 +62,7 @@ function harness() {
   }
   h.synth = {
     speaking: false, pending: false, cancels: 0,
-    speak(u) { h.said.push(u); this.speaking = true; },
+    speak(u) { h.order.push(["speak", u.text, h.paused]); h.said.push(u); this.speaking = true; },
     cancel() { this.cancels++; this.speaking = false; }
   };
   function api(method, path, body, opts) {
@@ -94,10 +99,13 @@ function harness() {
     }
   };
   h.Utterance = FakeUtterance;
-  h.ctl = C.create({
-    api, env,
-    deps: { selectedId: () => h.selected, visible: () => h.visible, voiceAvailable: () => h.voice, onChange: (v) => { h.changes.push(v); } }
-  });
+  const deps = { selectedId: () => h.selected, visible: () => h.visible, voiceAvailable: () => h.voice,
+    onChange: (v) => { h.changes.push(v); } };
+  if (o.pause) {
+    deps.paused = () => h.paused;
+    deps.pauseOn = () => { h.order.push(["pauseOn"]); h.pauseOns++; h.paused = true; };
+  }
+  h.ctl = C.create({ api, env, deps });
   h.view = () => h.ctl.view();
   h.phase = () => h.ctl.view().phase;
   h.rec = () => h.recs[h.recs.length - 1];

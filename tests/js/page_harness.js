@@ -280,6 +280,11 @@ function page(opts) {
   vm.createContext(win);
   if (opts.fakeClock) vm.runInContext("Date.now = () => __now()", Object.assign(win, { __now: () => h.t }));
   for (const name of SCRIPTS) {
+    // The page's stop-only listener, for tests that drive it directly.
+    if (name === "app.js") {
+      const createListener = win.DeskStopListener.create;
+      win.DeskStopListener.create = (...args) => (h.listener = createListener(...args));
+    }
     if (name === "app.js" && opts.projectConversationView) {
       const create = win.DeskConversation.create;
       win.DeskConversation.create = (options) => {
