@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs and reconciles the voice desk's two user units; install.sh calls it
+# Installs and reconciles the voice desk's user units; install.sh calls it
 # after the picker unit. Usage: desk-units.sh <repo> <local.env path>.
 # Reconciling matters because `enable --now` leaves an active unit running on
 # its old process: a rotated TLS leaf, a changed unit file or a new adb serial
@@ -39,6 +39,8 @@ render_unit() {
 
 hub=llm-switchboard-desk.service
 adb=llm-switchboard-desk-adb.service
+qualify_service=llm-switchboard-desk-qualify.service
+qualify_timer=llm-switchboard-desk-qualify.timer
 if ! render_unit "$hub"; then
   echo "desk-units: could not install $hub; nothing reloaded or restarted" >&2
   exit 1
@@ -48,6 +50,18 @@ if ! render_unit "$adb"; then
   exit 1
 fi
 adb_unit_changed=$unit_changed
+qualify_timer_changed=0
+desk_tls=0
+if [ -f "$tls_dir/leaf.pem" ] && [ -f "$tls_dir/leaf.key" ]; then
+  desk_tls=1
+  for unit in "$qualify_service" "$qualify_timer"; do
+    if ! render_unit "$unit"; then
+      echo "desk-units: could not install $unit; nothing reloaded or restarted" >&2
+      exit 1
+    fi
+  done
+  qualify_timer_changed=$unit_changed
+fi
 systemctl --user daemon-reload
 
 unit_active() { systemctl --user is-active --quiet "$1"; }
@@ -67,10 +81,26 @@ ensure_running() {  # ensure_running <unit> <restart message> <start message>
   fi
 }
 
-if [ -f "$tls_dir/leaf.pem" ] && [ -f "$tls_dir/leaf.key" ]; then
+if [ "$desk_tls" = 1 ]; then
   ensure_running "$hub" "Voice desk hub: restarted (picks up the current TLS leaf and unit)." \
     "Voice desk hub: enabled and started."
+  if unit_active "$qualify_timer" && [ "$qualify_timer_changed" = 0 ]; then
+    unit_enabled "$qualify_timer" || systemctl --user enable "$qualify_timer"
+  else
+    ensure_running "$qualify_timer" "Desk qualification timer: restarted." "Desk qualification timer: enabled and started."
+  fi
 else
+  if unit_enabled "$qualify_timer" || unit_active "$qualify_timer"; then
+    systemctl --user disable --now "$qualify_timer"
+  fi
+  if [ -f "$unit_dir/$qualify_service" ] || unit_active "$qualify_service"; then
+    systemctl --user stop "$qualify_service"
+  fi
+  if [ -f "$unit_dir/$qualify_timer" ] || [ -f "$unit_dir/$qualify_service" ]; then
+    rm -f "$unit_dir/$qualify_timer" "$unit_dir/$qualify_service"
+    systemctl --user daemon-reload
+    echo "Desk qualification units: removed (the desk TLS leaf or key is missing)."
+  fi
   if unit_active "$hub" || unit_enabled "$hub"; then
     systemctl --user disable --now "$hub"
     echo "Voice desk hub: stopped and disabled (its TLS leaf or key is missing)." >&2
