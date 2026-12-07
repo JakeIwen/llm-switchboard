@@ -196,7 +196,9 @@ A Pi desk session after a terminal `/clear` is a new destination, not an alias. 
 | `llm_switchboard/desk/command_ops.py` | The hub state mixin for command ops, claims, admission, writer accounting and token-owned lookups |
 | `llm_switchboard/desk/command_fence.py` | The bounded durable ledger: reserve and settle unresolved commands by parent identity |
 | `llm_switchboard/desk/hub_command.py` | Hub command handlers: managed proof, name check, dispatch and settlement, qualification gate and `/status` capture |
-| `llm_switchboard/desk/qualify.py` | Pi qualification controller: disposable runtime, exact-binary probes and scope teardown before recording |
+| `llm_switchboard/desk/qualify.py` | Pi qualification controller: home preparation, launch, the run under the lock and the record, after teardown |
+| `llm_switchboard/desk/qualify_runtime.py` | Qualification's edges: the systemd/tmux/cgroup `Runtime` adapter, `Budget`, `Scope`/`Scopes` ownership and cleanup, `Launch` |
+| `llm_switchboard/desk/qualify_checks.py` | Qualification's probes: the `Terminal` driver, screen predicates and each fact's check |
 | `llm_switchboard/desk/qualify_channel.py` | The private qualification MCP channel and probe evidence, separate from the production hub |
 | `llm_switchboard/desk/qualify_cli.py` | Light `desk qualify-claude` entry: flags and interruption handling |
 | `llm_switchboard/desk/install_drain.py` | Pre-install proof: classify from `hub.lock`, operator status and the command fence (fresh, pre-command, offline empty fence, command-capable); persist commands off under the free probe or confirm the running hub drained |
