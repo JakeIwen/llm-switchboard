@@ -90,7 +90,7 @@ function page(opts) {
   // activation calls, or the claims, for the test to answer; `h.claimToken` is what a claim answers.
   // `fakeClock` makes the page's Date.now follow the harness clock (`h.t`).
   const h = { t: 0, handle: 0, timers: [], calls: [], said: [], recs: [], sentinels: [], honorAbort: true, deaf: false,
-    store: Object.assign({}, opts.stored), storageThrows: {}, reloads: 0, claimToken: "tok", activations: 0 };
+    store: Object.assign({}, opts.stored), storageThrows: {}, reloads: 0, randoms: 0, claimToken: "tok", activations: 0 };
   const byId = {};
   for (const m of HTML.matchAll(/<(\w+)\s([^>]*?)\bid="([^"]+)"([^>]*)>/g)) {
     const el = new El(m[1]);
@@ -221,7 +221,8 @@ function page(opts) {
   if (!opts.noLocks) navigator.locks = locks;
   const win = {
     document, fetch, TextEncoder, AbortController, speechSynthesis: synth, SpeechSynthesisUtterance: Utterance,
-    crypto: { getRandomValues: (a) => a, subtle: { digest: (alg, data) => sha256(data) } },
+    // `randomIds`: each call fills its array with the next counter value, so op ids differ.
+    crypto: { getRandomValues: (a) => (opts.randomIds ? a.fill(++h.randoms) : a), subtle: { digest: (alg, data) => sha256(data) } },
     performance: { now: () => h.t }, navigator, location: { hash: opts.hash || "", reload: () => { h.reloads++; } },
     setTimeout: (fn, ms) => { const id = ++h.handle; h.timers.push({ id, at: h.t + (ms || 0), ms, fn }); return id; },
     clearTimeout: (id) => { h.timers = h.timers.filter((x) => x.id !== id); },

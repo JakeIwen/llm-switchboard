@@ -85,6 +85,11 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 .badge[data-tone="ok"] { background: var(--ok-bg); color: var(--ok); }
 .badge[data-tone="warn"] { background: var(--warn-bg); color: var(--warn); }
 .badge[data-tone="bad"] { background: var(--bad-bg); color: var(--bad); }
+/* Terminal command results: a full-width row above the targets, frozen to their op. */
+.command-area { grid-column: 1 / -1; margin: 0; }
+#command-ops li + li { margin-top: .8rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+#command-ops .name { font-weight: 600; margin: 0 0 .3rem; overflow-wrap: anywhere; }
+#command-ops .result { margin: .3rem 0; }
 /* The host a target or a link line belongs to: outlined, so it never reads as a state. */
 .badge.host { background: transparent; border: 1px solid var(--line); color: var(--text); margin-right: .3rem; }
 .links { margin: 0 0 .8rem; }

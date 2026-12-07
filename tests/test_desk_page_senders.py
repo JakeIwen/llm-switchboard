@@ -1,9 +1,10 @@
 """Structural: every call of the tablet page that sends or acknowledges
-belongs to one of the three parts that answer a 412's decision
+belongs to one of the four parts that answer a 412's decision
 (page_retire.js): the tap compose (app.js), the conversation controller
-(conversation.js) and the startup view (startup.js), each with its own
-`unresolved`. A new fetch kind or hub path fails here until it is
-classified, and a sending path used anywhere else fails."""
+(conversation.js), the startup view (startup.js) and the terminal commands
+(terminal_commands.js), each with its own `unresolved`. A new fetch kind or
+hub path fails here until it is classified, and a sending path used anywhere
+else fails."""
 
 import re
 import unittest
@@ -26,13 +27,15 @@ PATHS = {
     "/desk/api/clear": CONTROL, "/desk/api/conversation": CONTROL, "/desk/api/conversation/beat": CONTROL,
     "/desk/api/conversation/end": CONTROL, "/desk/api/": CONTROL,
     "/desk/api/send": SENDS, "/desk/api/startup/ack": SENDS,
+    "/desk/api/command": SENDS, "/desk/api/command/op": CONTROL,
 }
 
-# The three senders and how each defines its part of the decision.
+# The four senders and how each defines its part of the decision.
 SENDERS = {
     "app.js": "function tapUnresolved(",
     "conversation.js": "unresolved: function",
     "startup.js": "unresolved: function",
+    "terminal_commands.js": "unresolved: function",
 }
 
 
@@ -55,7 +58,7 @@ class PageSendersTest(unittest.TestCase):
                 with self.subTest(file=name, path=path):
                     self.assertIn(path, PATHS, "classify the new hub path here")
 
-    def test_sending_paths_belong_to_the_three_senders(self):
+    def test_sending_paths_belong_to_the_senders(self):
         sending = {path for path, kind in PATHS.items() if kind == SENDS}
         for name, source in scripts().items():
             used = sending & set(re.findall(r'"(/desk/api/[A-Za-z0-9_/-]*)"', source))
@@ -71,7 +74,7 @@ class PageSendersTest(unittest.TestCase):
                 self.assertIn(marker, sources[name])
         wiring = re.search(r"senders: \[(.*?)\]", sources["app.js"], re.S)
         self.assertIsNotNone(wiring, "app.js no longer hands page_retire.js its senders")
-        for asked in ("tapUnresolved", "conv.unresolved", "startup.unresolved"):
+        for asked in ("tapUnresolved", "conv.unresolved", "startup.unresolved", "commands.unresolved"):
             self.assertIn(asked, wiring.group(1))
 
 

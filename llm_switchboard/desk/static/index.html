@@ -84,6 +84,10 @@
 </main>
 
 <main id="desk" class="desk" hidden>
+  <!-- Result panels of terminal commands: frozen to their op, so they stay while the selection changes. -->
+  <section id="command-area" class="panel command-area" data-testid="command-area" aria-label="Terminal commands" hidden>
+    <ul id="command-ops" class="plain" data-testid="command-ops"></ul>
+  </section>
   <nav class="targets" aria-label="Targets">
     <ul id="links" class="plain links" data-testid="links" hidden></ul>
     <ul id="link-refusals" class="plain links" data-testid="link-refusals" hidden></ul>
@@ -136,7 +140,9 @@
     <div id="review" class="review" data-testid="review" hidden>
       <h3>Review</h3>
       <dl id="review-dest" class="dest"></dl>
+      <p id="review-run" class="note" data-testid="review-run" hidden></p>
       <pre id="review-text" class="text" data-testid="review-text"></pre>
+      <p id="review-expansion" class="note" data-testid="review-expansion" hidden></p>
       <p id="review-problem" class="problem" data-testid="review-problem" hidden></p>
       <div class="row">
         <button id="send-btn" type="button" class="btn primary" data-testid="send-btn">Send</button>
@@ -187,6 +193,9 @@
 </section>
 
 <script src="/desk/text_rule.js"></script>
+<script src="/desk/command_rule.js"></script>
+<script src="/desk/terminal_logic.js"></script>
+<script src="/desk/command_store.js"></script>
 <script src="/desk/desk_logic.js"></script>
 <script src="/desk/desk_hosts.js"></script>
 <script src="/desk/activity_view.js"></script>
@@ -209,6 +218,8 @@
 <script src="/desk/hub_api.js"></script>
 <script src="/desk/page_session.js"></script>
 <script src="/desk/page_retire.js"></script>
+<script src="/desk/terminal_commands.js"></script>
+<script src="/desk/terminal_view.js"></script>
 <script src="/desk/drive_logic.js"></script>
 <script src="/desk/drive_view.js"></script>
 <script src="/desk/drive.js"></script>
