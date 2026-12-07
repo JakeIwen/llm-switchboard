@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs and reconciles the voice desk's user units; install.sh calls it
-# after the picker unit. Usage: desk-units.sh <repo> <local.env path> [--install-commands|--remove-qualification].
+# after the picker unit. Usage: desk-units.sh <repo> <local.env path> [--install-commands|--remove-qualification -- <checkout command>].
 # Reconciling matters because `enable --now` leaves an active unit running on
 # its old process: a rotated TLS leaf, a changed unit file or a new adb serial
 # only takes effect after a restart. Every action is printed.
@@ -67,8 +67,17 @@ remove_qualification() {
 }
 
 if [ "${3:-}" = --remove-qualification ]; then
-  remove_qualification
-  exit 0
+  if [ "${4:-}" != -- ] || [ "$#" -lt 5 ]; then
+    echo "desk-units: supply -- followed by the checkout command; it must run under the qualification lock" >&2
+    exit 1
+  fi
+  shift 4
+  # The exec'd shell inherits the locked descriptor; it holds the lock even
+  # after the checkout replaces this script and its Python modules.
+  export -f remove_qualification
+  export qualify_timer qualify_service unit_dir
+  cd "$repo"
+  PYTHONPATH="$PWD" exec python3 -B -P -c 'import sys; from llm_switchboard.desk.qualify_cli import run_downgrade; sys.exit(run_downgrade(sys.argv[1:]))' "$@"
 fi
 
 if ! render_unit "$hub"; then

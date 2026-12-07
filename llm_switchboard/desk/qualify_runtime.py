@@ -63,6 +63,7 @@ class Runtime:
     """The sole systemd, tmux, cgroup and process adapter for the controller."""
 
     clock = staticmethod(time.monotonic)
+    wall_ms = staticmethod(lambda: time.time_ns() // 1_000_000)
     sleep = staticmethod(time.sleep)
 
     @staticmethod

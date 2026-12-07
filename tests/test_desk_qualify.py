@@ -15,7 +15,7 @@ from llm_switchboard.desk.qualify import (
     Answer, DELAY_ENV, HOOKS_HELD, RUN_SECONDS, RUN_FILE, RUN_ROOT, SCOPE_PREFIX, SCOPE_SUFFIX, WARM_HAIKU, qualify,
 )
 from llm_switchboard.desk.qualify_channel import (
-    CATCH_PROMPT, OBSERVER_KEY_ENV, OWN_PROMPT, QUEUE_PROMPT, THROW_PROMPT, TIMEOUT_PROMPT, QualificationChannel,
+    CATCH_PROMPT, DECLINE_PROMPT, OBSERVER_KEY_ENV, OWN_PROMPT, QUEUE_PROMPT, THROW_PROMPT, TIMEOUT_PROMPT, QualificationChannel,
 )
 
 ROOT_SLICE = "/user.slice/user-1234.slice/user@1234.service"
@@ -50,6 +50,15 @@ class FakeLinux:
         self.restore_at = None
         self.start_at = None
         self.lost_enter = False
+        self.now_ms = 100
+        self.opened_ms = self.closed_ms = None
+        self.start_count = 1
+        self.barrier = None
+        self.observer_instance = uuid4().hex
+
+    def wall_ms(self):
+        self.now_ms += 1
+        return self.now_ms
 
     def clock(self):
         return self.now
@@ -60,17 +69,26 @@ class FakeLinux:
             self.channel.poll_request()
             if self.start_at is not None and self.now >= self.start_at:
                 self.start_at = None
-                self.observe("session-start", session=self.current_session)
+                self.start_count += 1
+            if self.behavior != "observer-silent" and self.start_at is None:
+                nonce = self.tool("command_probe", event="observer-poll", key=self.channel.observer_key)["nonce"]
+                if nonce and nonce != self.barrier:
+                    self.barrier = nonce
+                    instance = uuid4().hex if self.behavior == "observer-replaced" else self.observer_instance
+                    self.observe("observer-barrier", nonce=nonce, instance=instance, entered=self.start_count,
+                                 session=self.current_session)
             if self.restore_at is not None and self.now >= self.restore_at:
                 self.restore_at = None
                 self.draft = OWN_PROMPT
                 self.marker = "∷ Prompt dropped by a hook: qualification caller"
             if self.mode == "resolve":
                 self.resolve_overlap()
-            elif self.behavior == "modal" and self.mode == "held" and self.now - self.held_at >= 3:
-                # The delayed hook returns and the desk step ends on its own model.
-                self.finish()
-                self.model = "haiku"
+            elif self.behavior in ("modal", "confirm-recovery", "bad-confirmation") and self.mode == "held" and self.now - self.held_at >= 3:
+                if self.behavior == "modal":
+                    self.finish()
+                    self.model = "haiku"
+                else:
+                    self.mode = "terminal"
 
     def command(self, argv, env, timeout):
         self.calls.append(tuple(argv))
@@ -129,7 +147,7 @@ class FakeLinux:
         self.runner = self.tool("mod_hello", role="runner", version=1, instance="a" * 32, running="")["key"]
         self.guard = self.tool("mod_hello", role="guard", version=1, instance="b" * 32, running="")["key"]
         self.observe("command-list", commands=self.inventory)
-        self.observe("session-start", session=self.current_session)
+        self.observe("session-start", session=self.current_session, instance=self.observer_instance, entered=1)
         return Answer(0)
 
     def rpc(self, method, params):
@@ -147,8 +165,9 @@ class FakeLinux:
 
     def pre(self, model, *, later=False):
         from time import time_ns
-        self.observe("pre-model", source="command", requested=model, target=f"claude-{model}-4-5", warm=True,
-                     session=self.current_session, observed_ms=time_ns() // 1_000_000 + int(later))
+        self.observe("pre-model", source="command", requested=model, target=f"claude-{model}-4-5", warm=None if self.behavior == "typed-warm-missing" and self.model == "sonnet" else True,
+                     session=self.current_session, observed_ms=self.wall_ms() if self.opened_ms is not None else
+                     time_ns() // 1_000_000 + int(later))
 
     def notice(self, msg):
         if "method" not in msg:
@@ -180,6 +199,8 @@ class FakeLinux:
                 self.start_at = self.now + 1.0
             self.finish()
         elif name == "model":
+            if grant["model_switch"] == "allowed":
+                self.opened_ms, self.closed_ms = self.wall_ms(), None
             self.pre(arg)
             self.desk_model = arg
             if self.behavior == "burn" and grant["model_switch"] == "allowed":
@@ -190,7 +211,9 @@ class FakeLinux:
             raise AssertionError(name)
 
     def finish(self, outcome="finished", **fields):
-        self.tool("command_step_done", ticket=self.ticket, key=self.guard, index=0, outcome=outcome,
+        if self.opened_ms is not None and self.closed_ms is None:
+            self.closed_ms = self.wall_ms()
+        self.tool("command_step_done", opened_ms=self.opened_ms, closed_ms=self.closed_ms, ticket=self.ticket, key=self.guard, index=0, outcome=outcome,
                   session_after=self.current_session, **fields)
         self.tool("command_result", ticket=self.ticket, key=self.runner,
                   outcome="done" if outcome == "finished" else "declined")
@@ -222,11 +245,13 @@ class FakeLinux:
         self.finish()
         if self.behavior != "swallowed":
             self.pre(self.after_close, later=True)
+        self.opened_ms = self.closed_ms = None
         self.model = "sonnet" if self.behavior == "wrong-final" else self.after_close
 
     def screen(self):
         if self.mode == "terminal":
-            return "Switch model?\n❯ 1. Yes\n"
+            bad = self.behavior == "bad-confirmation" and self.opened_ms is not None
+            return "Switch model?\n❯ 2. No\n" if bad else "Switch model?\n❯ 1. Yes\n"
         if self.mode == "held" and not self.draft:
             return f"{HOOKS_HELD}… (Esc to cancel)\n"
         if self.mode == "late":
@@ -247,13 +272,16 @@ class FakeLinux:
         if self.mode == "accepted":
             self.after_close = "haiku"
             self.mode = "resolve"
-            return "Settings\n❯ Model  Haiku\n"
+            return ("Settings\n❯ Model  Haiku\n" if self.behavior == "old-config-row" else
+                    "Settings\n❯ Model  Haiku · queued\n")
         return f"{getattr(self, 'marker', '')}\n{RULE}\n❯ {self.draft}\n{RULE}\n{self.model}\n"
 
     def set_marker(self, model):
         self.marker = f"❯ /model {model}\n  ⎿  Set model to {model.title()} 5.5 and saved as your default for new sessions"
 
     def keys(self, key):
+        if key == "Escape" and self.mode in ("config", "choose"):
+            self.mode = "idle"
         if key != "Enter":
             return
         draft, self.draft = self.draft, ""
@@ -268,17 +296,24 @@ class FakeLinux:
         elif self.mode == "terminal":
             self.model = self.desk_model
             self.finish()
+            self.opened_ms = self.closed_ms = None
         elif self.mode == "config":
             self.mode = "choose"
         elif self.mode == "choose":
             self.mode = "accepted"
         elif self.mode == "held":
-            if draft == "/model haiku":
+            if draft == "/model haiku" and self.behavior not in ("confirm-recovery", "bad-confirmation"):
+                if self.behavior == "late-receipt":
+                    self.closed_ms = self.now_ms - 1  # guard closed; the receipt still has not arrived
                 if self.behavior == "overlap":
                     self.pre("haiku")
                 self.mode = "idle" if self.behavior == "no-queue" else "queued"
-            elif draft == "/config" and self.behavior != "no-config":
+            elif draft == "/config" and self.behavior not in ("no-config", "confirm-recovery", "bad-confirmation"):
                 self.mode = "config"
+        elif draft == DECLINE_PROMPT:
+            if self.behavior != "caller-silent":
+                self.observe("decline-return", matched=self.behavior != "caller-wrong")
+            self.marker = "Prompt dropped by a hook: qualification decline caller"
         elif draft == OWN_PROMPT:
             self.observe("command-run", command="effort", origin="plugin", plugin="desk-qualification-caller")
             self.observe("own-done")
@@ -447,6 +482,33 @@ class QualificationTest(unittest.TestCase):
                             for line in self.report), self.report)
         self.assertFalse(run.scopes)
 
+    def test_delayed_completion_does_not_extend_the_guard_window(self):
+        self.assertEqual(self.run_qualification(FakeLinux(behavior="late-receipt")), 0, self.report)
+        self.assertFalse(self.entry().model)
+        self.assertIn("FAIL model overlap / composer: terminal acceptance was not proved while the desk step was open",
+                      self.report)
+
+    def test_preexisting_config_model_row_is_not_acceptance(self):
+        self.assertEqual(self.run_qualification(FakeLinux(["config"], behavior="old-config-row")), 0, self.report)
+        self.assertFalse(self.entry().model)
+        self.assertIn("FAIL model overlap / /config Model row: listed /config Model row did not show a newly queued selection",
+                      self.report)
+
+    def test_failed_overlap_recovers_dialog_before_result_or_declares_later_cases_unproved(self):
+        for behavior in ("confirm-recovery", "bad-confirmation"):
+            with self.subTest(behavior=behavior):
+                self.report.clear()
+                runtime = FakeLinux(["config", "fast"], behavior=behavior)
+                self.assertEqual(self.run_qualification(runtime), 0, self.report)
+                self.assertFalse(self.entry().model)
+                failed = [line for line in self.report if line.startswith("FAIL model overlap")]
+                self.assertEqual(len(failed), 3, self.report)
+                if behavior == "confirm-recovery":
+                    self.assertIn("listed /config did not open", failed[1])
+                else:
+                    self.assertTrue(all("previous probe did not return to a proved idle editor" in line
+                                        for line in failed[1:]), self.report)
+
     def test_a_session_start_reported_after_the_clear_still_fails_fact_20(self):
         run = FakeLinux(behavior="late-start")
         self.assertEqual(self.run_qualification(run), 1, self.report)
@@ -459,6 +521,11 @@ class QualificationTest(unittest.TestCase):
             ("hook-blind", "fact 14", "never saw the injected event"),
             ("no-forward", "fact 14", "not forwarded to the model"),
             ("typed-silent", "fact 17", "typed model switch reported no matching command PreModelSwitch"),
+            ("typed-warm-missing", "fact 17", "typed model switch reported no matching command PreModelSwitch"),
+            ("caller-silent", "fact 13", "real command.run caller did not return"),
+            ("caller-wrong", "fact 13", "real command.run caller did not receive the decline text"),
+            ("observer-silent", "fact 20", "no positive post-clear response"),
+            ("observer-replaced", "fact 20", "observer instance or session did not match"),
         )
         for behavior, fact, message in cases:
             with self.subTest(behavior=behavior):

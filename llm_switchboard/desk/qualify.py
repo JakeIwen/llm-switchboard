@@ -16,7 +16,8 @@ from ..screen import DESK_WARNING_ACCEPT_OPTION, desk_startup_selection
 from .bounded_read import read_bounded
 from .config import DeskConfig
 from .qualification import QualificationError, VersionQualification, read_qualifications, record_qualification
-from .qualify_channel import OBSERVER_KEY_ENV, probe_plugins, write_probe_json
+from .qualify_channel import OBSERVER_KEY_ENV, instrumented_guard, probe_plugins, write_probe_json
+from .qualify_cli import qualification_lock
 from .run_lock import RunLockHeld, probe
 from .qualify_runtime import Budget, DELAY_ENV, HAIKU, HEIGHT, Launch, LaunchUnsettled, MODEL_DELAY_MS, PANE, QualifyFailure, RUN_SECONDS, Runtime, SCOPE_SECONDS, Scope, Scopes, WIDTH, _runtime_root, installed_binary
 from .qualify_checks import Checks, Terminal, _checks, _idle
@@ -60,7 +61,8 @@ def _prepare(config: DeskConfig, scope: Scope, binary: Path, env: dict[str, str]
                      "llm_switchboard.desk.qualify_channel", str(scope.folder)], "env": {
                          "PYTHONPATH": str(config.repo), OBSERVER_KEY_ENV: child_env[OBSERVER_KEY_ENV]}}}})
     observer, caller = probe_plugins(scope.folder)
-    plugins = (observer, config.repo / "desk-mod" / "runner", config.repo / "desk-mod" / "guard", caller)
+    guard = instrumented_guard(scope.folder, config.repo / "desk-mod" / "guard")
+    plugins = (observer, config.repo / "desk-mod" / "runner", guard, caller)
     session = str(uuid.uuid4())
     argv = (str(binary), "--session-id", session, "--model", HAIKU, "--mcp-config", str(mcp), "--strict-mcp-config",
             "--dangerously-load-development-channels", "server:desk", "--setting-sources", "user",
@@ -163,7 +165,7 @@ def qualify(config: DeskConfig, *, keep=False, if_unqualified=False, runtime=Non
     env = dict(os.environ if env is None else env)
     budget = Budget(runtime, runtime.clock() + RUN_SECONDS, interrupted)
     try:
-        with probe(config.runtime_dir / "qualify.lock"):
+        with probe(qualification_lock(config)):
             binary = installed_binary(config)
             scopes = Scopes(runtime, env)
             slice_path = scopes.root_slice(budget)
