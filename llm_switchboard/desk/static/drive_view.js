@@ -78,7 +78,7 @@
       Stable.replaceIfChanged($("drive-notices"), next);
     }
 
-    function overlay(v, command, showing) {
+    function overlay(v, command, showing, stop) {
       line("drive-phase", showing ? L.PHASE_WORD[v.phase] || "" : "");
       var next = doc.createElement("div");
       if (showing && v.active) COMMANDS.forEach(function (entry) {
@@ -90,6 +90,7 @@
         bindAction(btn, function () { command(cmd, draft, v.serial); });
         next.appendChild(btn);
       });
+      if (stop) next.appendChild(stop);
       var controls = $("drive-commands");
       if (controls.confirmedDraft !== v.draft) controls.textContent = "";
       controls.confirmedDraft = showing ? v.draft : "";

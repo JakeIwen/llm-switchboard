@@ -69,7 +69,9 @@
       // controller forgets (a dropped token) leaves the closed overlay too.
       $("conv-dest").textContent = v.label || "";
       modal(shown, v);
-      if (taps.drive) taps.drive.overlay(v, taps.command, shown && taps.drive.showing());
+      var driveShown = shown && taps.drive && taps.drive.showing();
+      if (taps.drive) taps.drive.overlay(v, taps.command, driveShown,
+        driveShown && v.stopReplyId != null ? stopButton(v, "btn primary") : null);
       $("conv-draft").textContent = v.draft || "";
       $("conv-interim").textContent = v.interim || "";
       // The full reply, the spoken summary's source, as text.
@@ -78,7 +80,7 @@
       var activity = $("conv-activity");
       activity.hidden = !shown || !v.dest || v.phase === PHASE.ENDED;
       if (!activity.hidden) Activity.write(activity, Logic.findTarget(snapshot, v.dest), isFresh ? isFresh() : false);
-      renderStop(v, shown);
+      renderStop(v, shown && !driveShown);
       if (!shown) return;
       var ended = v.phase === PHASE.ENDED;
       var state = $("conv-state");
@@ -98,13 +100,15 @@
     function renderStop(v, shown) {
       stopControl.hidden = !shown || v.stopReplyId == null;
       var next = doc.createElement("div");
-      if (!stopControl.hidden) {
-        var btn = Stable.element(doc, "button", { type: "button", "class": "btn", text: "Stop",
-          "data-stop-serial": v.serial, "data-stop-utterance": v.stopReplyId });
-        bindAction(btn, function () { taps.stopReply(v.serial, v.stopReplyId); });
-        next.appendChild(btn);
-      }
+      if (!stopControl.hidden) next.appendChild(stopButton(v, "btn"));
       Stable.replaceIfChanged(stopControl, next);
+    }
+
+    function stopButton(v, className) {
+      var btn = Stable.element(doc, "button", { type: "button", "class": className, text: "Stop",
+        "data-stop-serial": v.serial, "data-stop-utterance": v.stopReplyId });
+      bindAction(btn, function () { taps.stopReply(v.serial, v.stopReplyId); });
+      return btn;
     }
 
     // The overlay is modal in fact: while it is up the page behind it is
@@ -115,6 +119,9 @@
       if (shown === open) return;
       open = shown;
       $("page").inert = shown;
+      // Move the single playback control, not the identity it was rendered with.
+      var placement = shown ? $("conv-commands") : $("stop-listener-warning");
+      placement.parentElement.insertBefore($("page-playback"), placement);
       if (shown) {
         $("conv-end").focus();
         return;

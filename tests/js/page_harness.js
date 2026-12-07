@@ -34,6 +34,7 @@ class El {
   }
   get firstChild() { return this.children[0] || null; }
   insertBefore(kid, first) {
+    if (kid.parentElement) kid.parentElement.removeChild(kid);
     kid.parentElement = this;
     this.children.splice(first ? this.children.indexOf(first) : this.children.length, 0, kid);
   }
@@ -110,6 +111,9 @@ function page(opts) {
   };
   // Like a browser, a disabled control can't take focus.
   for (const el of Object.values(byId)) el.ownerDocument = document;
+  byId.page.appendChild(byId["page-playback"]);
+  byId.page.appendChild(byId["stop-listener-warning"]);
+  byId["conv-overlay"].appendChild(byId["conv-commands"]);
   class Utterance {
     constructor(text) { this.text = text; this.listeners = {}; }
     addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }

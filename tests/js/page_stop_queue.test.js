@@ -203,7 +203,12 @@ test("stopping a conversation reply leaves the automatic queue intact", async ()
   h.utt().fire("end");
   await after(h, [voiceRq("spoken", "answered", "Long reply ".repeat(80)), reply("auto", "Queued.", { session_id: "s2" })], ts);
   h.cancelTiming = "sync";
-  h.$("conv-stop-control").firstChild.click();
+  const replyStop = h.$("drive-commands").querySelectorAll("[data-stop-utterance]")[0];
+  assert.ok(replyStop, "Stop belongs to the Drive command row");
+  assert.equal(replyStop.className, "btn primary");
+  assert.equal(h.$("conv-stop-control").hidden, true);
+  assert.equal(h.$("conv-end").textContent, "End");
+  replyStop.click();
   await h.advance(L.LIMITS.STOP_GUARD_MS);
   assert.equal(h.state(), "Listening.");
   h.$("conv-end").click();

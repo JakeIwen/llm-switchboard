@@ -1275,13 +1275,14 @@ A page-level **Stop reading <label>** control is available in either view
 while page reply playback is current. It and the tile Stop are bound to the
 playback id, so a stale control cannot stop a later reply; the page-level
 control remains reachable if the tile or row disappears or the view changes.
+When the conversation overlay is open, the same control moves inside it.
 Neither page playback nor automatic reading starts while Dictate is listening.
 
 ### Drive conversation and end
 
 The same modal overlay displays STARTING, LISTENING, SPEAKING (reading,
 speaking or stopping), SENDING, WAITING or ENDED, with the ordinary state sentence, draft,
-interim words, reply and end reason. **Stop** interrupts the current reply;
+interim words, reply and end reason. **Stop** interrupts the current reply and is emphasized in Drive’s command row;
 **Send**, **Read back** and **Scratch**
 are enabled only while listening; **End** ends the conversation. Send is
 disabled for an empty draft or interim words and confirms only the draft

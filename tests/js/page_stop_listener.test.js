@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { paired, snap, target, rq, playFor, settle, PATH, POLL, L } = require("./page_harness.js");
+const { paired, snap, target, rq, playFor, settle, converse, tapRefresh, PATH, POLL, L } = require("./page_harness.js");
 const LIMITS = L.LIMITS;
 const stop = (h) => h.$("page-playback").firstChild;
 const reply = (id, words = "A reply.", over) => ({ ...rq(id, "answered", words), ...over });
@@ -294,4 +294,39 @@ test("Drive and drafting controls distinguish speaking from a closing stop-only 
   for (const id of ["drive-blocker", "conv-why", "dictate-why"]) {
     assert.ok(h.$(id).textContent.includes(L.BLOCKER.MIC_CLOSING), id);
   }
+});
+
+test("Desk playback Stop remains the same single reachable control inside an ended modal", async () => {
+  const h = await paired();
+  const refresh = await tapRefresh(h);
+  refresh.answer(200, snap());
+  await settle();
+  await converse(h);
+  h.$("conv-end").click();
+  h.utt().fire("end");
+  await h.advance(LIMITS.GUARD_MS);
+  const r = reply("tap1");
+  await after(h, [r]);
+  assert.equal(h.$("page").inert, true);
+  assert.equal(h.$("conv-overlay").hidden, false);
+  assert.equal(h.utt().text, "A reply.");
+  const old = stop(h);
+  assert.ok(old);
+  assert.ok(h.$("conv-overlay").querySelectorAll("[data-playback]").includes(old));
+  assert.equal(h.$("page").querySelectorAll("[data-playback]").length, 0);
+  old.click();
+  assert.equal(stop(h), null);
+  await settle();
+  await h.advance(L.estimateMs("A reply.") * L.SPEECH_DEADLINE_FACTOR);
+  await after(h, [r, reply("next", "Another reply.")]);
+  const next = stop(h);
+  assert.ok(next);
+  assert.notEqual(next, old);
+  old.click();
+  assert.equal(stop(h), next);
+  assert.equal(h.synth.speaking, true);
+  const slot = h.$("page-playback");
+  h.$("conv-end").click();
+  assert.equal(slot.parentElement, h.$("page"));
+  assert.equal(stop(h), next);
 });
