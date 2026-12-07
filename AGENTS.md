@@ -57,11 +57,6 @@ Sharing the socket would let its supervisor close the real windows.
 | `llm_switchboard/conflict.py` | `Conflict`: an action the session's current state doesn't allow (→ 409) |
 | `llm_switchboard/session_names.py` | Pure title validation (`clean_title`, `MAX_TITLE_LEN`) and comparison keys |
 | `llm_switchboard/names.py` | Per-folder uniqueness across sources (`Names`); compatibility imports for title validation |
-| `llm_switchboard/name_check.py` | Light `name-check` child: the picker's uniqueness rule with strict target transcript and Codex checks |
-| `llm_switchboard/desk/command_rule.py` | Terminal command allow-list, argument rules and expanded step matching (pure) |
-| `llm_switchboard/desk/command_protocol.py` | Command frames on the channel socket, including bounded result and proof validation (pure) |
-| `llm_switchboard/desk/terminal_status.py` | Read-only `/status` footer extraction from a plain pane capture (pure) |
-| `llm_switchboard/desk/qualification.py` | The qualification record `config_dir/qualified-claude.json`: which Claude Code versions passed `desk qualify-claude` for commands and for `model`; exact-version lookup, last 10 kept, fails closed |
 | `llm_switchboard/trash.py` | Deleted transcripts, kept 30 days for restore |
 | `llm_switchboard/folders.py` | Folders a new session may use (existing, trusted per `~/.claude.json`, never `~`); `existing_folder` for typed paths |
 | `llm_switchboard/notify.py` | Push notifications via `~/scripts/ntfy_send.sh` (`LLM_SWITCHBOARD_NOTIFY` overrides; empty disables) |
@@ -143,11 +138,11 @@ Sharing the socket would let its supervisor close the real windows.
 | `llm_switchboard/desk/static/sound_tracker.js` | The tablet page's own sound as far as it can be known: every utterance it submitted until its end, error or the page's own cancel, when the last one ended, uncertain periods and the overdue watchdog; owned by the conversation controller |
 | `llm_switchboard/desk/static/hub_api.js` | The tablet page's one way to the hub: the `api` every call of the page goes through, with the status line reported as it arrives |
 | `llm_switchboard/desk/static/page_session.js` | The tablet page's credential: the `desk-page` Web Lock (one live page per browser), the token kept in `localStorage` (memory only when the lock or storage is unavailable), pairing, each load's activation and the `<token>.<activation>` bearer, the session counter that stops an earlier token's loops, the pairing id in Settings |
-| `llm_switchboard/desk/static/page_retire.js` | A 412 retires the tablet page: the one-way flag hub_api.js and the loops check, and the one decision, from the three senders' own `unresolved()` and the last snapshot, between one reload and the warning with Reload (`tests/test_desk_page_senders.py` holds every sending call to those three) |
+| `llm_switchboard/desk/static/page_retire.js` | A 412 retires the tablet page: the one-way flag hub_api.js and the loops check, and the one decision, from the four senders' own `unresolved()` and the last snapshot, between one reload and the warning with Reload (`tests/test_desk_page_senders.py` holds every sending call to those three) |
 | `llm_switchboard/desk/static/desk_hosts.js`, `link_view.js` | The tablet page's Mac link: the words for host badges, the link and unattributed refusal lines, the Mac hint, the host choice and which enrollment route an edit takes (pure, Node-tested in `tests/js/desk_*.test.js`); the link and refusal lines and the host badge (render only) |
 | `llm_switchboard/desk/static/enroll_view.js` | The tablet page's enrollment: the settings list (host badge, enroll or unenroll per host), the Pi sessions that can be enrolled (`GET /desk/api/sessions`, asked on opening Settings and Refresh, only while paired and activated), the typed form's host choice, the Mac sessions asking to join and the Enroll now confirmation every Mac enroll waits for; each edit through `api`, keyed by (host, session_id) |
 | `llm_switchboard/desk/static/page_audio.js` | The tablet page's tap-flow sound: automatic reply speech, Play and one-shot Dictate, tracked by and deferring to the conversation controller |
-| `llm_switchboard/desk/cli.py` | `llm-switchboard desk <command>`: serve, pair, revoke (offline form in `token_revoke.py`), status, clear, clear-stopped (no offline form), link-authorize, link-revoke and link-fence (their no-hub outcomes under the run lock), sends, voice, enroll and unenroll (`--host` for a Mac session), ack, flags (`--lines`: one per line, for `claudep --desk`), install-config, relay and relay-install [--unload] (Mac, delegated to `desk/relay_cli.py`) (a light command in `__main__`) |
+| `llm_switchboard/desk/cli.py` | `llm-switchboard desk <command>`: serve, pair, revoke (offline form in `token_revoke.py`), status, clear, clear-stopped (no offline form), link-authorize, link-revoke and link-fence (their no-hub outcomes under the run lock), sends, voice, commands, qualify-claude (delegated to `desk/qualify_cli.py`), enroll and unenroll (`--host` for a Mac session), ack, flags (`--lines`: one per line, for `claudep --desk`), install-config, relay and relay-install [--unload] (Mac, delegated to `desk/relay_cli.py`) (a light command in `__main__`) |
 | `llm_switchboard/listen.py` | Where `serve` listens (localhost + Tailscale, bound once Tailscale is up) and which peers it answers |
 | `llm_switchboard/web.py` | FastAPI routes, the root picker and former preview redirects, and the deterministic OpenAPI export; keeps the `App` and `make_app` imports |
 | `llm_switchboard/web_app.py` | HTTP-independent picker operations and the composition of local, Codex and Mac session sources |
@@ -174,7 +169,7 @@ Sharing the socket would let its supervisor close the real windows.
 | `scripts/setup-mac-desk.sh` | Mac setup of the desk link, after `setup-mac.sh`: checks first (macOS, the names in `local.env`, both machines' `ssh-keygen -Y`, the Pi's `link-authorize --self-test`), then the link key, `link-authorize` over SSH, `mcp.json`, `relay-install`; `--remove`: `relay-install --unload`, `link-revoke` over SSH, the key files deleted |
 | `scripts/check_layout.py`, `scripts/backend_layout/` | Repo-owned read-only layout checker; `.codeshape/config.json` declares its scope |
 | `tests/test_settings.py`, `web/src/settings/settingsFields.test.ts` | Settings persistence, CLI, manual-launch isolation, and page field/polling contracts |
-| `tests/js/page_session.test.js`, `page_retire.test.js`, `page_retire_rules.test.js`, `page_session_list.test.js`, `page_harness.js`, `tests/test_desk_page_senders.py` | The tablet page's pair-once behavior under Node with a fake Web Lock, `localStorage` and `location.reload` (`page_harness.js`): the lock and the other-tab message, the stored token and memory-only mode, activation, a 412's reload or warning and the rules that keep the page for any unsettled operation, the Settings session list and its Enroll; the structural test that every sending call belongs to one of the three `unresolved()` senders |
+| `tests/js/page_session.test.js`, `page_retire.test.js`, `page_retire_rules.test.js`, `page_session_list.test.js`, `page_harness.js`, `tests/test_desk_page_senders.py` | The tablet page's pair-once behavior under Node with a fake Web Lock, `localStorage` and `location.reload` (`page_harness.js`): the lock and the other-tab message, the stored token and memory-only mode, activation, a 412's reload or warning and the rules that keep the page for any unsettled operation, the Settings session list and its Enroll; the structural test that every sending call belongs to one of the four `unresolved()` senders |
 | `tests/test_desk_token_store.py`, `test_desk_token_persistence.py`, `test_desk_activation.py`, `test_desk_activation_http.py`, `test_desk_revoke_cli.py`, `test_desk_sessions_route.py` | The hub half of pair once: the token file, pairings across a new `HubState` and a hub restart, activation and the 412 fence, `desk revoke` through the hub and offline, `GET /desk/api/sessions` |
 | `tests/test_architecture.py` | Enforced pure-owner imports, Mac/Pi separation, rendered systemd targets and the v1 host-agent and search launchd jobs (the desk relay's launchd target is in `tests/test_desk_relay_launchd.py`), checkout wrapper |
 
@@ -187,6 +182,33 @@ Sharing the socket would let its supervisor close the real windows.
 | `llm_switchboard/desk/managed_recovery.py`, `desk/hub_managed.py` | Limit expensive managed proofs and cache expiring suggestions; verify the channel's parent against its kept launch and publish a registration only after checking both enrollments. |
 
 A Pi desk session after a terminal `/clear` is a new destination, not an alias. Its launch stays keyed by the original ID. Pending work and durable locks fence both IDs, including after a hub restart; never move a request, clear a predecessor lock through its successor, or use an activity reading to authorize recovery. A successor Pi lock can persist `launch_id`; the `managed_hello` admission and page's confirmed `dependents` protect the two-id relationship. Before downgrading, resolve all pending work and successor locks by the ordinary writer and clear checks; `link-fence` alone does not check them. Never edit the lock file manually or weaken writer checks. See `docs/voice-desk.md` for the enrollment, dispatch and rollback rules.
+
+### Pi desk terminal commands
+
+| Module | Concern |
+| --- | --- |
+| `llm_switchboard/name_check.py` | Light `name-check` child: the picker's uniqueness rule with strict target transcript and Codex checks |
+| `llm_switchboard/desk/command_rule.py` | Terminal command allow-list, argument rules and expanded step matching (pure) |
+| `llm_switchboard/desk/command_protocol.py` | Command frames on the channel socket, including bounded result and proof validation (pure) |
+| `llm_switchboard/desk/terminal_status.py` | Read-only `/status` footer extraction from a plain pane capture (pure) |
+| `llm_switchboard/desk/qualification.py` | The qualification record `config_dir/qualified-claude.json`: which Claude Code versions passed `desk qualify-claude` for commands and for `model`; exact-version lookup, last 10 kept, fails closed |
+| `llm_switchboard/desk/channel_commands.py` | Pi channel command tickets, role keys, step evidence and the local fence; the MCP command tools |
+| `llm_switchboard/desk/command_ops.py` | The hub state mixin for command ops, claims, admission, writer accounting and token-owned lookups |
+| `llm_switchboard/desk/command_fence.py` | The bounded durable ledger: reserve and settle unresolved commands by parent identity |
+| `llm_switchboard/desk/hub_command.py` | Hub command handlers: managed proof, name check, dispatch and settlement, qualification gate and `/status` capture |
+| `llm_switchboard/desk/qualify.py` | Pi qualification controller: disposable runtime, exact-binary probes and scope teardown before recording |
+| `llm_switchboard/desk/qualify_channel.py` | The private qualification MCP channel and probe evidence, separate from the production hub |
+| `llm_switchboard/desk/qualify_cli.py` | Light `desk qualify-claude` entry: flags and interruption handling |
+| `desk-mod/runner/` | Claude plugin that takes a desk ticket, expands its command, declares each step and runs the built-ins |
+| `desk-mod/guard/` | Claude plugin that rechecks runner steps at execution, records outcomes and conditionally allows one model switch |
+| `tests/test_desk_mod_plugins.py` | Both sealed plugin roots in the installed engine, plus transport and rule-vector mirror checks |
+| `llm_switchboard/desk/static/command_rule.js` | The tablet command allow-list and argument checks, mirrored from `command_rule.py` |
+| `llm_switchboard/desk/static/terminal_logic.js` | Pure Review, result and unresolved-operation decisions |
+| `llm_switchboard/desk/static/terminal_view.js` | Render-only command result panels |
+| `llm_switchboard/desk/static/terminal_commands.js` | Fourth page sender: one POST per command and bounded token-owned lookups, no resend |
+| `llm_switchboard/desk/static/command_store.js` | The browser’s bounded unresolved-command records, with memory fallback |
+| `desk-mod/runner/hooks/command_rule_cases.json` | Shared rule cases for Python, Node and the runner’s checked TypeScript mirror |
+| `llm_switchboard/desk/enrollment.py` | `Enrollment` and the three `DeskSettings` switches; a locked update preserves the other valid values, and every command switch write is synced even when unchanged |
 
 ## Contracts
 
@@ -228,7 +250,21 @@ A Pi desk session after a terminal `/clear` is a new destination, not an alias. 
 | `bin/desk-adb-link` | `systemd/llm-switchboard-desk-adb.service` | `llm_switchboard/desk/` (see `docs/voice-desk.md`) |
 | `systemd/llm-switchboard-desk.service`, `systemd/llm-switchboard-desk-adb.service` | `install.sh` template inputs | `install.sh` |
 | `scripts/desk-ca.sh` | Mac operator, one-off (the desk's local CA) | `docs/voice-desk.md` |
-| `scripts/desk-units.sh <repo> <local.env>` | `install.sh` (reconciles the desk hub and adb link units) | `scripts/desk-units.sh` itself; `docs/voice-desk.md` |
+| `scripts/desk-units.sh <repo> <local.env>` | `install.sh` (reconciles the desk hub, adb link and qualification units) | `scripts/desk-units.sh` itself; `docs/voice-desk.md` |
+| `DeskConfig.mod_flags`, `desk-mod/runner/`, `desk-mod/guard/` | The supervisor appends the pinned plugin directories to enrolled Pi launches; peer and startup checks verify the exact argv suffix. Moving `desk-mod/` breaks those launches. `desk flags --lines` stays four lines for the Mac | `llm_switchboard/desk/config.py`, `desk/launch_options.py` |
+| `POST /desk/api/command` | Activated tablet page submits `{ticket, text, op_id}` once; answers an op state with `run_id` and optional results | `llm_switchboard/desk/hub_command.py` |
+| `POST /desk/api/command/op` | Activated lookup by `{op_id}`, owned by the original paired token; unseen ids are tombstoned for this run | `llm_switchboard/desk/command_ops.py` |
+| `llm-switchboard name-check --cwd <cwd> --session <id>` | Bounded hub child for `/rename`; title on stdin, exit 0 free, 3 taken, 4 if the name cannot be checked | `llm_switchboard/name_check.py` |
+| `config_dir/command-unsettled.json` | Hub and install drain; at most 64 unresolved parent/op entries, no arguments or output. Synced before dispatch and before confirming settlement | `llm_switchboard/desk/command_fence.py` |
+| `config_dir/command-unsettled.lock` | Exclusive file lock for durable fence changes | `llm_switchboard/desk/command_fence.py` |
+| `config_dir/qualified-claude.json` | One result per exact native version, last 10; hub reads, qualification writes only after cleanup | `llm_switchboard/desk/qualification.py` |
+| `config_dir/run/qualify.lock` | Serializes manual and daily Pi qualification across cleanup, launch and record update | `llm_switchboard/desk/qualify.py` |
+| `systemd/llm-switchboard-desk-qualify.service`, `systemd/llm-switchboard-desk-qualify.timer` | `scripts/desk-units.sh` templates and reconciles the user oneshot and its daily timer with desk TLS; the service runs `desk qualify-claude --if-unqualified` | `scripts/desk-units.sh` |
+| `llm-switchboard desk qualify-claude` | Pi operator and timer; exercise the installed runtime in a disposable scope | `llm_switchboard/desk/qualify_cli.py` |
+| `llm-switchboard desk commands off\|on` | Hub-only switch for admission; persisted in `desk-settings.json`, reported by `desk status`; off does not cancel outstanding work | `llm_switchboard/desk/hub_command.py` |
+| `desk-command-ops` (localStorage) | The page's unresolved `{op_id, run_id, target_label, generation, sent_at_ms}` records, at most 4; no command text or output, memory-only if storage is unavailable | `llm_switchboard/desk/static/command_store.js` |
+| `llm-switchboard desk install-drain` | First in `install.sh`, before the update or TLS: fresh install, pre-command install, offline empty fence, or command-capable drain | `install.sh` (see `docs/voice-desk.md`, Install drain and downgrade) |
+| `llm-switchboard desk install-commands` | `install.sh`, after update and desk start with TLS: verify plugin hellos and argv, qualify, then `desk commands on` | `install.sh` (see `docs/voice-desk.md`, Install drain and downgrade) |
 | `llm-switchboard desk ...` | Operator CLI and the hub unit (`desk serve`) | `llm_switchboard/desk/cli.py` |
 | `llm-switchboard desk relay`, `llm-switchboard desk relay-install [--unload]` | Mac operator (`relay` runs in the foreground); `scripts/setup-mac-desk.sh` calls `relay-install [--unload]` through `python -m llm_switchboard` | `llm_switchboard/desk/relay_cli.py` |
 | `llm-switchboard desk flags --lines` | `claudep --desk` in the Mac shell config (exactly four lines, put before every other argument) | `llm_switchboard/desk/cli.py` |
