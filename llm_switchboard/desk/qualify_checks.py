@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import re
 import uuid
 from .bounded_read import read_bounded
-from .command_protocol import CommandStepStatus, ModelSwitch
+from .command_protocol import CommandReason, CommandStepStatus, ModelSwitch
 from .command_rule import CommandName
 from .durable_write import write_durably
 from .qualify_channel import BARRIER_FILE, DECLINE_PROMPT, EVIDENCE_FILE, EVIDENCE_LIMIT, FAULT_FILE, REQUEST_FILE, OWN_RUNNER, OWN_PROMPT, QUEUE_PROMPT, write_probe_json
@@ -224,8 +224,8 @@ def _decline(term: Terminal) -> str:
     if _saved_effort(term) != "low":
         raise QualifyFailure("a guarded effort change did not apply, so a decline would prove nothing")
     ticket = term.step(session, CommandName.EFFORT, "medium", stale=True)
-    if not _finished(term, ticket, CommandStepStatus.DECLINED)["busy"]:
-        raise QualifyFailure("guard did not decline the stale declaration")
+    if _finished(term, ticket, CommandStepStatus.DECLINED)["reason"] != CommandReason.EXECUTION_TIMING:
+        raise QualifyFailure("guard did not decline the stale declaration for execution timing")
     if not term.find("result", ticket=ticket, outcome="declined"):
         raise QualifyFailure("the runner did not report the stale declaration as declined")
     # This is the live built-in's setting, not the tool receipt.
@@ -395,8 +395,8 @@ def _terminal_model(term: Terminal) -> str:
             raise QualifyFailure("terminal evidence incorrectly allowed the warm model switch")
         _confirm(term)
     done = _finished(term, ticket)
-    checked = term.find("checked", ticket=ticket)
-    if not checked["ms"] <= pre["observed_ms"] <= done["ms"]:
+    opened, closed = done.get("opened_ms"), done.get("closed_ms")
+    if type(opened) is not int or type(closed) is not int or not opened <= pre["observed_ms"] < closed:
         raise QualifyFailure("PreModelSwitch was not inside the open desk step")
     _current_model(term, SONNET)
     # A typed switch reports the same `source: command` with its own model and session.
@@ -476,7 +476,7 @@ def _overlap(term: Terminal, session: str, competitor, *, prepare=lambda: None) 
     except DeadlineReached:
         raise
     except QualifyFailure as original:
-        if not _settle(term, ticket) or ticket is None:
+        if not _settle(term, ticket):
             raise OverlapUnsettled(f"{original}; could not prove an idle editor after recovery") from original
         raise
 

@@ -1016,9 +1016,10 @@ unavailable, the checks are not confirmed; do not downgrade on that basis.
 ### After `/clear` in a managed Pi terminal
 
 This recovery applies only to a managed Pi launch with the desk channel. Type `/clear` in the terminal or use the tablet's
-reviewed `/clear` on a qualified managed Pi session. A desk command only
-reports `ran` with `conversation changed` once the channel's own session
-file read matches a valid, different id reported by the guard. An executed
+reviewed `/clear` on a qualified managed Pi session. The result includes
+`conversation changed` only once the channel's own session file read
+matches a valid, different id reported by the guard. This can accompany
+`ran` or a finished built-in whose caller failed. An executed
 clear with no valid new id in the guard report stays fenced until a new id
 is observed or the parent exits, and never reports `ran` on that evidence
 alone. An outcome can return through the [result-only exchange](#channel-protocol-and-fence)
@@ -1185,7 +1186,7 @@ same.
 | Channel → hub | `command_delivered` / `command_undeliverable` | `op_id`; the latter adds `reason` and proves no notice was written. The channel keeps that evidence and replays it, like a result, until `command_ack`; the hub publishes the refusal only after durably removing the entry. |
 | Channel → hub | `command_result` | `op_id`, `outcome`, `required`, `steps`; optional `reason`, `diagnostic`, `session_after`, `transition`, `not_taken`, `proof`. |
 | Hub → channel | `command_ack` | `op_id`, `known`; either value retires the channel's unacknowledged copy. |
-| Channel → hub, separate connection | `command_report` | `parent_pid`, `parent_start`, and exactly one of `result` or `undeliverable`; with the same peer and parent checks, no registration. Used after loss of routing (including `/clear`), only after a command-capable welcome on the previous link. |
+| Channel → hub, separate connection | `command_report` | `parent_pid`, `parent_start`, and exactly one of `result` or `undeliverable`; with the same peer and parent checks, no registration. On reconnect, used for unwritten notices and to settle old-conversation results after `/clear`, only after a command-capable welcome on the previous link. |
 
 A launch expecting plugins is unroutable until its first `command_state`;
 if it never arrives the hub drops the registration after 25 s. `ready` means
@@ -1250,8 +1251,11 @@ only on confirmed non-delivery, a validated channel proof of non-execution,
 a validated final execution result from that parent (with observed transition
 for `/clear`), or verified parent exit. The removal is synced before the
 hub acknowledges the settlement or publishes the final result it proves.
-An expired in-memory claim, timeout, lost connection or a replacement
-reporting `ready` does not remove the durable entry. A result from an earlier
+On reconnect, the channel can replay an unwritten notice's non-delivery over
+its verified report-only exchange, even after the same session is unenrolled.
+This exchange grants no routing authority. An expired in-memory claim,
+timeout, lost connection or a replacement reporting `ready` does not remove
+the durable entry. A result from an earlier
 hub run can settle that entry, not recreate the page's op.
 
 `/status` uses the same admission checks and consumes the ticket, but does
@@ -1260,9 +1264,10 @@ after a plain tmux `capture-pane -p` (3 s and 64 KiB at most), the hub checks
 the proved pane and the parent's session. It returns the id prefix, label
 and folder, then up to four rows of 200 characters below the last editor
 row starting with `❯` and bracketed by `─` rules. The upper rule can carry
-the session title; the lower rule must be unbroken and full-width. No qualifying
-editor or a failed identity or capture check gives `status line not visible
-right now` rather than unverified rows. The successful read path returns
+the session title; both rules must span the pane in display cells, and the
+lower rule must be unbroken. Titles whose display width cannot be proved do
+not qualify. If no editor qualifies, or an identity or capture check fails,
+the hub returns `status line not visible right now` rather than unverified rows. The successful read path returns
 `ran`; it types nothing.
 
 ### Operation states and page recovery
@@ -1276,7 +1281,7 @@ right now` rather than unverified rows. The successful read path returns
 | `ran` | All required steps finished, or the hub answered `/status`. A finished built-in returned; it is not proof a setting changed. |
 | `partial` | Some required steps finished, not all. |
 | `declined` | The plugins declined, with a reason. |
-| `failed` | A step failed. |
+| `failed` | A step failed, or the built-in finished but its caller failed. |
 | `unknown` | There is no conclusive result. Look at the terminal before repeating anything. |
 
 The first three states are nonfinal. The hub can end the page's wait as
@@ -1288,7 +1293,9 @@ and the `/status` rows when present. A step the guard saw finish whose
 caller then rejected stays `finished` with the fixed reason `command caller
 failed` (no exception text), and the runner stops the rest of the plan; a
 readable but incomplete status reply makes the runner read again, never
-rerun the built-in. Without direct text, look at the terminal.
+rerun the built-in. The panel says that the built-in finished and its
+caller failed; it also shows a confirmed `/clear` transition in that case.
+That result is not safe to repeat blindly. Without direct text, look at the terminal.
 The result panel belongs to the originating op, not the current selection;
 `ran` can clear its draft, but a partial result is not safe to repeat blindly.
 
@@ -1328,11 +1335,13 @@ credentials, clean settings, a private tmux socket and a test MCP channel
 rather than the live hub, under `$XDG_RUNTIME_DIR/llm-switchboard-qualify/`.
 It starts on Haiku and checks the live executable identity. Its transient systemd user scope covers both Claude and tmux; it
 requires the six-minute scope limit even though the CLI's own deadline is
-five minutes. Qualification checks the actual caller's decline result and
+five minutes. Qualification checks the execution-timing refusal on a stale
+idle declaration, checks the actual caller's decline result, and
 requires the same observer to report its `session.start` entry count from
 the successor after `/clear`. Both typed and desk switches must report all
 required `PreModelSwitch` fields, including boolean `prompt_cache_warm`.
-Model qualification additionally requires fresh on-screen acceptance of
+The desk event must be inside the guard's actual execution window, not just
+between receipts. Model qualification additionally requires fresh on-screen acceptance of
 terminal model input inside the real guard window, timestamped in the
 disposable guard before settlement reporting, followed by the competing
 `PreModelSwitch` only after that window closed. A stale Model row or a late

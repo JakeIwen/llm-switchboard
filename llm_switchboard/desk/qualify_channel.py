@@ -222,9 +222,13 @@ class QualificationChannel:
             return _refuse("bad step result")
         op.step["status"] = outcome
         session = a.get("session_after")
+        reason = a.get("reason")
+        refusal = (reason if outcome == CommandStepStatus.DECLINED and reason in (
+            CommandReason.CLAUDE_WORKING, CommandReason.EXECUTION_TIMING,
+            CommandReason.SESSION_CHANGED, CommandReason.COMMAND_UNAVAILABLE) else None)
         self._event("step-done", ticket=op.ticket, outcome=outcome,
                     session=session if isinstance(session, str) and is_session_id(session) else None,
-                    busy=a.get("reason") == CommandReason.CLAUDE_WORKING,
+                    reason=refusal,
                     opened_ms=a.get("opened_ms"), closed_ms=a.get("closed_ms"))
         result = _ok(receipt="ok", status=outcome)
         op.done = (a, result)

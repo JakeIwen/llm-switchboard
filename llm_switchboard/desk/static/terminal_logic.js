@@ -31,6 +31,7 @@
   var BUSY_RETRY = "busy, retry";
   var COMMAND_SEEN = "command already seen";
   var CLAUDE_WORKING = "Claude was working";
+  var CALLER_FAILED = "command caller failed";
   var CONVERSATION_CHANGED = "conversation changed";
   var STATUS_NOT_VISIBLE = "status line not visible right now";
 
@@ -228,6 +229,7 @@
   function stepLine(step) {
     var name = "/" + step.command + (step.args ? " " + step.args : "");
     var line = name + " " + step.status;
+    if (step.status === "finished" && step.reason === CALLER_FAILED) return line + " (its caller failed)";
     return step.reason ? line + " (" + step.reason + ")" : line;
   }
 
@@ -255,12 +257,7 @@
     } else if (state === STATE.RAN) {
       view.tone = "ok";
       view.headline = "Finished running.";
-      if (a.note === CONVERSATION_CHANGED) {
-        view.note = TEXT.CONVERSATION_CHANGED;
-        view.link = { kind: LINK.AFTER_CLEAR, text: TEXT.AFTER_CLEAR };
-      } else if (a.note === STATUS_NOT_VISIBLE) {
-        view.note = a.note;
-      }
+      if (a.note === STATUS_NOT_VISIBLE) view.note = a.note;
     } else if (state === STATE.PARTIAL) {
       var done = steps.filter(function (s) { return s.status === "finished"; }).length;
       view.tone = "warn";
@@ -271,10 +268,16 @@
       view.headline = reason === CLAUDE_WORKING ? TEXT.BUSY : "Not run" + (reason ? ": " + reason : "") + ".";
     } else if (state === STATE.FAILED) {
       view.tone = "bad";
-      view.headline = "A step failed. Look at the terminal.";
+      view.headline = reason === CALLER_FAILED ? "The built-in finished. Its caller failed. Look at the terminal." :
+        "A step failed. Look at the terminal.";
     } else {
       view.tone = "warn";
       view.headline = TEXT.UNKNOWN;
+    }
+    if (op.final && a.note === CONVERSATION_CHANGED && (state === STATE.RAN ||
+        (state === STATE.FAILED && reason === CALLER_FAILED))) {
+      view.note = TEXT.CONVERSATION_CHANGED;
+      view.link = { kind: LINK.AFTER_CLEAR, text: TEXT.AFTER_CLEAR };
     }
     return view;
   }

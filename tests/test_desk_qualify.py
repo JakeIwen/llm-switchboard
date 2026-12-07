@@ -1,14 +1,19 @@
 """Drive the real qualification controller and MCP tool surface with fake Linux/UI edges."""
 
+from functools import lru_cache
 import json
 import multiprocessing
 from pathlib import Path
 import stat
+import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
+from llm_switchboard.desk.command_protocol import CommandReason
 from llm_switchboard.desk.config import DeskConfig
 from llm_switchboard.desk.qualification import MAX_VERSIONS, VersionQualification, read_qualifications, record_qualification
 from llm_switchboard.desk.qualify import (
@@ -22,6 +27,25 @@ ROOT_SLICE = "/user.slice/user-1234.slice/user@1234.service"
 PANE_PID, SERVER_PID, OBSERVER_PID = 101, 102, 999
 RULE = "─" * 160
 DATE = "2026-12-07T00:00:00Z"
+
+
+@lru_cache(maxsize=1)
+def guard_refusals():
+    """Execute the shipped guard predicate; the fake runtime owns no refusal text."""
+    root = Path(__file__).resolve().parents[1]
+    script = """
+const fs = require('node:fs');
+const ts = require('./web/node_modules/typescript');
+require.extensions['.ts'] = (module, file) => {
+  const {outputText} = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}
+  });
+  module._compile(outputText, file);
+};
+const {executionRefusal} = require('./desk-mod/guard/hooks/guard.ts');
+console.log(JSON.stringify([executionRefusal(false, 1000, 4000), executionRefusal(true, 1000, 1000)]));
+"""
+    return json.loads(subprocess.check_output(["node", "-e", script], cwd=root, text=True, timeout=10))
 
 
 class FakeLinux:
@@ -53,6 +77,7 @@ class FakeLinux:
         self.now_ms = 100
         self.opened_ms = self.closed_ms = None
         self.start_count = 1
+        self.failed_preparation = False
         self.barrier = None
         self.observer_instance = uuid4().hex
 
@@ -132,7 +157,7 @@ class FakeLinux:
         unit = next(x.split("=", 1)[1] for x in argv if x.startswith("--unit="))
         folder = Path(argv[argv.index("-c") + 1]).parent
         self.binary = argv[argv.index("-c") + 2]
-        self.current_session = argv[argv.index("--session-id") + 1]
+        self.initial_session = self.current_session = argv[argv.index("--session-id") + 1]
         self.folder = folder
         self.launches.append((argv, env, (folder / RUN_FILE).read_text()))
         self.scopes[unit] = {SERVER_PID, PANE_PID}
@@ -163,11 +188,10 @@ class FakeLinux:
     def observe(self, event, **fields):
         self.tool("command_probe", event=event, key=self.channel.observer_key, **fields)
 
-    def pre(self, model, *, later=False):
-        from time import time_ns
-        self.observe("pre-model", source="command", requested=model, target=f"claude-{model}-4-5", warm=None if self.behavior == "typed-warm-missing" and self.model == "sonnet" else True,
-                     session=self.current_session, observed_ms=self.wall_ms() if self.opened_ms is not None else
-                     time_ns() // 1_000_000 + int(later))
+    def pre(self, model):
+        warm = None if self.behavior == "typed-warm-missing" and self.model == "sonnet" else True
+        self.observe("pre-model", source="command", requested=model, target=f"claude-{model}-4-5",
+                     warm=warm, session=self.current_session, observed_ms=self.wall_ms())
 
     def notice(self, msg):
         if "method" not in msg:
@@ -187,7 +211,8 @@ class FakeLinux:
         if name == "effort":
             stale = self.channel.op.stale
             if stale and self.behavior != "stale-applies":
-                self.finish("declined", reason="Claude was working")
+                timing, open_turn = guard_refusals()
+                self.finish("declined", reason=open_turn if self.behavior == "stale-wrong-reason" else timing)
             else:
                 if self.behavior != "inert-effort":
                     self.save_effort(arg)
@@ -199,8 +224,9 @@ class FakeLinux:
                 self.start_at = self.now + 1.0
             self.finish()
         elif name == "model":
-            if grant["model_switch"] == "allowed":
-                self.opened_ms, self.closed_ms = self.wall_ms(), None
+            self.opened_ms, self.closed_ms = self.wall_ms(), None
+            if self.behavior == "terminal-late-event" and grant["model_switch"] == "terminal":
+                self.closed_ms = self.wall_ms()  # close before the event, but send the receipt later
             self.pre(arg)
             self.desk_model = arg
             if self.behavior == "burn" and grant["model_switch"] == "allowed":
@@ -244,13 +270,13 @@ class FakeLinux:
     def resolve_overlap(self):
         self.finish()
         if self.behavior != "swallowed":
-            self.pre(self.after_close, later=True)
+            self.pre(self.after_close)
         self.opened_ms = self.closed_ms = None
         self.model = "sonnet" if self.behavior == "wrong-final" else self.after_close
 
     def screen(self):
         if self.mode == "terminal":
-            bad = self.behavior == "bad-confirmation" and self.opened_ms is not None
+            bad = self.behavior == "bad-confirmation" and self.channel.op.model_switch == "allowed"
             return "Switch model?\n❯ 2. No\n" if bad else "Switch model?\n❯ 1. Yes\n"
         if self.mode == "held" and not self.draft:
             return f"{HOOKS_HELD}… (Esc to cancel)\n"
@@ -342,6 +368,10 @@ class FakeLinux:
             elif draft == TIMEOUT_PROMPT:
                 self.observe("timeout-start")
             self.observe("turn-start")
+            if (self.behavior == "preparation-failed" and draft == WARM_HAIKU
+                    and self.current_session != self.initial_session and not self.failed_preparation):
+                self.failed_preparation = True  # Composer is idle, but no warming turn evidence.
+                return
             self.observe("turn-complete")
             self.marker = "● QUA45" if draft == TIMEOUT_PROMPT else "● QUA42"
         elif draft.startswith("/model "):
@@ -417,8 +447,10 @@ class QualificationTest(unittest.TestCase):
         link.symlink_to(binary)
 
     def run_qualification(self, runtime, **kwargs):
-        return qualify(self.config, env=self.env, runtime=runtime, interrupted=lambda: runtime.cancelled,
-                       report=self.report.append, **kwargs)
+        clock = SimpleNamespace(monotonic=time.monotonic, time_ns=lambda: runtime.wall_ms() * 1_000_000)
+        with patch("llm_switchboard.desk.qualify_channel.time", clock):
+            return qualify(self.config, env=self.env, runtime=runtime, interrupted=lambda: runtime.cancelled,
+                           report=self.report.append, **kwargs)
 
     def entry(self, name="2.1.337"):
         return read_qualifications(self.config.qualified_claude_file).for_version(name)
@@ -482,6 +514,19 @@ class QualificationTest(unittest.TestCase):
                             for line in self.report), self.report)
         self.assertFalse(run.scopes)
 
+    def test_guard_open_turn_refusal_is_distinct_from_execution_timing(self):
+        timing, open_turn = guard_refusals()
+        self.assertEqual(timing, CommandReason.EXECUTION_TIMING)
+        self.assertEqual(open_turn, CommandReason.CLAUDE_WORKING)
+        self.assertNotEqual(timing, open_turn)
+
+    def test_later_overlap_runs_when_preparation_failed_before_submission_but_idle_was_restored(self):
+        self.assertEqual(self.run_qualification(FakeLinux(["config"], behavior="preparation-failed")), 0, self.report)
+        self.assertFalse(self.entry().model)
+        self.assertIn("FAIL model overlap / composer: warming turn did not complete", self.report)
+        self.assertTrue(any(line.startswith("PASS model overlap / /config Model row") for line in self.report),
+                        self.report)
+
     def test_delayed_completion_does_not_extend_the_guard_window(self):
         self.assertEqual(self.run_qualification(FakeLinux(behavior="late-receipt")), 0, self.report)
         self.assertFalse(self.entry().model)
@@ -518,6 +563,8 @@ class QualificationTest(unittest.TestCase):
         cases = (
             ("inert-effort", "fact 13", "did not apply, so a decline would prove nothing"),
             ("stale-applies", "fact 13", "guard completion did not match"),
+            ("stale-wrong-reason", "fact 13", "guard did not decline the stale declaration for execution timing"),
+            ("terminal-late-event", "fact 17", "PreModelSwitch was not inside the open desk step"),
             ("hook-blind", "fact 14", "never saw the injected event"),
             ("no-forward", "fact 14", "not forwarded to the model"),
             ("typed-silent", "fact 17", "typed model switch reported no matching command PreModelSwitch"),

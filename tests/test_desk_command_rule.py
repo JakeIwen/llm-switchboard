@@ -91,6 +91,14 @@ class TerminalStatusTest(unittest.TestCase):
         self.assertIsNone(status_rows(f"{upper}\n❯ A modal choice\nEsc to close\n{footer}", 200))
         self.assertIsNone(status_rows(f"{upper[:-2]}\n❯\n{lower}\n{footer}", 200))
 
+    def test_titled_rule_must_span_the_pane_in_display_cells(self):
+        lower = "─" * 200
+        self.assertIsNone(status_rows(f"─── x ─\n❯ choose\n{lower}\nnot a status line", 200))
+        wide = "─" * 195 + " 界 ─"
+        self.assertEqual(status_rows(f"{wide}\n❯\n{lower}\nfooter", 200), ["footer"])
+        ambiguous = "─" * 196 + " · ─"
+        self.assertIsNone(status_rows(f"{ambiguous}\n❯\n{lower}\nnot a status line", 200))
+
     def test_status_rows_and_columns_are_bounded(self):
         footer = "界" * (MAX_STATUS_COLUMNS + 1)
         capture = "───\n❯\n───\n" + "\n".join([footer] * (MAX_STATUS_ROWS + 1))

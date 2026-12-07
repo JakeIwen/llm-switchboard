@@ -5,10 +5,28 @@ session title. A screen without that editor (including a modal) supplies no
 status. No I/O here.
 """
 
+import unicodedata
+
 MAX_STATUS_ROWS = 4
 MAX_STATUS_COLUMNS = 200
 _EDITOR = "❯"
 _RULE = "─"
+
+
+def _title_cells(title: str) -> int | None:
+    # The known rule glyph occupies one cell in this capture. For the title,
+    # count printable ASCII and standalone full-width letters/punctuation and
+    # ideographs; don't guess at ambiguous widths or shaped Unicode sequences.
+    cells = 0
+    for char in title:
+        if " " <= char <= "~":
+            cells += 1
+        elif (unicodedata.name(char, "").startswith(("CJK UNIFIED IDEOGRAPH-", "FULLWIDTH "))
+              and unicodedata.east_asian_width(char) in {"W", "F"}):
+            cells += 2
+        else:
+            return None
+    return cells
 
 
 def _editor_rules(upper: str, lower: str, pane_width: int) -> bool:
@@ -17,12 +35,12 @@ def _editor_rules(upper: str, lower: str, pane_width: int) -> bool:
         return False
     if upper == rule:
         return True
-    # A title occupies terminal cells, not necessarily the same number of
-    # Unicode code points. The unbroken lower rule verifies the pane width.
     left, sep, title_edge = upper.partition(" ")
     title, end, right = title_edge.rpartition(" ")
-    return (bool(sep and end and title.strip()) and 3 <= len(left) <= pane_width - 4
-            and left == _RULE * len(left) and right == _RULE)
+    if not (sep and end and title.strip() and len(left) >= 3 and left == _RULE * len(left) and right == _RULE):
+        return False
+    cells = _title_cells(title)
+    return cells is not None and len(left) + cells + 3 == pane_width
 
 
 def status_rows(capture: str, pane_width: int) -> list[str] | None:

@@ -209,6 +209,31 @@ class CommandSocketTest(unittest.TestCase):
         self.expect(second, M.PONG)
         self.assertEqual(self.output.getvalue(), b'')
 
+    def test_same_session_unenrolled_replays_non_delivery_without_registration(self):
+        self.write_parent(mods=False)
+        self.boot()
+        first, _ = self.accept()
+        self.welcome(first)
+        first.send(M.COMMAND, **frame('effort', 'low'))
+        refused = self.expect(first, M.COMMAND_UNDELIVERABLE)
+        self.assertEqual(refused['reason'], 'command not available')
+        first.close()  # Lost before the hub could acknowledge settlement.
+        for attempt in range(2):
+            report, raw = self.accept()
+            kind, evidence = decode(raw)
+            self.assertIs(kind, M.COMMAND_REPORT)
+            self.assertEqual(evidence['undeliverable'], {'op_id': OP, 'reason': refused['reason']})
+            if attempt:
+                report.send(M.COMMAND_ACK, op_id=OP, known=True)
+            else:
+                report.close()  # No ack until the durable removal succeeds.
+            normal, raw = self.accept()
+            self.assertIs(decode(raw)[0], M.HELLO)
+            normal.send(M.REFUSED, reason='not enrolled')
+        _, raw = self.accept()
+        self.assertIs(decode(raw)[0], M.HELLO)  # The acknowledged report is no longer retained.
+        self.assertEqual(self.output.getvalue(), b'')
+
     def test_session_changed_non_delivery_uses_report_only_socket_until_ack(self):
         self.boot()
         self.plugins()

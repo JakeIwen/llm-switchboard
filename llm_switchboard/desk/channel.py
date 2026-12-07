@@ -224,9 +224,9 @@ class HubLink:
 
     def _connect_and_serve(self) -> bool:
         hello = self._parent.propose()
+        self._report_without_registration(hello)
         if hello is None:
             return False
-        self._report_without_registration(hello)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         welcomed = False
         try:
@@ -286,19 +286,19 @@ class HubLink:
                 self._send(sock, kind, **result.payload)
                 frames.results[op_id] = time.monotonic() + COMMAND_RESULT_RETRY_SECONDS
 
-    def _report_without_registration(self, hello: ChannelHello) -> None:
+    def _report_without_registration(self, hello: ChannelHello | None) -> None:
         if (not self._last_command_welcome
                 or not valid_channel_identity(self._parent.pid, self._parent.start)):
             return
         _, pending = self._command_snapshot()
         for result in pending:
             if result.notice_written:
-                if hello.launch_id is None or result.session == hello.session_id:
+                if hello is None or hello.launch_id is None or result.session == hello.session_id:
                     continue
                 evidence = {"result": result.payload}
             else:
-                if result.session == hello.session_id and result.payload["reason"] != CommandReason.SESSION_CHANGED:
-                    continue
+                # Enrollment can disappear without a session change. An unwritten
+                # notice's evidence doesn't need a routable registration.
                 evidence = {"undeliverable": result.payload}
             # This socket never publishes a registration. Older hubs may close
             # it without a response; the normal hello below must still be tried.
