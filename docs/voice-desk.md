@@ -33,7 +33,9 @@ check in "Conversation mode" is recommended.
 | `desk/channel_commands.py` | rules | Channel command tickets, plugin tools and execution fence |
 | `desk/hub_command.py` | runtime | Command admission and dispatch, managed proof, `/status` capture and settlement (a `Hub` mixin) |
 | `desk/qualification.py` | adapter | Version qualification record, strict reads and bounded writes |
-| `desk/qualify.py` | runtime | Disposable Pi qualification probes and scoped teardown |
+| `desk/qualify.py` | runtime | Disposable Pi qualification run, launch and record |
+| `desk/qualify_runtime.py` | runtime | Qualification's systemd/tmux/cgroup adapter, budget and scoped teardown |
+| `desk/qualify_checks.py` | runtime | Qualification's terminal driver and fact probes |
 | `desk/qualify_channel.py` | runtime | Private MCP server and probe evidence for qualification |
 | `desk/qualify_cli.py` | entry | `desk qualify-claude`, flags and signals |
 | `desk-mod/runner/` | plugin | Runs only declared built-ins; the rule vectors in `hooks/command_rule_cases.json` have a checked TypeScript mirror for the sealed plugin tests |

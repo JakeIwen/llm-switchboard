@@ -12,7 +12,7 @@ from uuid import uuid4
 from llm_switchboard.desk.config import DeskConfig
 from llm_switchboard.desk.qualification import MAX_VERSIONS, VersionQualification, read_qualifications, record_qualification
 from llm_switchboard.desk.qualify import (
-    Answer, DELAY_ENV, HOOKS_HELD, RUN_FILE, RUN_ROOT, SCOPE_PREFIX, SCOPE_SUFFIX, WARM_HAIKU, WARM_SONNET, qualify,
+    Answer, DELAY_ENV, HOOKS_HELD, RUN_SECONDS, RUN_FILE, RUN_ROOT, SCOPE_PREFIX, SCOPE_SUFFIX, WARM_HAIKU, qualify,
 )
 from llm_switchboard.desk.qualify_channel import (
     CATCH_PROMPT, OBSERVER_KEY_ENV, OWN_PROMPT, QUEUE_PROMPT, THROW_PROMPT, TIMEOUT_PROMPT, QualificationChannel,
@@ -46,7 +46,9 @@ class FakeLinux:
         self.held_at = 0.
         self.pending = ""
         self.late_polls = 0
+        self.desk_model = "sonnet"
         self.restore_at = None
+        self.start_at = None
         self.lost_enter = False
 
     def clock(self):
@@ -56,6 +58,9 @@ class FakeLinux:
         self.now += seconds
         if self.channel is not None and self.scopes:
             self.channel.poll_request()
+            if self.start_at is not None and self.now >= self.start_at:
+                self.start_at = None
+                self.observe("session-start", session=self.current_session)
             if self.restore_at is not None and self.now >= self.restore_at:
                 self.restore_at = None
                 self.draft = OWN_PROMPT
@@ -161,13 +166,24 @@ class FakeLinux:
         self.tool("command_status", ticket=ticket, key=self.runner)
         grant = self.tool("command_check", key=self.guard, command=name, args=arg)
         if name == "effort":
-            self.finish("declined", reason="Claude was working")
+            stale = self.channel.op.stale
+            if stale and self.behavior != "stale-applies":
+                self.finish("declined", reason="Claude was working")
+            else:
+                if self.behavior != "inert-effort":
+                    self.save_effort(arg)
+                self.finish()
         elif name == "clear":
             self.observe("session-end", session=self.current_session, reason="clear")
             self.current_session = str(uuid4())
+            if self.behavior == "late-start":
+                self.start_at = self.now + 1.0
             self.finish()
         elif name == "model":
             self.pre(arg)
+            self.desk_model = arg
+            if self.behavior == "burn" and grant["model_switch"] == "allowed":
+                self.now += RUN_SECONDS - 20  # the optional overlap probe hangs
             self.mode = "terminal" if grant["model_switch"] == "terminal" else "held"
             self.held_at = self.now
         else:
@@ -206,7 +222,7 @@ class FakeLinux:
         self.finish()
         if self.behavior != "swallowed":
             self.pre(self.after_close, later=True)
-        self.model = "haiku" if self.behavior == "wrong-final" else self.after_close
+        self.model = "sonnet" if self.behavior == "wrong-final" else self.after_close
 
     def screen(self):
         if self.mode == "terminal":
@@ -221,17 +237,17 @@ class FakeLinux:
         if self.mode == "dialog":
             return "Switch model?\n❯ 1. Yes\n"
         if self.mode == "queued":
-            self.after_close = "sonnet"
+            self.after_close = "haiku"
             self.mode = "resolve"
-            return "/model sonnet · queued\n"
+            return "/model haiku · queued\n"
         if self.mode == "config":
             return "Settings\n❯ Model  Haiku\n"
         if self.mode == "choose":
-            return "❯ Sonnet\n"
+            return "❯ Haiku\n"
         if self.mode == "accepted":
-            self.after_close = "sonnet"
+            self.after_close = "haiku"
             self.mode = "resolve"
-            return "Settings\n❯ Model  Sonnet\n"
+            return "Settings\n❯ Model  Haiku\n"
         return f"{getattr(self, 'marker', '')}\n{RULE}\n❯ {self.draft}\n{RULE}\n{self.model}\n"
 
     def set_marker(self, model):
@@ -250,16 +266,16 @@ class FakeLinux:
             self.lost_enter = True
             self.draft = draft
         elif self.mode == "terminal":
-            self.model = "haiku"
+            self.model = self.desk_model
             self.finish()
         elif self.mode == "config":
             self.mode = "choose"
         elif self.mode == "choose":
             self.mode = "accepted"
         elif self.mode == "held":
-            if draft == "/model sonnet":
+            if draft == "/model haiku":
                 if self.behavior == "overlap":
-                    self.pre("sonnet")
+                    self.pre("haiku")
                 self.mode = "idle" if self.behavior == "no-queue" else "queued"
             elif draft == "/config" and self.behavior != "no-config":
                 self.mode = "config"
@@ -272,7 +288,8 @@ class FakeLinux:
             else:
                 self.marker = "∷ Prompt dropped by a hook: qualification caller"
         elif draft == CATCH_PROMPT:
-            self.observe("catch")
+            if self.behavior != "hook-blind":
+                self.observe("catch")
             self.marker = "Prompt dropped by a hook: qualification caught failure"
         elif draft == QUEUE_PROMPT:
             assert self.model == "haiku", self.model
@@ -281,14 +298,12 @@ class FakeLinux:
             self.observe("turn-complete")
             self.observe("command-run", command="effort", origin="plugin", plugin="desk-qualification-caller")
             self.observe("own-done")
-        elif draft == WARM_SONNET:
-            assert self.model == "sonnet", self.model
-            self.observe("turn-start")
-            self.observe("turn-complete")
         elif draft in (THROW_PROMPT, TIMEOUT_PROMPT, WARM_HAIKU):
             assert self.model == "haiku", self.model
             if draft == THROW_PROMPT:
                 self.observe("throw")
+                if self.behavior == "no-forward":
+                    return
             elif draft == TIMEOUT_PROMPT:
                 self.observe("timeout-start")
             self.observe("turn-start")
@@ -301,6 +316,8 @@ class FakeLinux:
             self.marker = "Fast mode enabled"
 
     def typed_model(self, model):
+        if model != self.model and self.behavior != "typed-silent":
+            self.pre(model)  # a real switch always reports its PreModelSwitch
         if self.behavior == "late-dialog":
             self.pending = model
             self.mode, self.late_polls = "late", 0
@@ -310,9 +327,19 @@ class FakeLinux:
             self.set_marker(model)
 
     def save_model(self, model):
+        self.save_setting("model", model)
+
+    def save_effort(self, level):
+        # Like the real runtime: per model, never the top-level launch default.
         path = self.folder / "home" / ".claude" / "settings.json"
         data = json.loads(path.read_text())
-        data["model"] = model
+        data.setdefault("modelSettings", {}).setdefault("claude-haiku-5-5", {})["effortLevel"] = level
+        path.write_text(json.dumps(data))
+
+    def save_setting(self, key, value):
+        path = self.folder / "home" / ".claude" / "settings.json"
+        data = json.loads(path.read_text())
+        data[key] = value
         path.write_text(json.dumps(data))
 
 
@@ -410,6 +437,49 @@ class QualificationTest(unittest.TestCase):
                 self.assertTrue(any(line.startswith("FAIL model overlap") for line in self.report))
                 for name in inventory:
                     self.assertFalse(any(line.startswith(f"SKIP model overlap / {name}") for line in self.report))
+
+    def test_an_optional_probe_that_exhausts_its_time_does_not_cost_the_general_pass(self):
+        run = FakeLinux(["config", "fast"], behavior="burn")
+        self.assertEqual(self.run_qualification(run), 0, self.report)
+        self.assertTrue(self.entry().commands, self.report)
+        self.assertFalse(self.entry().model)
+        self.assertTrue(any("ran out of its time budget" in line and line.startswith("FAIL model overlap")
+                            for line in self.report), self.report)
+        self.assertFalse(run.scopes)
+
+    def test_a_session_start_reported_after_the_clear_still_fails_fact_20(self):
+        run = FakeLinux(behavior="late-start")
+        self.assertEqual(self.run_qualification(run), 1, self.report)
+        self.assertTrue(any(l.startswith("FAIL fact 20") and "new session.start" in l for l in self.report), self.report)
+
+    def test_each_mandatory_probe_names_which_side_of_its_fact_failed(self):
+        cases = (
+            ("inert-effort", "fact 13", "did not apply, so a decline would prove nothing"),
+            ("stale-applies", "fact 13", "guard completion did not match"),
+            ("hook-blind", "fact 14", "never saw the injected event"),
+            ("no-forward", "fact 14", "not forwarded to the model"),
+            ("typed-silent", "fact 17", "typed model switch reported no matching command PreModelSwitch"),
+        )
+        for behavior, fact, message in cases:
+            with self.subTest(behavior=behavior):
+                self.report.clear()
+                run = FakeLinux(behavior=behavior)
+                self.assertEqual(self.run_qualification(run), 1, self.report)
+                fails = [line for line in self.report if line.startswith(f"FAIL {fact}")]
+                self.assertEqual(len(fails), 1, self.report)
+                self.assertIn(message, fails[0])
+                self.assertFalse(self.entry().commands)
+
+    def test_daily_skip_says_what_is_and_is_not_qualified(self):
+        for model, phrase in ((True, "already qualified"),
+                              (False, "general commands qualified; model switching remains unqualified")):
+            with self.subTest(model=model):
+                self.report.clear()
+                record_qualification(self.config.qualified_claude_file, VersionQualification("2.1.337", True, model, DATE))
+                run = FakeLinux()
+                self.assertEqual(self.run_qualification(run, if_unqualified=True), 0)
+                self.assertFalse(run.launches)
+                self.assertTrue(any(phrase in line and line.startswith("SKIP") for line in self.report), self.report)
 
     def test_a_hooks_strip_that_takes_no_keys_fails_overlap_and_leaves_the_session_usable(self):
         # 2.1.337: while the delayed PreModelSwitch hook runs, the composer is

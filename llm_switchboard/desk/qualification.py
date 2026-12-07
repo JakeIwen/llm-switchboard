@@ -14,6 +14,7 @@ through `durable_write`. Standard library only.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -103,7 +104,7 @@ def record_qualification(path: Path, entry: VersionQualification) -> Qualificati
 
 def _parse(raw: bytes) -> tuple[VersionQualification, ...]:
     data = loads_shallow(raw, MAX_FILE_DEPTH)
-    if not isinstance(data, dict) or set(data) != _FILE_KEYS or data["version"] != FILE_VERSION:
+    if not isinstance(data, dict) or set(data) != _FILE_KEYS or type(data["version"]) is not int or data["version"] != FILE_VERSION:
         raise ValueError("bad top level")
     items = data["claude"]
     if not isinstance(items, list) or len(items) > MAX_VERSIONS:
@@ -131,3 +132,8 @@ def _check_entry(entry: VersionQualification) -> None:
         raise ValueError("model qualified without commands")
     if not isinstance(entry.date, str) or not _DATE_PATTERN.fullmatch(entry.date):
         raise ValueError("bad date")
+    try:
+        # The pattern allows month 13 and Feb 31; only a real calendar time is a date.
+        datetime.strptime(entry.date, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        raise ValueError("bad date") from None

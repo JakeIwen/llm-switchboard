@@ -121,6 +121,7 @@ class QualificationChannel:
         kind = read_bounded(self.folder / FAULT_FILE, 32)
         if kind in PROBE_FAULTS and kind not in self.faults:
             self.faults.add(kind)
+            self._event("injected", fault=kind.decode("ascii"))
             self.send({"jsonrpc": "2.0", "method": "notifications/claude/channel", "params": {
                 "content": PROBE_FAULTS[kind], "meta": {"request_id": "qualification-" + kind.decode("ascii")},
             }})
@@ -286,16 +287,27 @@ const fault = (e: {origin: {kind: string, server?: string}, text: string}, marke
 '''.replace("OBSERVER_KEY", OBSERVER_KEY_ENV)
 _OBSERVER = _PROBE_PREAMBLE + '''
 export const register: Register = on => {
+  let entered = 0
   on('session.start', async ($, e, next) => {
-    const session = await $.session.id()
+    // Hook entry is counted before any await and reported on its own, so a
+    // refire after /clear can't be hidden by a slow or failing command inventory.
+    const first = entered++ === 0
+    let announced = false, listed = !first, busy = false
     const notifier = $.clock.every(250, () => {
+      if (busy) return
+      busy = true
       void (async () => {
-        const list = await $.command.list()
-        const commands = list.map(c => c.name).filter(c => ['config', 'fast', 'fast-mode'].includes(c))
-        await note($, 'session-start', {session})
-        await note($, 'command-list', {commands})
+        if (!announced) {
+          await note($, 'session-start', {session: await $.session.id()})
+          announced = true
+        }
+        if (!listed) {
+          const list = await $.command.list()
+          await note($, 'command-list', {commands: list.map(c => c.name).filter(c => ['config', 'fast', 'fast-mode'].includes(c))})
+          listed = true
+        }
         notifier.cancel()
-      })().catch(() => undefined)
+      })().catch(() => undefined).finally(() => { busy = false })
     })
     return next(e)
   })
