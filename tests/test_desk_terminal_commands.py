@@ -209,7 +209,8 @@ class CommandProtocolTest(CommandCase):
         self.bearer = self.activate(stored)
         self.assertEqual(self.lookup(), {"state": "no record", "run_id": self.hub.epoch})
         self.assertNotEqual(old_run, self.hub.epoch)
-        self.assertEqual(self.operator()["command_unsettled"]["count"], 1)
+        self.assertEqual(self.operator()["command_unsettled"]["entries"],
+                         [{"session_id": A, "launch_id": A, "name": "clear"}])
         payload = {"op_id": OP, "outcome": "ran", "required": 1, "session_after": B, "transition": "observed",
                    "steps": [{"command": "clear", "args": "", "status": "finished"}]}
         kind, _ = self.report_socket(M.COMMAND_REPORT, parent_pid=PARENT, parent_start="99", result=payload)
@@ -305,7 +306,8 @@ class CommandSettlementTest(CommandCase):
                            {"command": "effort", "args": "low", "status": "did not run"}])
         self.assert_ack(ch)
         self.assertEqual(job.result(3)[1]["state"], "partial")
-        self.assertEqual(self.lookup(bearer=self.pair())["state"], "no record")
+        self.assertEqual(self.lookup(bearer=self.pair()),
+                         {"op_id": OP, "run_id": self.hub.epoch, "state": "unknown"})
         replacement = self.activate(self.bearer.split(".", 1)[0])
         self.assertEqual(self.post(LOOKUP, {"op_id": OP})[0], 412)
         self.assertEqual(self.lookup(bearer=replacement)["steps"][0]["text"], OUTPUT)
@@ -397,6 +399,7 @@ class CommandPolicyTest(CommandCase):
                 revoke = self.operator(OperatorOp.REVOKE)
                 self.assertFalse(revoke["settled"])
                 self.assertTrue(revoke["in_progress"])
+                self.assertIn("terminal command write", revoke["error"])
             finally:
                 release.set()
             self.assertEqual(ch.read()[0], M.COMMAND)

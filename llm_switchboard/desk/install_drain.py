@@ -3,7 +3,7 @@
 import time
 from pathlib import Path
 
-from .command_fence import FILE_NAME, CommandFence, CommandFenceError
+from .command_fence import FILE_NAME, CommandFence, CommandFenceError, FenceStatus
 from .enrollment import COMMANDS_KEY, DeskSettings
 from .operator import HubAbsent, HubUnavailable, OPERATOR_TIMEOUT_SECONDS, OperatorOp, operator_request
 from .run_lock import RunLockHeld, probe
@@ -61,9 +61,11 @@ def _drain_blocker(status: dict) -> str | None:
     fence = status.get("command_unsettled")
     if not isinstance(ops, list) or not isinstance(fence, dict):
         raise DrainRefused("desk status did not report the command ops and fence")
-    if fence.get("state") in ("missing", "unreadable"):
+    if fence.get("state") == FenceStatus.CHECKING:
+        return FenceStatus.CHECKING
+    if fence.get("state") in (FenceStatus.MISSING, FenceStatus.UNREADABLE):
         raise DrainRefused(f"desk status did not confirm a valid command fence: {fence['state']}")
-    if fence.get("state") != "valid":
+    if fence.get("state") != FenceStatus.VALID:
         raise DrainRefused("desk status did not confirm a valid command fence")
     count = fence.get("count")
     if type(count) is not int or count < 0:

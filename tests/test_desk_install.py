@@ -25,6 +25,8 @@ REPO = Path(__file__).resolve().parents[1]
 INSTALL = REPO / "install.sh"
 HUB = "llm-switchboard-desk.service"
 ADB = "llm-switchboard-desk-adb.service"
+QUALIFY_SERVICE = "llm-switchboard-desk-qualify.service"
+QUALIFY_TIMER = "llm-switchboard-desk-qualify.timer"
 
 FAKE_SYSTEMCTL = """#!/bin/bash
 echo "$*" >> "$FAKE_DIR/systemctl.log"
@@ -39,6 +41,9 @@ case "$verb" in
   enable) touch "$FAKE_DIR/enabled/$unit"; [[ " ${flags[*]} " == *" --now "* ]] && touch "$FAKE_DIR/active/$unit"; true ;;
   disable) rm -f "$FAKE_DIR/enabled/$unit"; [[ " ${flags[*]} " == *" --now "* ]] && rm -f "$FAKE_DIR/active/$unit"; true ;;
   restart) touch "$FAKE_DIR/active/$unit" ;;
+  stop) [ -f "$FAKE_DIR/keep-active/$unit" ] || rm -f "$FAKE_DIR/active/$unit" ;;
+  show) if [ -f "$FAKE_DIR/active/$unit" ]; then echo activating; else echo inactive; fi ;;
+  list-units) if [ -f "$FAKE_DIR/scopes" ]; then cat "$FAKE_DIR/scopes"; fi ;;
   *) true ;;
 esac
 """
@@ -111,8 +116,8 @@ class DeskInstallTest(unittest.TestCase):
                        '  exec "$(dirname "$0")/llm-switchboard.real" "$@"\nfi\n')
         cli.chmod(0o755)
 
-    def desk_units(self):
-        return subprocess.run([str(self.repo / "scripts" / "desk-units.sh"), str(self.repo), str(self.local_env)],
+    def desk_units(self, *args):
+        return subprocess.run([str(self.repo / "scripts" / "desk-units.sh"), str(self.repo), str(self.local_env), *args],
                               env=self.env, capture_output=True, text=True, timeout=60, check=False)
 
     def calls(self):
@@ -201,6 +206,66 @@ class DeskInstallTest(unittest.TestCase):
         self.assertIn(f"--user enable --now {ADB}", calls)
         self.assertIn("Tablet link: enabled and started", result.stdout)
         self.assertTrue((self.home / ".config/systemd/user/llm-switchboard.service").is_file())
+
+    def test_concurrent_install_refuses_before_drain_or_sync(self):
+        self.config.tls_key.unlink()
+        self.add_fake_tool("uv", '#!/bin/bash\ntouch "$FAKE_DIR/sync-entered"\n'
+                           'while [ ! -e "$FAKE_DIR/sync-release" ]; do sleep 0.02; done\n')
+        with subprocess.Popen([str(self.repo / "install.sh")], env=self.env, cwd=self.repo,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
+            try:
+                wait_until((self.fake / "sync-entered").exists)
+                self.assertIsNone(first.poll())
+                second = self.install()
+                self.assertNotEqual(second.returncode, 0)
+                self.assertIn("could not take the install lock", second.stderr)
+                self.assertNotIn("install-drain", second.stdout)
+                self.assertEqual(self.calls(), [])
+            finally:
+                (self.fake / "sync-release").touch()
+            stdout, stderr = first.communicate(timeout=10)
+            self.assertEqual(first.returncode, 0, stdout + stderr)
+
+    def test_downgrade_stops_and_removes_only_qualification_units_with_tls(self):
+        result = self.desk_units()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        unit_dir = self.home / ".config/systemd/user"
+        (self.fake / "active" / QUALIFY_SERVICE).touch()
+        self.clear_calls()
+        result = self.desk_units("--remove-qualification")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [f"--user disable --now {QUALIFY_TIMER}",
+                                        f"--user stop {QUALIFY_SERVICE}",
+                                        f"--user show --property=ActiveState --value {QUALIFY_TIMER}",
+                                        f"--user show --property=ActiveState --value {QUALIFY_SERVICE}",
+                                        "--user list-units --type=scope --all --plain --no-legend --no-pager "
+                                        "llm-switchboard-qualify-*.scope", "--user daemon-reload"])
+        for unit in (QUALIFY_SERVICE, QUALIFY_TIMER):
+            self.assertFalse((unit_dir / unit).exists())
+            self.assertFalse((self.fake / "active" / unit).exists())
+        self.assertTrue((self.fake / "active" / HUB).exists())
+
+    def test_downgrade_leaves_units_if_qualifier_cannot_be_confirmed_stopped(self):
+        self.assertEqual(self.desk_units().returncode, 0)
+        (self.fake / "keep-active").mkdir()
+        (self.fake / "keep-active" / QUALIFY_SERVICE).touch()
+        (self.fake / "active" / QUALIFY_SERVICE).touch()
+        self.clear_calls()
+        result = self.desk_units("--remove-qualification")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not confirmed inactive", result.stderr)
+        self.assertNotIn("--user daemon-reload", self.calls())
+        unit_dir = self.home / ".config/systemd/user"
+        for unit in (QUALIFY_SERVICE, QUALIFY_TIMER):
+            self.assertTrue((unit_dir / unit).exists())
+
+    def test_downgrade_refuses_when_a_transient_qualification_scope_remains(self):
+        self.assertEqual(self.desk_units().returncode, 0)
+        (self.fake / "scopes").write_text("llm-switchboard-qualify-x0123456.scope loaded active running\n")
+        result = self.desk_units("--remove-qualification")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("scope teardown is not confirmed", result.stderr)
+        self.assertTrue((self.home / ".config/systemd/user" / QUALIFY_SERVICE).exists())
 
     def test_fresh_without_tls_installs_picker_and_does_not_check_commands(self):
         self.config.tls_key.unlink()

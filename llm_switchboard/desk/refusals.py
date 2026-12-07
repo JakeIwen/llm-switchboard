@@ -188,7 +188,7 @@ class Refusal(StrEnum):
     # -- the operator socket -------------------------------------------------
     UNKNOWN_OP = "unknown op"
     BAD_TOKEN_ID = "bad token_id"
-    REVOKE_IN_PROGRESS = "revoked for new requests; an acknowledgement is still in progress"
+    REVOKE_IN_PROGRESS = "revoked for new requests; a startup acknowledgement or terminal command write is still in progress"
     REVOKE_NOT_STORED = ("revoked for this run; the token file could not be written, so a revoked token may "
                          "return at the next hub restart")
     BAD_ENABLED = "enabled must be true or false"

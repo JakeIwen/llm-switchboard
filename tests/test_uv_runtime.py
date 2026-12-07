@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -49,7 +50,9 @@ class UvRuntimeTest(unittest.TestCase):
 
     def test_install_frozen_sync_uses_system_python_and_stops_on_failure(self):
         shutil.copy2(REPO / "install.sh", self.repo / "install.sh")
-        self.executable(self.tools / "python3", '[ "$*" = "-B -m llm_switchboard desk install-drain" ]')
+        self.executable(self.tools / "python3", 'if [ "$1" = "-I" ]; then '
+                        f'exec "{sys.executable}" "$@"; fi; '
+                        '[ "$*" = "-B -m llm_switchboard desk install-drain" ]')
         self.executable(self.tools / "uv", 'printf "%s|%s|%s|%s\\n" "$PWD" "$UV_PYTHON_PREFERENCE" "$UV_PYTHON_DOWNLOADS" "$*"; exit 17')
         result = subprocess.run(["/bin/bash", str(self.repo / "install.sh")], env=self.env,
                                 capture_output=True, text=True)

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import threading
 import time
 
-from .command_fence import FenceEntry, FenceView
+from .command_fence import FenceEntry, FenceStatus, FenceView
 from .command_protocol import CommandChannelState, CommandOpState, CommandReason, ModelSwitch, is_command_id
 from .command_rule import CommandName, ParsedCommand
 from .model import DeskError, HOST, Registration, TICKET_TTL_SECONDS, valid_channel_identity
@@ -21,6 +21,9 @@ DELIVERY_SECONDS = 10
 RESULT_SECONDS = 60
 COMPACT_SECONDS = 15 * 60
 MAX_COMMAND_RECORDS = 512
+# Light id-only evidence lives for the run, independently of result storage.
+# At the cap refuse new admissions rather than forgetting a possible execution.
+MAX_SEEN_COMMAND_IDS = 65_536
 _RATE_WINDOW = 60
 _RATE_LIMIT = 20
 _REPLY_POLL_SECONDS = 0.1
@@ -68,11 +71,16 @@ class CommandOps:
         self.run_id = self.epoch
         self._commands_enabled = False
         self._commands: dict[str, CommandOp] = {}
+        self._seen_command_ids: set[str] = set()
         self._command_tombstones: dict[str, float] = {}
         self._command_attempts: dict[str, tuple[str, deque]] = {}
         self._command_writers: set[CommandOp] = set()
         self._command_activation_waits: dict[str, int] = {}
         self._command_fence = fence
+
+    def commands_enabled(self) -> bool:
+        with self._mutex:
+            return self._commands_enabled
 
     def set_commands_enabled(self, enabled: bool) -> None:
         with self._mutex:
@@ -195,8 +203,10 @@ class CommandOps:
         self._prune_commands(self._elapsed())
         if op_id in self._command_tombstones:
             raise DeskError(409, CommandReason.ALREADY_LOOKED_UP)
-        if op_id in self._commands:
+        if op_id in self._seen_command_ids:
             raise DeskError(409, "command already seen")
+        if len(self._seen_command_ids) >= MAX_SEEN_COMMAND_IDS:
+            raise DeskError(503, CommandReason.BUSY_RETRY)
         self._command_room()
 
     def _command_room(self) -> None:
@@ -206,11 +216,16 @@ class CommandOps:
     def _command_destination(self, record) -> Registration:
         if record.host != HOST:
             raise DeskError(409, "terminal commands are only available for Pi sessions")
-        self._check_routing(record.session_id, sending=True)
+        self._check_command_routing(record.session_id)
         registration = self._routable(record.session_id)
         if registration.generation != record.generation or registration.host != record.host:
             raise DeskError(409, Refusal.TARGET_CHANGED_NOT_SENT)
         return registration
+
+    def _check_command_routing(self, session_id) -> None:
+        if not self._owners_known:
+            raise DeskError(503, Refusal.ENROLLMENT_FILES_UNREADABLE)
+        self._check_routing(session_id, sending=True)
 
     @staticmethod
     def _command_qualification(registration, command, qualifications) -> ModelSwitch:
@@ -258,6 +273,7 @@ class CommandOps:
                            bearer.partition(".")[2], now, deadline if command.name is CommandName.STATUS
                            else min(deadline, now + COMMAND_PENDING_SECONDS))
             self._commands[op_id] = op
+            self._seen_command_ids.add(op_id)
             self._bump()
             return op
 
@@ -269,7 +285,7 @@ class CommandOps:
                 or not self._activation_current(op.token_hash, op.activation)):
             raise DeskError(409, Refusal.TARGET_CHANGED_NOT_SENT)
         reg = op.registration
-        self._check_routing(reg.session_id, sending=True)
+        self._check_command_routing(reg.session_id)
         if self._routable(reg.session_id) is not reg:
             raise DeskError(409, Refusal.TARGET_CHANGED_NOT_SENT)
         switch = self._check_command_policy(reg, op.command, qualifications, own=op)
@@ -403,7 +419,11 @@ class CommandOps:
             self._prune_commands(now)
             op = self._commands.get(op_id)
             if op is None or token_hash != op.token_hash:
-                if lookup and op is None and op_id not in self._command_tombstones:
+                if op_id in self._seen_command_ids:
+                    # A foreign token (or an expired result) gets no details,
+                    # but absence of a visible result cannot prove non-admission.
+                    return {"op_id": op_id, "run_id": self.run_id, "state": CommandOpState.UNKNOWN}
+                if lookup and op_id not in self._command_tombstones:
                     self._command_room()
                     self._command_tombstones[op_id] = now + TICKET_TTL_SECONDS
                 return {"state": "no record", "run_id": self.run_id}
@@ -451,6 +471,9 @@ class CommandOps:
                                  "name": op.command.name, "state": op.state, "writing": op in self._command_writers}
                                 for op in self._commands.values()
                                 if not op.state.final or op in self._command_writers],
-                "command_unsettled": {"state": "unreadable" if fence is None else
-                                      "valid" if fence.exists else "missing",
-                                      "count": None if fence is None else len(fence.entries)}}
+                "command_unsettled": {"state": FenceStatus.UNREADABLE if fence is None else
+                                      FenceStatus.VALID if fence.exists else FenceStatus.MISSING,
+                                      "count": None if fence is None else len(fence.entries),
+                                      "entries": [] if fence is None else [
+                                          {"session_id": e.expected_session, "launch_id": e.launch_id, "name": e.name}
+                                          for e in fence.entries]}}

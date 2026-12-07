@@ -13,7 +13,7 @@ from ..name_check import FREE, TAKEN
 from ..session_id import is_session_id
 from ..tmux import Tmux
 from .child_process import run_bounded
-from .command_fence import FILE_NAME, CommandFence, CommandFenceWriteError
+from .command_fence import FILE_NAME, CommandFence, CommandFenceWriteError, FenceStatus
 from .command_ops import COMMAND_REQUEST_SECONDS, CommandRequestDeadline, registration_parent
 from .command_protocol import (CommandOpState, CommandReason, CommandStepStatus, CommandTransition,
                                is_command_id, validate_command_result)
@@ -60,6 +60,11 @@ class HubCommand:
         self._command_timers: dict[int, threading.Timer] = {}
         self._command_switch_uncertain = False
         self._refresh_command_fence()
+
+    def _initialize_command_fence(self):
+        with self._command_ledger_lock:
+            self.command_fence.initialize()
+            self.state.set_command_fence(self._read_command_fence())
 
     def _read_command_fence(self):
         try:
@@ -436,7 +441,9 @@ class HubCommand:
         return status_rows(content, int(width))
 
     def _arm_command_state_timeout(self, conn_id):
-        with self._command_timers_lock:
+        # Unenrollment can drop a channel while holding the state mutex.
+        # Hold it first so cancellation cannot race the installation either.
+        with self.state._mutex, self._command_timers_lock:
             reg = self.state.command_registration(conn_id)
             if reg is None or reg.command_state_deadline is None or self._stopping.is_set():
                 return
@@ -465,21 +472,31 @@ class HubCommand:
             return True
         return False
 
-    def _refresh_fence_for_status(self) -> None:
+    def _command_operator_status(self) -> dict:
         if not self._command_ledger_lock.acquire(blocking=False):
-            # A writer already inside the ledger keeps its op claim or its
-            # old entry visible. Status must not queue behind its disk sync.
-            return
+            # Even another reader may discover that the old view is invalid.
+            # A skipped check must not be used as evidence of an empty ledger.
+            status = self.state.status()
+            status["command_unsettled"] = {"state": FenceStatus.CHECKING, "count": None}
+            return status
         try:
             self.state.set_command_fence(self._read_command_fence())
+            return self.state.status()
         finally:
             self._command_ledger_lock.release()
 
     def _op_commands(self, message: dict) -> dict:
-        enabled = message.get("enabled")
-        if not isinstance(enabled, bool):
+        guarded_enable = "enable_if_off_epoch" in message
+        enabled = True if guarded_enable else message.get("enabled")
+        if not isinstance(enabled, bool) or guarded_enable and "enabled" in message:
             raise DeskError(400, Refusal.BAD_ENABLED)
         with self._policy_files(), self._policy_lock:
+            if guarded_enable:
+                if message["enable_if_off_epoch"] != self.epoch:
+                    raise DeskError(409, "the installed desk hub changed during qualification")
+                if (self._command_switch_uncertain or self.settings.commands_enabled()
+                        or self.state.commands_enabled()):
+                    raise DeskError(409, "the installed desk hub is not confirmed off")
             if not enabled:
                 self.state.set_commands_enabled(False)
             try:

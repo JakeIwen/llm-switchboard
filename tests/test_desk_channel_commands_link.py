@@ -162,6 +162,12 @@ class CommandSocketTest(unittest.TestCase):
         self.assertEqual(self.expect(conn, M.COMMAND_STATE)['state'], 'ready')
         result = self.expect(conn, M.COMMAND_RESULT)
         self.assertNotIn(b'synthetic-result', self.output.getvalue())
+        # The hub still responds to pings but withheld the result ACK, as it
+        # does when durable fence removal fails. Storage recovery needs no
+        # new MCP call or link failure; the same payload goes out again.
+        conn.send(M.PING)
+        self.expect(conn, M.PONG)
+        self.assertEqual(self.expect(conn, M.COMMAND_RESULT), result)
         conn.close()
         second, _ = self.accept()
         self.assertEqual(self.welcome(second)['state'], 'ready')

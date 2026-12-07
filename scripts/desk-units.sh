@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs and reconciles the voice desk's user units; install.sh calls it
-# after the picker unit. Usage: desk-units.sh <repo> <local.env path> [--install-commands].
+# after the picker unit. Usage: desk-units.sh <repo> <local.env path> [--install-commands|--remove-qualification].
 # Reconciling matters because `enable --now` leaves an active unit running on
 # its old process: a rotated TLS leaf, a changed unit file or a new adb serial
 # only takes effect after a restart. Every action is printed.
@@ -41,6 +41,36 @@ hub=llm-switchboard-desk.service
 adb=llm-switchboard-desk-adb.service
 qualify_service=llm-switchboard-desk-qualify.service
 qualify_timer=llm-switchboard-desk-qualify.timer
+
+remove_qualification() {
+  local unit active scopes
+  # Stop the timer first so no new qualifier can start, then wait for the
+  # oneshot's stop job (which tears down its cgroup) before removing files.
+  systemctl --user disable --now "$qualify_timer" || return 1
+  systemctl --user stop "$qualify_service" || return 1
+  for unit in "$qualify_timer" "$qualify_service"; do
+    if ! active=$(systemctl --user show --property=ActiveState --value "$unit") || [ "$active" != inactive ]; then
+      echo "desk-units: $unit is not confirmed inactive; leaving the qualification units in place" >&2
+      return 1
+    fi
+  done
+  # The controller creates transient scopes outside its service cgroup.
+  # A service stop alone does not prove its probe stopped with it.
+  if ! scopes=$(systemctl --user list-units --type=scope --all --plain --no-legend --no-pager 'llm-switchboard-qualify-*.scope') ||
+     [ -n "$scopes" ]; then
+    echo "desk-units: qualification scope teardown is not confirmed; leaving the qualification units in place" >&2
+    return 1
+  fi
+  rm -f "$unit_dir/$qualify_timer" "$unit_dir/$qualify_service" || return 1
+  systemctl --user daemon-reload || return 1
+  echo "Desk qualification timer and service: stopped and removed."
+}
+
+if [ "${3:-}" = --remove-qualification ]; then
+  remove_qualification
+  exit 0
+fi
+
 if ! render_unit "$hub"; then
   echo "desk-units: could not install $hub; nothing reloaded or restarted" >&2
   exit 1
@@ -90,16 +120,9 @@ if [ "$desk_tls" = 1 ]; then
     ensure_running "$qualify_timer" "Desk qualification timer: restarted." "Desk qualification timer: enabled and started."
   fi
 else
-  if unit_enabled "$qualify_timer" || unit_active "$qualify_timer"; then
-    systemctl --user disable --now "$qualify_timer"
-  fi
-  if [ -f "$unit_dir/$qualify_service" ] || unit_active "$qualify_service"; then
-    systemctl --user stop "$qualify_service"
-  fi
-  if [ -f "$unit_dir/$qualify_timer" ] || [ -f "$unit_dir/$qualify_service" ]; then
-    rm -f "$unit_dir/$qualify_timer" "$unit_dir/$qualify_service"
-    systemctl --user daemon-reload
-    echo "Desk qualification units: removed (the desk TLS leaf or key is missing)."
+  if [ -f "$unit_dir/$qualify_timer" ] || [ -f "$unit_dir/$qualify_service" ] ||
+     unit_enabled "$qualify_timer" || unit_active "$qualify_timer" || unit_active "$qualify_service"; then
+    remove_qualification
   fi
   if unit_active "$hub" || unit_enabled "$hub"; then
     systemctl --user disable --now "$hub"
