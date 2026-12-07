@@ -1430,10 +1430,14 @@ While the stop-only listener is listening to a reply, Start and Dictate stay
 refused with the speaking blocker. Once abort is requested they report "the
 mic is still closing", and a conversation waits before opening dictation. If release
 has not arrived `LIMITS.STOP_RELEASE_MS` (2,000 ms) after abort, the listener
-is suspended and switched off, a running conversation ends, and Start and
-Dictate stay refused with "The mic did not close. Reload the page." until that
-recognizer's `end`. A late release starts nothing and reports "The mic has
-closed. Listening for 'stop it' stays off. Turn it on again in Settings."
+is switched off, a running conversation ends, and Start and Dictate stay
+refused with "The mic did not close. Reload the page." until that recognizer's
+`end`. A late release does not restart the conversation or its listener;
+queued Drive playback can resume if it meets the usual checks. If the timeout
+was the only fault, the page reports "The mic has closed. Listening for
+'stop it' stays off. Turn it on again in Settings." If a separate fault
+suspended the listener for the page load, its warning returns and the
+Settings switch cannot lift that suspension without a reload.
 
 The listener suspends for the page load if an attached reply with a listener
 session errors unexpectedly while listening or within `LIMITS.STOP_BLAME_MS`
@@ -1448,8 +1452,9 @@ detect speech muted without a terminal event.
 Settings offers **Listen for 'stop it' while a reply is read**, on by default,
 stored as `desk.stopit` in `localStorage`. Off immediately invalidates the
 listener; the Stop controls remain. With storage unavailable the choice is
-memory-only. On a release timeout it still fails closed for that page, but a
-reload defaults to on; the warning adds "Turn off 'Listen for stop it' in Settings after reloading."
+memory-only. A release timeout still blocks drafting until the recognizer
+releases, but a reload defaults to on; the timeout warning adds "Turn off
+'Listen for stop it' in Settings after reloading."
 Chrome can send cabin sound, including the reply audio, to Google's speech
 service without a tap while a reply is read. The page cannot control what the
 service retains.

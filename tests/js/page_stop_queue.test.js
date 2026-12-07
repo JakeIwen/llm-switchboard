@@ -111,6 +111,24 @@ test("the auto pass rechecks visibility and each pass waits for the outgoing lis
   assert.equal(h.utt().text, "label s1: B.");
 });
 
+test("a late stop mic release wakes queued Drive playback without restarting the listener", async () => {
+  const h = await paired(undefined, DRIVE), a = reply("a", "A."), b = reply("b", "B.");
+  await after(h, [a, b]);
+  await h.advance(0);
+  assert.equal(h.utt().text, "label s1: A.");
+  h.utt().fire("start");
+  const rec = h.rec();
+  h.utt().fire("end");
+  await h.advance(L.LIMITS.STOP_RELEASE_MS);
+  assert.equal(h.said.length, 1);
+  assert.match(h.$("stop-listener-warning").textContent, /The mic did not close/);
+  rec.end();
+  await h.advance(0);
+  assert.equal(h.utt().text, "label s1: B.");
+  h.utt().fire("start");
+  assert.equal(h.recs.length, 1);
+});
+
 for (const mode of ["throw", "event"]) {
   test(`not-allowed ${mode}: pause before unclaiming the head, then retry it on Allow reading`, async () => {
     const h = await paired(undefined, DRIVE), a = reply("a", "A."), b = reply("b", "B.");

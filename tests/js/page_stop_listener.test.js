@@ -162,6 +162,38 @@ test("a release timeout still fails closed if saving the switch throws", async (
   assert.equal(h.$("stop-listener-warning").hidden, true);
 });
 
+for (const [cause, warning] of [["permission denial", /permission was denied/],
+  ["suspect early end", /speech was cut short/], ["speech watchdog", /speech stalled/]]) {
+  test(`${cause} still suspends the stop listener after a release timeout and late end`, async () => {
+    const h = await paired(), r = reply("r", cause === "permission denial" ? "A reply." : "Words ".repeat(12));
+    await after(h, [r]);
+    const u = h.utt();
+    u.fire("start");
+    const rec = h.rec();
+    if (cause === "permission denial") { rec.error("not-allowed"); u.fire("end"); }
+    else if (cause === "suspect early end") u.fire("end");
+    else await h.advance(L.estimateMs(u.text) * L.SPEECH_DEADLINE_FACTOR);
+    const line = h.$("stop-listener-warning");
+    assert.match(line.textContent, warning);
+    await h.advance(LIMITS.STOP_RELEASE_MS);
+    assert.match(line.textContent, /The mic did not close/);
+    assert.equal(h.$("dictate").disabled, true);
+    rec.end();
+    const box = h.$("stop-listener-enabled");
+    box.checked = true;
+    box.dispatch("change");
+    playFor(h, "r").click();
+    h.utt().fire("start");
+    assert.equal(h.recs.length, 1, "turning on the switch cannot lift a page-load suspension");
+    assert.match(line.textContent, warning);
+    assert.doesNotMatch(line.textContent, /mic did not close|Turn it on again in Settings/);
+    const reloaded = await paired(undefined, { stored: h.store });
+    await after(reloaded, [r]);
+    reloaded.utt().fire("start");
+    assert.equal(reloaded.recs.length, 1);
+  });
+}
+
 test("Dictate prevents Desk auto and Play; already playing audio prevents Dictate", async () => {
   const h = await paired();
   h.$("dictate").click();

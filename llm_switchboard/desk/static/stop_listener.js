@@ -12,7 +12,7 @@
 
   function create(win, env, opts) {
     var attachment = null, session = null, restart = null, held = null;
-    var suspended = false, enabled = true, warning = "";
+    var enabled = true, pageLoadWarning = "", releaseWarning = "";
     try { enabled = win.localStorage.getItem(KEY) !== "off"; } catch (e) { /* Memory only. */ }
 
     function save() {
@@ -25,10 +25,10 @@
     }
     function timeout(rec) {
       if (held !== rec || rec.timedOut) return;
-      rec.timedOut = suspended = true;
+      rec.timedOut = true;
       enabled = false;
-      warning = L.BLOCKER.MIC_HUNG;
-      if (!save()) warning += " Turn off 'Listen for stop it' in Settings after reloading.";
+      releaseWarning = L.BLOCKER.MIC_HUNG;
+      if (!save()) releaseWarning += " Turn off 'Listen for stop it' in Settings after reloading.";
       invalidate();
       opts.changed(true);
     }
@@ -46,8 +46,9 @@
       rec.timer = env.setTimeout(function () { timeout(rec); }, LIMITS.STOP_RELEASE_MS);
       try { rec.browser.abort(); } catch (e) { /* Only its end is release. */ }
     }
+    function warning() { return releaseWarning || pageLoadWarning; }
     function qualifies(a) {
-      return !!a && attachment === a && a.startedAt !== null && !a.gaveUp && enabled && !suspended && opts.allowed();
+      return !!a && attachment === a && a.startedAt !== null && !a.gaveUp && enabled && !pageLoadWarning && opts.allowed();
     }
     function released(rec) {
       if (held !== rec) return;
@@ -55,7 +56,7 @@
       var natural = session === rec && qualifies(attachment);
       held = session = null;
       if (rec.timer !== null) env.clearTimeout(rec.timer);
-      if (rec.timedOut) { warning = CLOSED; suspended = false; }
+      if (rec.timedOut) releaseWarning = pageLoadWarning ? "" : CLOSED;
       else if (natural) schedule(attachment, rec.startedAt);
       else if (rec.due !== null) start(attachment);
       opts.changed(false);
@@ -85,10 +86,7 @@
       if (session !== rec) return;
       rec.errored = true;
       var denied = code === L.SPEECH_ERROR.NOT_ALLOWED;
-      if (denied) {
-        suspended = true;
-        warning = PERMISSION;
-      }
+      if (denied) pageLoadWarning = PERMISSION;
       if (denied || code === "service-not-allowed" || code === "audio-capture") {
         // A recognizer error revokes its results, not the reply's acoustic evidence.
         attachment.gaveUp = true;
@@ -136,13 +134,13 @@
       if (!a || a.u !== u) return false;
       var reason = R.suspension({ type: type, hadSession: a.sessionAt !== null, startedAt: a.startedAt,
         sessionAt: a.sessionAt, estimate: L.estimateMs(u.text), now: env.now(), open: !!session });
-      if (reason) { suspended = true; warning = reason === R.SUSPEND.STALL ? STALL : CUT; }
+      if (reason) pageLoadWarning = reason === R.SUSPEND.STALL ? STALL : CUT;
       invalidate();
       return !!reason;
     }
     function setEnabled(value) {
       enabled = value && !(held && held.timedOut);
-      if (enabled && warning === CLOSED) warning = "";
+      if (enabled && releaseWarning === CLOSED) releaseWarning = "";
       save();
       if (!enabled) invalidate();
       opts.changed(false);
@@ -157,14 +155,15 @@
       box.addEventListener("change", function () { setEnabled(box.checked); });
       return function render() {
         box.checked = enabled;
+        var line = warning();
         ["stop-listener-warning", "conv-stop-listener-warning"].forEach(function (id) {
-          $(id).textContent = warning;
-          $(id).hidden = !warning;
+          $(id).textContent = line;
+          $(id).hidden = !line;
         });
       };
     }
     return { wire: wire, attach: attach, terminal: terminal, invalidate: invalidate, blocker: blocker, setEnabled: setEnabled,
-      draftingReleased: function () { start(attachment); }, enabled: function () { return enabled; }, warning: function () { return warning; },
+      draftingReleased: function () { start(attachment); }, enabled: function () { return enabled; }, warning: warning,
       releaseDue: function () { return held ? held.due : null; },
       listening: function (u) { return !!session && !session.errored && attachment.u === u; } };
   }
