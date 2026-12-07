@@ -1418,8 +1418,13 @@ page-owned cancel.
 The listener invalidates its attachment and aborts on the utterance's first
 terminal event, a page-owned cancel, hide, page exit, purge, retirement or
 turning the setting off. Switching views does not stop the same page playback.
-An abort is not release: only that recognizer's own `end` releases the mic.
-Until then no new stop listener starts, Start and Dictate report "the mic is
+From a successful start until its own `end`, each conversation, Dictate or
+stop-only recognizer owns the mic for stop-listener admission. Aborting
+revokes results immediately, but is not release. The stop-only listener
+rechecks the current reply on release; if a drafting recognizer never
+releases, the reply can still play and be stopped by tap, with no timeout.
+Drafting recognizers do not wait for other drafting recognizers to release.
+While a stop-only recognizer is unreleased, Start and Dictate report "the mic is
 still closing", and a conversation waits before opening dictation. If release
 has not arrived `LIMITS.STOP_RELEASE_MS` (2,000 ms) after abort, the listener
 is suspended and switched off, a running conversation ends, and Start and

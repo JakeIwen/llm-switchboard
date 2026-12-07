@@ -145,7 +145,7 @@
     var cutsAtStart = 0;     // sound.cuts() at the Start tap: more means this conversation cut one off
     var interim = "";
     var mic = R.create({ env: env, nextId: nextId, dispatch: dispatch,
-      phase: function () { return c.phase; }, quietAt: function () { return sound.quietAt(); } });
+      released: deps.draftingReleased || function () {}, phase: function () { return c.phase; }, quietAt: function () { return sound.quietAt(); } });
 
     function nextId() { return ++seq; }
 
@@ -760,7 +760,7 @@
     return {
       start: start, canStart: canStart, blocker: blocker, snapshot: snapshot, track: track, view: view, holds: holds,
       reserveSound: sound.reserve, soundClear: soundClear, stopPageSpeech: stopPageSpeech, hubStatus: hubStatus, bodyLost: bodyLost,
-      stopReply: stopReply, micOpen: mic.open,
+      stopReply: stopReply, micOwned: mic.owned,
       listenerChanged: function (expired) {
         if (active() && (expired || c.guardFor)) dispatch({ type: EV.STOP_RELEASE, expired: expired });
         else notify();

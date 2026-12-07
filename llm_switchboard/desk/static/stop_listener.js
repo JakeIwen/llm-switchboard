@@ -158,7 +158,7 @@
       };
     }
     return { wire: wire, attach: attach, terminal: terminal, invalidate: invalidate, blocker: blocker, setEnabled: setEnabled,
-      enabled: function () { return enabled; }, warning: function () { return warning; },
+      draftingReleased: function () { start(attachment); }, enabled: function () { return enabled; }, warning: function () { return warning; },
       releaseDue: function () { return held ? held.due : null; },
       listening: function (u) { return !!session && !session.errored && attachment.u === u; } };
   }

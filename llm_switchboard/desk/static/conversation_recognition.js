@@ -12,9 +12,26 @@
   // o: {env, nextId(), dispatch(ev), phase(), quietAt()}: the controller's
   // browser objects, its one id counter, its event queue, the reducer's
   // phase and when this page's sound last went quiet.
+  // Only the stop-only listener waits for drafting recognizers whose
+  // results were revoked. Keep a count rather than retaining those objects.
+  function micOwnership() {
+    var owned = 0;
+    return { held: function () { return owned > 0; }, acquire: function () {
+      var released = false;
+      owned++;
+      return function () {
+        if (released) return false;
+        released = true;
+        owned--;
+        return true;
+      };
+    } };
+  }
+
   function create(o) {
     var env = o.env;
-    var rec = null;              // {id, r}
+    var rec = null;              // {id, r}: revocable result ownership
+    var ownership = micOwnership();
     var lastFinalAt = -Infinity; // when the conversation's mic last gave a final result
 
     function start() {
@@ -48,14 +65,19 @@
         }
       };
       r.onerror = function (e) { if (mine()) o.dispatch({ type: EV.REC_ERROR, error: e && e.error }); };
+      var release = ownership.acquire();
       r.onend = function () {
-        if (!mine()) return;
-        rec = null;
-        o.dispatch({ type: EV.REC_END });
+        if (!release()) return;
+        if (mine()) {
+          rec = null;
+          o.dispatch({ type: EV.REC_END });
+        }
+        o.released();
       };
       try {
         r.start();
       } catch (e) {
+        release();
         if (!mine()) return;
         rec = null;
         o.dispatch({ type: EV.REC_START_FAILED });
@@ -71,12 +93,12 @@
 
     return {
       start: start, stop: stop,
-      open: function () { return !!rec; },
+      open: function () { return !!rec; }, owned: ownership.held,
       lastFinalAt: function () { return lastFinalAt; }
     };
   }
 
-  var api = { create: create };
+  var api = { create: create, micOwnership: micOwnership };
   root.DeskConversationRecognition = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

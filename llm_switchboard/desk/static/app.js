@@ -690,13 +690,13 @@
   function wire() {
     var env = window.DeskConversation.browserEnv(window);
     listener = window.DeskStopListener.create(window, env, { changed: function (expired) { conv.listenerChanged(expired); },
-      allowed: function () { return pairing.active() && !retirement.retired() && !conv.micOpen() && !audio.dictating() && drive.foreground(); } });
+      allowed: function () { return pairing.active() && !retirement.retired() && !conv.micOwned() && !audio.micOwned() && drive.foreground(); } });
     renderListener = listener.wire($);
     conv = window.DeskConversation.create({ api: api, env: env, listener: listener, deps: {
       selectedId: selectedSessionId, selection: function () { return selected; },
       visible: function () { return document.visibilityState === "visible"; },
       voiceAvailable: function () { return audio.voiceAvailable(); }, onChange: renderForController,
-      playbackCancelled: function () { audio.cancelled(); }, replySubmitted: function (id, host) { audio.submitted(id, host); }, lateSound: function () { return audio.lateSound(); } } });
+      playbackCancelled: function () { audio.cancelled(); }, replySubmitted: function (id, host) { audio.submitted(id, host); }, lateSound: function () { return audio.lateSound(); }, draftingReleased: listener.draftingReleased } });
     audio = window.DeskPageAudio.create({ win: window, $: $, conv: conv, el: el, note: setNote, changed: renderForController, listener: listener,
       stopped: function () { drive.playbackStopped(); }, manualStarted: function () { drive.allowReading(); }, allowed: function () { return pairing.active() && !retirement.retired() && drive.foreground(); }, epoch: function () { return pairing.session(); } });
     linkView = window.DeskLinkView.create(document);

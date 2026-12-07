@@ -238,3 +238,32 @@ test("an unreleased listener ignores results and errors after a 401 purges its p
   assert.equal(h.all(PATH.TICKET).length, 0);
   assert.equal(h.all(PATH.SEND).length, 0);
 });
+
+for (const release of [true, false]) {
+  test(`page playback ${release ? "waits for Dictate's end" : "keeps its tap when Dictate never releases"}`, async () => {
+    const h = await paired();
+    h.$("dictate").click();
+    const dictate = h.rec();
+    h.$("dictate").click();
+    await after(h, [reply("r", "Words ".repeat(30))]);
+    h.utt().fire("start");
+    assert.equal(h.recs.length, 1);
+    assert.equal(h.synth.speaking, true);
+    assert.equal(dictate.aborts, 1);
+    if (release) {
+      dictate.end();
+      assert.equal(h.recs.length, 2);
+      assert.equal(h.synth.speaking, true);
+    } else {
+      await h.advance(LIMITS.STOP_RELEASE_MS + 1);
+      assert.equal(h.recs.length, 1);
+      assert.equal(h.synth.speaking, true);
+      assert.equal(h.$("stop-listener-warning").hidden, true);
+      stop(h).click();
+      assert.equal(stop(h), null);
+      await settle();
+      assert.equal(h.synth.speaking, false);
+      assert.equal(h.$("stop-listener-warning").hidden, true);
+    }
+  });
+}

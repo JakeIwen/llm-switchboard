@@ -5,10 +5,11 @@ const { paired, snap, voiceRq, converse, voiceSend, settle, ended, L, PATH, POLL
 const { EV, PHASE, LIMITS, REASON } = L;
 const stop = (h) => h.$("conv-stop-control").firstChild;
 
-async function replying(text = "Results are ready.", opts) {
+async function replying(text = "Results are ready.", opts, release = true) {
   const h = await paired(undefined, opts);
   await converse(h);
   await voiceSend(h, "run the tests");
+  if (release) h.rec().end();
   await h.answer(PATH.SEND, 200, { request_id: "reply", state: "handed_off" });
   assert.equal(h.utt().text, "Sent.");
   h.utt().fire("start");
@@ -351,3 +352,28 @@ for (const code of ["audio-capture", "service-not-allowed"]) {
     });
   }
 }
+
+test("the reply listener waits for the sending recognizer's end", async () => {
+  const h = await replying(undefined, undefined, false);
+  const mic = h.rec();
+  h.utt().fire("start");
+  assert.equal(mic.aborts, 1);
+  assert.equal(h.recs.length, 1);
+  assert.match(h.state(), /Tap Stop to interrupt/);
+  mic.end();
+  assert.equal(h.recs.length, 2);
+  assert.match(h.state(), /Say 'stop it'/);
+});
+
+test("a conversation starts dictating even when an earlier Dictate never ends", async () => {
+  const h = await paired();
+  h.$("dictate").click();
+  const dictate = h.rec();
+  h.$("dictate").click();
+  await converse(h);
+  assert.equal(dictate.aborts, 1);
+  assert.equal(h.recs.length, 2);
+  assert.equal(h.state(), "Listening.");
+  assert.equal(dictate.onresult, null);
+  assert.equal(h.$("conv-draft").textContent, "");
+});

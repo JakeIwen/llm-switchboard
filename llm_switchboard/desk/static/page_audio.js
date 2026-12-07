@@ -11,6 +11,7 @@
   var Stable = root.DeskStableDom || require("./stable_dom.js");
   var L = root.DeskConversationLogic || require("./conversation_logic.js");
 
+  var Recognition = root.DeskConversationRecognition || require("./conversation_recognition.js");
   var Stop = root.DeskStopListenerLogic || require("./stop_listener_logic.js");
 
   var MAX_UNOBSERVED_CLAIMS = 256;
@@ -22,6 +23,7 @@
   function create(opts) {
     var win = opts.win, $ = opts.$, conv = opts.conv, el = opts.el;
     var recognition = null, playback = null, serial = 0;
+    var ownership = Recognition.micOwnership();
     var listener = opts.listener, bindAction = root.DeskDriveView.pointerActions(win.document);
     var replies = new Map();
     var claims = new Set(); // a reply submitted from a controller snapshot this poll has not seen
@@ -200,7 +202,7 @@
     function halt() {
       var r = recognition;
       recognition = null;
-      r.onresult = r.onend = r.onerror = null;
+      r.onresult = r.onerror = null;
       try { r.abort(); } catch (e) { /* already stopped */ }
       $("interim").textContent = "";
       $("dictate").textContent = "Dictate";
@@ -236,6 +238,7 @@
       rec.interimResults = true;
       rec.continuous = false;
       rec.onresult = function (e) {
+        if (rec !== recognition) return;
         var finalText = "";
         var interim = "";
         for (var i = e.resultIndex; i < e.results.length; i++) {
@@ -257,17 +260,22 @@
         opts.note("Dictation stopped (" + (e && e.error ? e.error : "error") + "). You can type instead.");
         stopDictation();
       };
+      var release = ownership.acquire();
       rec.onend = function () {
-        if (rec !== recognition) return;
-        recognition = null;
-        $("interim").textContent = "";
-        $("dictate").textContent = "Dictate";
-        opts.changed();
+        if (!release()) return;
+        if (rec === recognition) {
+          recognition = null;
+          $("interim").textContent = "";
+          $("dictate").textContent = "Dictate";
+          opts.changed();
+        }
+        listener.draftingReleased();
       };
       recognition = rec;
       try {
         rec.start();
       } catch (e) {
+        release();
         recognition = null;
         opts.note("Dictation could not start. You can type instead.");
       }
@@ -276,7 +284,7 @@
     }
 
     return {
-      voiceAvailable: voiceAvailable, speechInputAvailable: speechInputAvailable, stopSpeaking: stopSpeaking,
+      micOwned: ownership.held, voiceAvailable: voiceAvailable, speechInputAvailable: speechInputAvailable, stopSpeaking: stopSpeaking,
       play: play, playback: function () { return playback; }, stopPlayback: stopPlayback, cancelled: cancelled,
       renderPlayback: renderPlayback, fence: fence, replyKey: replyKey, repliesArrived: repliesArrived, forgetReplies: forgetReplies, pruneReplies: pruneReplies,
       dictating: dictating, dictateBlocker: dictateBlocker, startDictation: startDictation, stopDictation: stopDictation,
