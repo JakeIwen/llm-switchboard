@@ -317,6 +317,14 @@ retention.
   Only the revoke ends the pairing: the lease running out or a newer load
   leaves the token paired.
 
+### Appearance
+
+In **Settings**, tap **Theme** to cycle **Auto** → **Light** → **Dark** →
+**Auto**. Auto (the default) follows the device's color scheme. An explicit
+choice is remembered in this browser before the next page paints; if storage
+is unavailable, the choice lasts only for the current load. Drive retains its
+dark surfaces and high-contrast tile palette for in-cab use.
+
 ### Session activity
 
 A target's `activity` is `working`, `idle`, `closed` or `unknown`. It is
@@ -324,7 +332,8 @@ only for display: it never gates a ticket, send, grant, lock clear,
 registration, enrollment or link operation. `desk status` does not carry
 it. **Working** does not mean the session is handling a desk message;
 **Idle** does not mean a lock is safe to clear. The **Busy** badge still
-means an outstanding desk delivery, not process activity.
+means an outstanding desk delivery, not process activity. The larger activity
+chips mark **Working** in solid amber with dark text, separate from warnings.
 
 The hub's own activity thread samples only watched sources every
 `ACTIVITY_SECONDS` (5 s), without holding the state mutex. Sources date
@@ -424,7 +433,7 @@ acknowledgement's 5xx is unknown, since the outcome that may have typed
 the key shares that status.
 
 Unauthenticated:
-- `GET /desk`, `/desk/app.js`, `/desk/app.css`, `/desk/text_rule.js`,
+- `GET /desk`, `/desk/app.js`, `/desk/app.css`, `/desk/page_theme.js`, `/desk/text_rule.js`,
   `/desk/desk_logic.js`, `/desk/conversation_vocabulary.js`,
   `/desk/conversation_admission.js`, `/desk/conversation_logic.js`, `/desk/sound_tracker.js`,
   `/desk/conversation_answers.js`, `/desk/conversation_timers.js`,

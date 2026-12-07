@@ -1,4 +1,6 @@
 :root {
+  color-scheme: light;
+  /* Drive keeps its dark-first surfaces for in-cab use. */
   --drive-label-size: 2rem;
   --drive-gap: 1rem;
   --drive-touch-size: 5.5rem;
@@ -14,45 +16,30 @@
   --drive-playing: #a8e1bb;
   --drive-status-size: 1.5rem;
   --drive-command-size: 6rem;
-  --bg: #f4f5f7;
-  --surface: #ffffff;
-  --text: #1b1f24;
-  --muted: #5b6570;
-  --line: #d3d8de;
-  --accent: #1f5fbf;
-  --accent-text: #ffffff;
-  --working: #5140a0;
-  --working-bg: #ece7fc;
-  --ok: #1d7a3a;
-  --ok-bg: #dff3e4;
-  --warn: #8a5a00;
-  --warn-bg: #fdecc4;
-  --bad: #a3231f;
-  --bad-bg: #f9d9d7;
-  --neutral-bg: #e6e9ed;
+  --bg: light-dark(#f4f5f7, #14171a);
+  --surface: light-dark(#ffffff, #1e2328);
+  --text: light-dark(#1b1f24, #e8ebee);
+  --muted: light-dark(#5b6570, #9aa4ae);
+  --line: light-dark(#d3d8de, #353c44);
+  --accent: light-dark(#1f5fbf, #5b9bff);
+  --accent-text: light-dark(#ffffff, #0b1220);
+  --working: #1b1300;
+  --working-bg: #ffb020;
+  --ok: light-dark(#1d7a3a, #6fd28a);
+  --ok-bg: light-dark(#dff3e4, #173824);
+  --warn: light-dark(#8a5a00, #f0c35a);
+  --warn-bg: light-dark(#fdecc4, #3d2f0d);
+  --bad: light-dark(#a3231f, #ff8a85);
+  --bad-bg: light-dark(#f9d9d7, #431a18);
+  --neutral-bg: light-dark(#e6e9ed, #2b3239);
+  --activity-size: 1.6rem;
   --radius: 10px;
   --tap: 56px;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14171a;
-    --surface: #1e2328;
-    --text: #e8ebee;
-    --muted: #9aa4ae;
-    --line: #353c44;
-    --accent: #5b9bff;
-    --accent-text: #0b1220;
-    --working: #c1b1ff;
-    --working-bg: #30284a;
-    --ok: #6fd28a;
-    --ok-bg: #173824;
-    --warn: #f0c35a;
-    --warn-bg: #3d2f0d;
-    --bad: #ff8a85;
-    --bad-bg: #431a18;
-    --neutral-bg: #2b3239;
-  }
+  :root:not([data-theme="light"]) { color-scheme: dark; }
 }
+:root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { font-size: 18px; }
@@ -94,10 +81,11 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 .links [data-tone="bad"] { color: var(--bad); }
 .detail { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; }
 .detail-head { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
-.activity { display: inline-flex; align-items: center; align-self: flex-start; gap: .35em; padding: .1em .5em; border-radius: var(--radius); background: var(--neutral-bg); color: var(--muted); font-size: .8rem; }
+.activity { display: inline-flex; align-items: center; align-self: flex-start; gap: .35em; padding: .1em .5em; border-radius: var(--radius); background: var(--neutral-bg); color: var(--muted); font-size: var(--activity-size); line-height: 1.2; }
+.target .activity:not(:empty) { display: flex; width: fit-content; margin-top: .25rem; }
 .activity:empty { display: none; }
-.activity > span { width: .55em; height: .55em; border-radius: 50%; background: currentColor; }
-.activity[data-activity="working"] { background: var(--working-bg); color: var(--working); }
+.activity > span { flex: 0 0 .55em; height: .55em; border-radius: 50%; background: currentColor; }
+.activity[data-activity="working"] { background: var(--working-bg); color: var(--working); font-weight: 600; }
 .activity[data-activity="idle"] { background: var(--ok-bg); color: var(--ok); }
 @media (prefers-reduced-motion: no-preference) {
   .activity[data-activity="working"] > span { animation: working-pulse 1.6s ease-in-out infinite; }
@@ -109,6 +97,11 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .btn.warnbtn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
 .btn.quiet { background: transparent; }
+.theme-toggle { display: inline-flex; align-items: center; gap: .5em; }
+.theme-toggle [data-theme-icon] { display: none; }
+:root[data-theme="auto"] [data-theme-icon="auto"],
+:root[data-theme="light"] [data-theme-icon="light"],
+:root[data-theme="dark"] [data-theme-icon="dark"] { display: inline; }
 .btn:disabled { opacity: .45; }
 .label { display: block; font-weight: 600; margin-bottom: .3rem; }
 textarea, input[type="text"] { width: 100%; font: inherit; padding: .6rem; color: var(--text); background: var(--bg); border: 2px solid var(--line); border-radius: var(--radius); }

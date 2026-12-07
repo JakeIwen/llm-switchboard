@@ -91,7 +91,7 @@ function page(opts) {
   // activation calls, or the claims, for the test to answer; `h.claimToken` is what a claim answers.
   // `fakeClock` makes the page's Date.now follow the harness clock (`h.t`).
   const h = { t: 0, handle: 0, timers: [], calls: [], said: [], recs: [], sentinels: [], honorAbort: true, deaf: false,
-    contexts: [], store: Object.assign({}, opts.stored), storageThrows: {}, reloads: 0, claimToken: "tok", activations: 0 };
+    contexts: [], store: Object.assign({}, opts.stored), storageThrows: { ...opts.storageThrows }, reloads: 0, claimToken: "tok", activations: 0 };
   const byId = {};
   for (const m of HTML.matchAll(/<(\w+)\s([^>]*?)\bid="([^"]+)"([^>]*)>/g)) {
     const el = new El(m[1]);
@@ -100,7 +100,7 @@ function page(opts) {
   }
   const docListeners = {};
   const document = {
-    visibilityState: "visible", activeElement: null, body: new El("body"),
+    visibilityState: "visible", activeElement: null, body: new El("body"), documentElement: { dataset: {} },
     getElementById: (id) => byId[id] || null,
     createElement: (tag) => new El(tag, document),
     querySelectorAll: (selector) => Object.values(byId).flatMap((el) =>
@@ -290,6 +290,7 @@ function page(opts) {
     vm.runInContext(fs.readFileSync(path.join(STATIC, name), "utf8"), win, { filename: name });
   }
 
+  document.dispatchCapture("DOMContentLoaded", {});
   Object.assign(h, { win, document, synth, $: (id) => byId[id] });
   h.pending = (p) => h.calls.filter((c) => !c.done && (p.endsWith("=") ? c.path.startsWith(p) : c.path === p));
   h.all = (p) => h.calls.filter((c) => c.path === p);

@@ -54,6 +54,7 @@ STATIC_ROUTES = {
     "/desk/stable_dom.js": (STATIC_DIR / "stable_dom.js", _JS),
     "/desk/app.js": (STATIC_DIR / "app.js", _JS),
     "/desk/app.css": (STATIC_DIR / "app.css", _CSS),
+    "/desk/page_theme.js": (STATIC_DIR / "page_theme.js", _JS),
     "/desk/text_rule.js": (STATIC_DIR / "text_rule.js", _JS),
     "/desk/desk_logic.js": (STATIC_DIR / "desk_logic.js", _JS),
     "/desk/desk_hosts.js": (STATIC_DIR / "desk_hosts.js", _JS),

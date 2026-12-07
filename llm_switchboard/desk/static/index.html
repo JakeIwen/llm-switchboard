@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <meta name="desk-build" content="@DESK_BUILD@">
 <title>Voice desk</title>
+<script src="/desk/page_theme.js"></script>
 <link rel="stylesheet" href="/desk/app.css">
 </head>
 <body>
@@ -39,6 +40,16 @@
 </section>
 
 <section id="settings" class="panel" hidden>
+  <div class="row">
+    <button id="theme-toggle" class="btn quiet theme-toggle" type="button">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <g data-theme-icon="auto"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16Z" fill="currentColor" stroke="none"/></g>
+        <g data-theme-icon="light"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></g>
+        <path data-theme-icon="dark" d="M20 15A8.5 8.5 0 0 1 9 4a8.5 8.5 0 1 0 11 11Z"/>
+      </svg>
+      <span id="theme-label">Theme: Auto</span>
+    </button>
+  </div>
   <label><input id="stop-listener-enabled" type="checkbox" checked aria-describedby="stop-listener-hint"> Listen for 'stop it' while a reply is read</label>
   <p id="stop-listener-hint" class="note">Chrome can send cabin sound, including reply audio, to Google's speech service without a tap while a reply is read.</p>
   <h2>Enrollment</h2>
