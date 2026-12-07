@@ -102,9 +102,9 @@ test("the panel is its op's own: the label and generation at send time, whatever
   assert.equal(T.describe(T.opFromRecord(T.recordOf(o), 2)).title, "Earlier command in work's terminal");
 });
 
-test("a lookup's no record: the same run never saw it (nothing ran), another run or an unknown one can't say", () => {
+test("a lookup's no record: the same run did not admit it, another run or an unknown one can't say", () => {
   const same = settled(op({ run_id: "run1" }), reply({ state: "no record", run_id: "run1" }));
-  assert.equal(T.describe(same).headline, "Not run: the hub never received this command.");
+  assert.equal(T.describe(same).headline, "Not admitted.");
   assert.equal(same.final, true);
   const other = settled(op({ run_id: "run1" }), reply({ state: "no record", run_id: "run2" }));
   assert.equal(T.describe(other).headline, "Outcome unknown; look at the terminal");

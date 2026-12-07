@@ -192,6 +192,31 @@ test("503 try again after submission follows the original op without reposting",
   await expectLookupAfterPost(503, "try again");
 });
 
+test("a readable 503 is not a refusal until same-run lookup proves non-admission", async () => {
+  const reason = "can't check the name right now";
+  for (const [lookupRun, expected] of [
+    ["run1", "Not admitted: " + reason + "."],
+    ["run2", "Outcome unknown; look at the terminal"]
+  ]) {
+    const h = await pairedOn();
+    const post = await run(h, "/rename New title");
+    await h.answer(CMD, 503, { error: reason });
+    assert.equal(headline(h), "Running…");
+    assert.equal(stored(h)[0].op_id, post.body.op_id);
+    assert.ok(!h.store[KEY].includes(reason), "the reason stays in memory only");
+    await h.advance(2000);
+    assert.deepEqual(h.pending(OP)[0].body, { op_id: post.body.op_id });
+    await h.answer(OP, 503, { error: "busy, retry" });
+    assert.equal(headline(h), "Running…");
+    await h.advance(2000);
+    await h.answer(OP, 200, { state: "no record", run_id: lookupRun });
+    assert.equal(headline(h), expected);
+    assert.equal(h.$("draft").value, "/rename New title");
+    assert.equal(h.all(CMD).length, 1);
+    assert.deepEqual(stored(h), []);
+  }
+});
+
 test("409 command already seen follows the original op without reposting", async () => {
   await expectLookupAfterPost(409, "command already seen");
 });
@@ -254,8 +279,8 @@ test("a busy retry keeps polling; the POST is bounded at 12 s and its loss is lo
   assert.equal(h.all(CMD).length, 1);
 });
 
-test("no record in the same run means it never arrived; in another run it is unknown, not a refusal", async () => {
-  for (const [lookupRun, words] of [["run1", "Not run: the hub never received this command."], ["run2", "Outcome unknown; look at the terminal"]]) {
+test("no record in the same run means it was not admitted; in another run it is unknown, not a refusal", async () => {
+  for (const [lookupRun, words] of [["run1", "Not admitted."], ["run2", "Outcome unknown; look at the terminal"]]) {
     const h = await pairedOn();
     const post = await run(h, "/clear");
     post.fail();
@@ -490,6 +515,24 @@ test("a hub that no longer knows the token ends its ops: a 401 clears the panels
   await h.answer(CMD, 401, { error: "unauthorized" });
   assert.equal(panels(h).length, 0);
   assert.equal(h.store[KEY], undefined);
+});
+
+test("a 401 on first activation clears only the revoked pairing's stored command records", async () => {
+  const first = await pairedOn();
+  await run(first, "/clear");
+  assert.equal(stored(first).length, 1);
+  const other = keyFor("different");
+  const otherRecords = JSON.stringify([{ op_id: "c".repeat(32), run_id: "run1", target_label: "other pairing",
+    generation: 3, sent_at_ms: 0 }]);
+  const h = page(Object.assign({}, OPTS, { manualActivation: true,
+    stored: Object.assign({}, first.store, { [other]: otherRecords }) }));
+  await settle();
+  assert.equal(h.pending("/desk/api/activation")[0].auth, "Bearer tok");
+  await h.answer("/desk/api/activation", 401, { error: "unauthorized" });
+  assert.deepEqual(h.store, { [other]: otherRecords });
+  assert.equal(h.all(OP).length, 0);
+  assert.equal(h.all("/desk/api/activate").length, 0);
+  assert.equal(h.$("pairing").hidden, false);
 });
 
 test("with storage failing the op is kept in memory only: it still settles, and a 412 still warns", async () => {

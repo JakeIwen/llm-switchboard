@@ -1282,8 +1282,9 @@ The result panel belongs to the originating op, not the current selection;
 The fourth page sender records unresolved ops before POST (12 s client cap)
 and never repeats the POST. It looks up a lost or nonfinal answer every 2 s
 (each lookup capped at 5 s), for up to 15 minutes. `busy, retry` keeps polling.
-The page treats `no record` in the same hub run as not started, and in
-another or an unknown run as outcome unknown. A 412 after submission leaves the
+A lookup that answers `no record` in the same hub run shows "Not admitted"
+with the POST's readable 503 reason, if any. In another or an unknown run,
+`no record` means the outcome is unknown. A 412 after submission leaves the
 op unresolved for a lookup after activation with the same token. The page
 keeps at most four unresolved records in `desk-command-ops:<hash>`, keyed by
 the SHA-256 of the persisted pairing token so another pairing never reads or
@@ -1293,8 +1294,9 @@ storage, the list is memory-only and cannot survive reload; unscoped records
 from before are ignored. A 503 or a duplicate-ID 409 on the POST is not a
 refusal: the page looks the op up without reposting. The last lookup is capped
 at the time left in the 15 minutes. Neither
-command text nor output is stored there. Dropping the token clears its ops;
-a new token cannot look them up.
+command text nor output is stored there. Dropping the token clears its ops,
+even if the first activation after a reload returns 401. A new token cannot
+look them up.
 
 ### Runtime qualification
 
