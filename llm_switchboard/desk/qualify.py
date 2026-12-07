@@ -294,10 +294,15 @@ def _prepare(config: DeskConfig, scope: Scope, binary: Path, env: dict[str, str]
     creds = read_bounded(config.home / ".claude" / ".credentials.json", 1024 * 1024)
     if not creds:
         raise QualifyFailure("no Claude credentials file to copy")
-    flags = {"hasCompletedOnboarding": True,
+    # Without lastOnboardingVersion and a theme, a fresh HOME opens the
+    # first-run theme picker (seen on 2.1.337); without promptSuggestionEnabled
+    # off, the empty editor shows example text and never reads as idle.
+    flags = {"hasCompletedOnboarding": True, "lastOnboardingVersion": binary.name,
              "projects": {str(work): {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}
-    write_probe_json(home / ".claude.json", flags)
-    write_probe_json(home / ".claude" / "settings.json", {"effortLevel": "medium"})
+    # CLAUDE_CONFIG_DIR (set below) moves .claude.json into the config dir.
+    write_probe_json(home / ".claude" / ".claude.json", flags)
+    write_probe_json(home / ".claude" / "settings.json",
+                     {"effortLevel": "medium", "theme": "dark", "promptSuggestionEnabled": False})
     fd = os.open(home / ".claude" / ".credentials.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as stream:
         stream.write(creds)

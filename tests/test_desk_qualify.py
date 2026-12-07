@@ -316,8 +316,12 @@ class QualificationTest(unittest.TestCase):
                     self.assertEqual(credential.read_bytes(), self.credentials.read_bytes())
                     self.assertEqual(stat.S_IMODE(credential.stat().st_mode), 0o600)
                     self.assertNotIn("hooks", json.loads((home / ".claude/settings.json").read_text()))
-                    self.assertEqual(list(json.loads((home / ".claude.json").read_text())["projects"]),
-                                     [str(run.folder / "work")])
+                    # Claude reads .claude.json from CLAUDE_CONFIG_DIR; onboarding must read as done.
+                    self.assertEqual(env["CLAUDE_CONFIG_DIR"], str(home / ".claude"))
+                    flags = json.loads((home / ".claude/.claude.json").read_text())
+                    self.assertEqual(list(flags["projects"]), [str(run.folder / "work")])
+                    self.assertTrue(flags["hasCompletedOnboarding"])
+                    self.assertTrue(flags["lastOnboardingVersion"])
                     self.assertNotIn("ANTHROPIC_API_KEY", env)
                     self.assertNotIn("TMUX", env)
                     self.assertEqual(env[DELAY_ENV], "3000")
