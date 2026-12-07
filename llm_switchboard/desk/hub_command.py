@@ -46,7 +46,8 @@ def _settlement_proved(result, name) -> bool:
         return result.get("transition") == CommandTransition.OBSERVED
     return (result["outcome"] in (CommandOpState.RAN, CommandOpState.PARTIAL) or
             result["outcome"] == CommandOpState.FAILED and
-            any(step["status"] == CommandStepStatus.FAILED for step in result["steps"]))
+            any(step["status"] == CommandStepStatus.FAILED or step.get("reason") == CommandReason.CALLER_FAILED
+                for step in result["steps"]))
 
 
 class HubCommand:
@@ -340,11 +341,7 @@ class HubCommand:
         if kind is MessageType.COMMAND_DELIVERED:
             self.state.mark_command_delivered(connection.conn_id, payload["op_id"])
         elif kind is MessageType.COMMAND_UNDELIVERABLE:
-            op = self.state.held_command(payload["op_id"])
-            if op is not None and op.registration.conn_id == connection.conn_id:
-                with self.state.command_settling(op):
-                    if self._settle_fence(op.reservation):
-                        self.state.publish_command_result(op, CommandOpState.REFUSED, reason=payload["reason"])
+            self._command_undeliverable(registration_parent(reg), payload, connection.send)
             if payload["reason"] == CommandReason.SESSION_CHANGED:
                 return False
         elif kind is MessageType.COMMAND_RESULT:
@@ -352,6 +349,22 @@ class HubCommand:
         else:
             return False
         return True
+
+    def _command_undeliverable(self, parent, payload, send):
+        op_id = payload["op_id"]
+        op = self.state.held_command(op_id)
+        if op is not None and op.parent != parent:
+            return
+        with self.state.command_settling(op):
+            view = self._refresh_command_fence()
+            if view is None:
+                return
+            entry = next((e for e in view.entries if e.op_id == op_id), None)
+            if entry is not None and (entry.parent != parent or not self._settle_fence(entry)):
+                return
+            if op is not None:
+                self.state.publish_command_result(op, CommandOpState.REFUSED, reason=payload["reason"])
+            send(MessageType.COMMAND_ACK, op_id=op_id, known=op is not None)
 
     def _command_result(self, parent, payload, send):
         op = self.state.held_command(payload["op_id"])
@@ -391,7 +404,13 @@ class HubCommand:
         if not self._verify_command_report(pid, parent):
             raise PeerRefused("command report peer not verified")
         try:
-            self._command_result(parent, message["result"], lambda kind, **fields: sock.sendall(encode(kind, **fields)))
+            def send(kind, **fields):
+                sock.sendall(encode(kind, **fields))
+
+            if "undeliverable" in message:
+                self._command_undeliverable(parent, message["undeliverable"], send)
+            else:
+                self._command_result(parent, message["result"], send)
         except Exception as exc:
             log.error("desk: terminal command report failed (%s)", type(exc).__name__)
 

@@ -244,6 +244,7 @@ class CommandSettlementTest(CommandCase):
                     self.assert_ack(ch, op=op)
                 else:
                     ch.send(M.COMMAND_UNDELIVERABLE, op_id=op, reason="command not available")
+                    self.assert_ack(ch, op=op)
                 self.assertIn(job.result(3)[1]["state"], ("declined", "refused"))
                 self.assertEqual(self.operator()["command_unsettled"]["count"], 0)
                 self.assert_prompt(ch)
@@ -276,6 +277,33 @@ class CommandSettlementTest(CommandCase):
                 release.set()
             self.assert_ack(ch)
         self.assertEqual(job.result(3)[1]["state"], "ran")
+        self.assert_prompt(ch)
+
+    def test_session_changed_non_delivery_retries_durable_removal_without_registration(self):
+        ch = self.connect()
+        job, _ = self.start_command(ch)
+        proof = {"op_id": OP, "reason": "session changed"}
+        self.registry(B)
+        with mock.patch.object(self.hub.command_fence, "settle", side_effect=OSError("synthetic write failure")):
+            ch.send(M.COMMAND_UNDELIVERABLE, **proof)
+            self.assertEqual(ch.read(), (None, {}))
+            self.assertEqual(self.lookup()["state"], "sent")
+            self.assertEqual(self.operator()["command_unsettled"]["count"], 1)
+        kind, _ = self.report_socket(M.COMMAND_REPORT, parent_pid=PARENT, parent_start="99", undeliverable=proof)
+        self.assertNotEqual(kind, M.COMMAND_ACK)
+        self.assertEqual(self.operator()["command_unsettled"]["count"], 1)
+        kind, ack = self.report_socket(M.COMMAND_REPORT, parent_pid=PARENT, parent_start=START, undeliverable=proof)
+        self.assertEqual((kind, ack.get("known")), (M.COMMAND_ACK, True))
+        self.assertEqual(self.hub.state.registrations(), [])
+        self.assertEqual(job.result(3)[1]["reason"], "session changed")
+
+    def test_finished_step_with_caller_failure_settles_the_fence(self):
+        ch = self.connect()
+        job, _ = self.start_command(ch)
+        steps = [{"command": "effort", "args": "low", "status": "finished", "reason": "command caller failed"}]
+        self.result(ch, outcome="failed", steps=steps)
+        self.assert_ack(ch)
+        self.assertEqual(job.result(3)[1]["steps"], steps)
         self.assert_prompt(ch)
 
     def test_unproven_result_does_not_settle_and_parent_exit_does(self):

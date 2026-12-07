@@ -93,6 +93,7 @@ class CommandReason(StrEnum):
     CLAUDE_WORKING = "Claude was working"
     SESSION_CHANGED = "session changed"
     COMMAND_UNAVAILABLE = "command not available"
+    CALLER_FAILED = "command caller failed"
     NOT_ON_LIST = Refusal.COMMAND_NOT_LISTED
     ANOTHER_COMMAND = "another command"
     NOT_PICKED_UP = "not picked up"
@@ -200,7 +201,10 @@ def _valid_step(step: object) -> bool:
     status = step["status"]
     if not isinstance(status, str) or status not in CommandStepStatus._value2member_map_:
         return False
-    if "reason" in step and not _valid_reason(step["reason"], failed=status == CommandStepStatus.FAILED):
+    if step.get("reason") == CommandReason.CALLER_FAILED:
+        if status != CommandStepStatus.FINISHED:
+            return False
+    elif "reason" in step and not _valid_reason(step["reason"], failed=status == CommandStepStatus.FAILED):
         return False
     return "text" not in step or (status != CommandStepStatus.DID_NOT_RUN and _utf8_size(step["text"]) > 0)
 
@@ -241,7 +245,13 @@ def _valid_completion(result: CommandResult, steps: list[CommandStep], *, clear:
         return False  # No next step can run after the first non-finished step.
     if statuses[:finished] != [CommandStepStatus.FINISHED] * finished:
         return False
-    if (outcome == CommandOpState.RAN) != (finished == required):
+    caller_failed = [i for i, step in enumerate(steps) if step.get("reason") == CommandReason.CALLER_FAILED]
+    if caller_failed:
+        allowed = (CommandOpState.FAILED, CommandOpState.UNKNOWN) if clear else (CommandOpState.FAILED, CommandOpState.PARTIAL)
+        if (caller_failed != [finished - 1] or outcome not in allowed
+                or any(status != CommandStepStatus.DID_NOT_RUN for status in statuses[finished:])):
+            return False
+    elif (outcome == CommandOpState.RAN) != (finished == required):
         if not (clear and outcome == CommandOpState.UNKNOWN and finished == required):
             return False
     if (outcome == CommandOpState.PARTIAL) != (0 < finished < required):
@@ -250,7 +260,7 @@ def _valid_completion(result: CommandResult, steps: list[CommandStep], *, clear:
         return False
     if "session_after" in result and (not clear or not _valid_session(result["session_after"])):
         return False
-    if clear and outcome == CommandOpState.RAN:
+    if clear and (outcome == CommandOpState.RAN or caller_failed and outcome == CommandOpState.FAILED):
         return (result.get("transition") == CommandTransition.OBSERVED
                 and "session_after" in result and result["session_after"] != expected_session)
     return "transition" not in result
@@ -310,6 +320,9 @@ def validate_command_result(result: object, *, command: ParsedCommand | None = N
                 or any(step["command"] != CommandName.EFFORT or step["status"] != CommandStepStatus.DID_NOT_RUN
                        or len(spec) != 2 or step["args"] != EFFORT_LETTERS[spec[1]] for step in steps)):
             return False
+    elif result.get("reason") == CommandReason.CALLER_FAILED:
+        if not any(step.get("reason") == CommandReason.CALLER_FAILED for step in steps):
+            return False
     elif "reason" in result:
         failed = outcome == CommandOpState.FAILED or (
             outcome == CommandOpState.PARTIAL and any(step["status"] == CommandStepStatus.FAILED for step in steps))
@@ -344,18 +357,22 @@ def _valid_state(fields: dict) -> bool:
     return state == CommandChannelState.UNSAFE and (ticket == "" or is_command_id(ticket))
 
 
+def _valid_undeliverable(fields: object) -> bool:
+    return (_shape(fields, frozenset({"op_id", "reason"})) and is_command_id(fields["op_id"])
+            and isinstance(fields["reason"], str) and fields["reason"] in _UNDELIVERABLE_REASONS)
+
+
 def _valid_report(fields: dict) -> bool:
-    return (_shape(fields, frozenset({"parent_pid", "parent_start", "result"}))
-            and valid_channel_identity(fields["parent_pid"], fields["parent_start"])
-            and validate_command_result(fields["result"]))
+    identity = frozenset({"parent_pid", "parent_start"})
+    evidence = {"result": validate_command_result, "undeliverable": _valid_undeliverable}
+    return any(_shape(fields, identity | {key}) and validate(fields[key])
+               for key, validate in evidence.items()) and valid_channel_identity(fields["parent_pid"], fields["parent_start"])
 
 
 _VALIDATORS = {
     CommandMessageType.COMMAND: _valid_command,
     CommandMessageType.COMMAND_DELIVERED: lambda f: _shape(f, frozenset({"op_id"})) and is_command_id(f["op_id"]),
-    CommandMessageType.COMMAND_UNDELIVERABLE: lambda f: (
-        _shape(f, frozenset({"op_id", "reason"})) and is_command_id(f["op_id"])
-        and isinstance(f["reason"], str) and f["reason"] in _UNDELIVERABLE_REASONS),
+    CommandMessageType.COMMAND_UNDELIVERABLE: _valid_undeliverable,
     CommandMessageType.COMMAND_STATE: _valid_state,
     CommandMessageType.COMMAND_RESULT: validate_command_result,
     CommandMessageType.COMMAND_ACK: lambda f: (

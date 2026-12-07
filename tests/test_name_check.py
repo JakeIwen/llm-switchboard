@@ -93,6 +93,16 @@ class NameCheckTest(unittest.TestCase):
         (self.home / "other").mkdir()
         self.assertEqual(self.cli("New title", cwd=self.home / "other").returncode, 3)
 
+    def test_only_copy_outside_target_project_uses_recorded_cwd(self):
+        for sid, title, preamble in ((B, "External title", ""),
+                                     (C, "Late folder title", " " * (64 * 1024) + "\n")):
+            with self.subTest(title=title):
+                path = self.transcript(sid, title, cwd=self.home / "other")
+                path.write_text(preamble + path.read_text().replace(str(self.home / "other"), str(self.work)))
+                answer = self.cli(title)
+                self.assertEqual(answer.returncode, 3, answer.stderr)
+                self.assertIn(f"named “{title}”", answer.stdout)
+
     def test_reads_target_and_candidate_copies_but_not_unrelated_history(self):
         target = self.transcript(B, "Original name")
         moved = self.transcript(B, "Moved", cwd=self.home / "other")

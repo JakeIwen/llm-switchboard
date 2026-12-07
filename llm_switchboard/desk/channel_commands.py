@@ -163,9 +163,10 @@ class _Receipt:
 
 @dataclass(frozen=True)
 class PendingResult:
-    """An unacknowledged payload and the destination of its original notice."""
+    """Unacknowledged settlement evidence for an original destination."""
     session: str
-    payload: CommandResult = field(repr=False)
+    payload: CommandResult | dict[str, str] = field(repr=False)
+    notice_written: bool = True
 
 
 class ChannelCommands:
@@ -181,7 +182,7 @@ class ChannelCommands:
         self._latched = False
         self._op: _Op | None = None
         self._receipts: dict[str, dict[tuple[_Tool, int], _Receipt]] = {}
-        self._unacked: dict[str, tuple[str, PendingResult]] = {}
+        self._unacked: dict[str, tuple[str | None, PendingResult]] = {}
         self._calls = {
             _Tool.HELLO: self._hello, _Tool.TAKE: self._take, _Tool.STEP: self._step,
             _Tool.STATUS: self._status, _Tool.CHECK: self._check,
@@ -268,10 +269,24 @@ class ChannelCommands:
             op.deadline = self._now() + TAKE_SECONDS
             return True, None
 
+    def retain_non_delivery(self, message: dict, reason: Reason) -> bool:
+        op_id = message["op_id"]
+        with self._lock:
+            if op_id in self._unacked or (self._op is not None and self._op.op_id == op_id):
+                return False  # A duplicate notice cannot contradict the original.
+            # Leave a separate refusal slot for an incoming frame racing a
+            # readiness change. Only one unresolved hand-off per parent is legal.
+            if len(self._unacked) >= _MAX_RECENT_OPS + 1:
+                return False
+            result = PendingResult(message["expected_session"], {"op_id": op_id, "reason": reason},
+                                   notice_written=False)
+            self._unacked[op_id] = (None, result)
+            return True
+
     def acknowledge(self, op_id: str) -> None:
         with self._lock:
             result = self._unacked.pop(op_id, None)
-            if result is not None:
+            if result is not None and result[0] is not None:
                 self._receipts.pop(result[0], None)
 
     def call(self, name: str, arguments: object) -> dict:
@@ -422,7 +437,7 @@ class ChannelCommands:
         waits = op.parsed.name is CommandName.CLEAR and result["steps"][0]["status"] in (Status.FINISHED, Status.FAILED)
         after = ""
         if waits:
-            if result["outcome"] == Outcome.RAN:
+            if op.steps[0].status is Status.FINISHED:
                 after = op.steps[0].session_after
             if after and after != op.expected_session:
                 reportable = {**result, "session_after": after, "transition": CommandTransition.OBSERVED}
@@ -455,8 +470,8 @@ class ChannelCommands:
         return receipt.answer.copy() if receipt.digest == _content_hash(args) else _refused(Reason.CONFLICT)
 
     def _remember(self, ticket: str, slot: tuple[_Tool, int], args: dict, answer: dict) -> dict:
-        # An active op and two prior settled ops can't coexist (notices are
-        # unavailable at the unacknowledged cap). Never evict an unacked result.
+        # Admission caps unacknowledged receipts. A refused notice uses no
+        # tool receipt; never evict a receipt tied to an unacked result.
         receipts = self._receipts.setdefault(ticket, {})
         receipts[slot] = _Receipt(_content_hash(args), answer.copy())
         return answer
@@ -504,6 +519,13 @@ def _cancel_before_queue(op: _Op, outcome: str, index: int) -> _Op | None:
 
 def _runner_result(op: _Op, args: dict) -> CommandResult | None:
     finished = sum(step.status is Status.FINISHED for step in op.steps)
+    if args["outcome"] == Outcome.FAILED and args.get("reason") == Reason.CALLER_FAILED:
+        if not finished or finished != len(op.steps):
+            return None
+        outcome = Outcome.FAILED if finished == op.parsed.required else Outcome.PARTIAL
+        result = _compose(op, outcome, Reason.CALLER_FAILED, texts=args.get("texts"))
+        result["steps"][finished - 1]["reason"] = Reason.CALLER_FAILED
+        return result
     if finished == op.parsed.required:
         if args["outcome"] != "done":
             return None

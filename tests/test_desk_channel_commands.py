@@ -111,6 +111,39 @@ class CommandToolsTest(unittest.TestCase):
         self.assertEqual(result.get('not_taken', False), not answers[0]['ok'])
         self.assertFalse(self.declare('clear')['ok'])
 
+    def test_caller_failure_preserves_finished_step_and_stops_remaining_plan(self):
+        for ordinal, (name, arg, command, expected) in enumerate((
+            ('m', 'hl', 'model', 'partial'), ('effort', 'low', 'effort', 'failed'),
+        ), 1):
+            with self.subTest(name=name):
+                op, ticket = f'{ordinal:032x}', f'{ordinal + 10:032x}'
+                actual_arg = 'haiku' if command == 'model' else 'low'
+                self.assertTrue(self.notice(name, arg, op_id=op, ticket=ticket)[0])
+                self.take(ticket)
+                self.declare(command, actual_arg, ticket=ticket)
+                self.check(command, actual_arg)
+                self.finish(ticket=ticket)
+                self.assertEqual(self.report('failed', ticket=ticket, reason='command caller failed')['status'], expected)
+                [result] = self.results()
+                self.assertEqual(result['steps'][0]['status'], 'finished')
+                self.assertEqual(result['steps'][0]['reason'], 'command caller failed')
+                if name == 'm':
+                    self.assertEqual(result['steps'][1]['status'], 'did not run')
+                self.commands.acknowledge(op)
+
+    def test_clear_caller_failure_still_requires_the_guard_observed_transition(self):
+        self.notice('clear')
+        self.take()
+        self.declare('clear')
+        self.check('clear')
+        self.finish(session_after=B)
+        self.assertEqual(self.report('failed', reason='command caller failed')['status'], 'failed')
+        self.assertFalse(self.results(A))
+        self.assertFalse(self.results(C))
+        [result] = self.results(B)
+        self.assertEqual((result['outcome'], result['transition'], result['session_after']), ('failed', 'observed', B))
+        self.assertEqual(result['steps'][0]['status'], 'finished')
+
     def test_m_step_fit_check_once_and_order(self):
         self.notice('m', 'hM', model_switch='allowed')
         self.take()

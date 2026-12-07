@@ -25,6 +25,7 @@ from .store import Entry, Store
 FREE = 0
 TAKEN = 3
 UNAVAILABLE = 4
+_CWD_PREFIX_BYTES = 64 * 1024
 
 
 class NameCheckUnavailable(ValueError):
@@ -42,33 +43,53 @@ def _target_paths(directory: Path) -> list[Path]:
         return []
 
 
-def _claude_names_in_folder(projects: Path, cwd: str, entries: list[Entry]):
-    """Strictly read this project and only resolve external copies of its IDs.
+def _recorded_cwd_prefix(path: Path) -> str:
+    """A positive answer uses the same first recorded cwd as the picker."""
+    with path.open("rb") as stream:
+        remaining = _CWD_PREFIX_BYTES
+        while remaining:
+            line = stream.readline(remaining + 1)
+            if not line or len(line) > remaining:
+                break  # No positive answer from an incomplete line.
+            remaining -= len(line)
+            if transcripts._CWD in line:
+                cwd = str(transcripts._loads(line).get("cwd") or "")
+                if cwd:
+                    return cwd
+    return ""
 
-    Include store-only candidates: a transcript in another project can
-    supersede the store's provisional name in the picker.
-    """
+
+def _claude_names_in_folder(projects: Path, cwd: str, entries: list[Entry]):
+    """Resolve all copies of every ID that may contribute a name to the folder."""
     target = project_dir(projects, cwd)
-    target_paths = _target_paths(target)
+    target_paths = set(_target_paths(target))
+    paths = [path for path in projects.glob("*/*.jsonl") if is_session_id(path.stem)]
+    paths.extend(target_paths.difference(paths))
     candidates = {path.stem for path in target_paths} | {entry.session_id for entry in entries}
-    other_paths = (path for path in projects.glob("*/*.jsonl")
-                   if path.parent != target and path.stem in candidates) if candidates else ()
+    fallback: dict[Path, transcripts.Transcript | None] = {}
+    strict = set(target_paths)
+    for path in paths:
+        if path in target_paths:
+            continue
+        # The project directory is not evidence of cwd. When the prefix
+        # says nothing, a complete summary is the only safe fallback.
+        found = _recorded_cwd_prefix(path)
+        if not found:
+            row = fallback[path] = transcripts.summarize(path)
+            found = row.cwd if row else ""
+        if found == cwd:
+            candidates.add(path.stem)
+            strict.add(path)
+
     newest: dict[str, transcripts.Transcript] = {}
-    for paths_to_scan, strict in ((target_paths, True), (other_paths, False)):
-        for path in paths_to_scan:
-            try:
-                row = transcripts.summarize(path)
-            except (OSError, ValueError, TypeError, AttributeError, RecursionError):
-                if strict:
-                    raise NameCheckUnavailable from None
-                continue
-            if row is None or not row.cwd:
-                if strict:
-                    raise NameCheckUnavailable
-                if row is None:
-                    continue
-            if row.session_id not in newest or row.mtime > newest[row.session_id].mtime:
-                newest[row.session_id] = row
+    for path in paths:
+        if path.stem not in candidates:
+            continue
+        row = fallback[path] if path in fallback else transcripts.summarize(path)
+        if path in strict and (row is None or not row.cwd):
+            raise NameCheckUnavailable
+        if row is not None and (row.session_id not in newest or row.mtime > newest[row.session_id].mtime):
+            newest[row.session_id] = row
     yield from ((row.session_id, row.cwd, row.title)
                 for row in sorted(newest.values(), key=lambda row: row.mtime, reverse=True))
     yield from ((entry.session_id, entry.cwd, entry.title) for entry in entries if entry.session_id not in newest)
@@ -82,7 +103,10 @@ def check_name(cwd: str, session_id: str, title: str, *, projects: Path, store: 
             or not Path(cwd).is_absolute() or not Path(cwd).is_dir()):
         raise NameCheckUnavailable
     entries = [entry for entry in store.load().values() if entry.cwd == cwd]
-    rows = tuple(_claude_names_in_folder(projects, cwd, entries))
+    try:
+        rows = tuple(_claude_names_in_folder(projects, cwd, entries))
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+        raise NameCheckUnavailable from None
     names = Names(lambda: rows)
     if codex is not None:
         # Check the catalog before duplicate detection, even if Claude would

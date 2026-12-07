@@ -52,6 +52,14 @@ class CommandFrameTest(unittest.TestCase):
                     for key in fields:
                         self.assert_invalid(kind, {k: v for k, v in fields.items() if k != key})
 
+    def test_non_delivery_report_allows_one_validated_evidence_payload(self):
+        kind = MessageType.COMMAND_REPORT
+        fields = dict(parent_pid=42, parent_start="1234", undeliverable=dict(op_id=OP, reason="session changed"))
+        self.assertEqual(decode(encode(kind, **fields)), (kind, dict(v=1, type=kind.value, **fields)))
+        finished = result("ran", 1, step("effort", "low", "finished"))
+        self.assert_invalid(kind, dict(fields, result=finished))
+        self.assert_invalid(kind, dict(fields, undeliverable=dict(op_id=OP, reason="free-form text")))
+
     def assert_invalid(self, kind, fields):
         with self.assertRaises(FrameError):
             encode(kind, **fields)
@@ -101,6 +109,17 @@ class CommandResultTest(unittest.TestCase):
                 self.assertFalse(validate_command_result(dict(payload, **{field: value}), **context))
         self.assertTrue(validate_command_result(result("unknown", 1, step("clear", "", "finished")), **context))
         self.assertFalse(validate_command_result(payload, name="compact", expected_session=A))
+
+    def test_finished_step_with_caller_failure_cannot_claim_success_or_non_execution(self):
+        reason = "command caller failed"
+        done = step("clear", "", "finished", reason=reason)
+        context = dict(command=parse_command("/clear"), expected_session=A)
+        proof = dict(session_after=B, transition="observed", reason=reason)
+        self.assertTrue(validate_command_result(result("failed", 1, done, **proof), **context))
+        self.assertTrue(validate_command_result(result("unknown", 1, done), **context))
+        for status in ("ran", "refused", "declined"):
+            self.assertFalse(validate_command_result(result(status, 1, done, **proof), **context))
+        self.assertFalse(validate_command_result(result("failed", 1, done, reason=reason), **context))
 
     def test_model_effort_order_count_arguments_and_text_bytes(self):
         model = step("model", "haiku", "finished", text="é" * 512)

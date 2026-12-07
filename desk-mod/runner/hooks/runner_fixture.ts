@@ -7,7 +7,7 @@ export const turn = { turnId: 'turn1', text: '' }
 export const complete = {...turn, answer: '', isAborted: false, durationMs: 1, reason: 'answer' as const}
 export type Options = {
   name?: string, arg?: string, id?: string, providers?: CommandInfo[], stdout?: string, stderr?: string,
-  exitCode?: number, timedOut?: boolean, onRun?: () => Promise<void>, text?: string, session?: () => string,
+  exitCode?: number, timedOut?: boolean, onRun?: () => Promise<void>, rejectAfterFinish?: boolean, text?: string, session?: () => string,
   alter?: (tool: string, fields: Fields, reply: Fields, calls: string[]) => Fields | string | Promise<Fields | string>,
 }
 export async function setup($: Engine, on: On, opts: Options = {}) {
@@ -28,6 +28,7 @@ export async function setup($: Engine, on: On, opts: Options = {}) {
   on('command.run', async (_, e) => {
     runs.push(`${e.command} ${e.args}`); await opts.onRun?.()
     if (steps.length) steps[steps.length - 1]!.status = 'finished'
+    if (opts.rejectAfterFinish) throw new TypeError('synthetic caller exception')
     return {text: opts.text ?? '', context: ['not direct text']}
   })
   on('tool.call', async (_, e) => {
