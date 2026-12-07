@@ -1110,7 +1110,10 @@ stderr line, bounded to 200 characters. For `/rename`, the hub checks the
 current folder through `name-check` (title on stdin, five seconds and 4 KiB
 per stream at most, within the request budget). Exit 0 is free, 3 is taken
 (409), and a failed or incomplete Claude or enabled Codex enumeration
-refuses (503). The check and the rename are not one atomic operation.
+refuses (503). Claude reads every transcript in the target project but
+opens only relevant copies elsewhere: those of target transcripts or
+store entries in the target folder. The newest readable copy stands for
+the session. The check and the rename are not one atomic operation.
 
 ### Plugins and channel tools
 
@@ -1141,15 +1144,15 @@ on the plugin side); both plugins hide them from the model's tool offer.
 | `mod_hello` | Both. Sends role, version 1, random instance id and running ticket (or empty); gets an instance key scoped to the channel process. Retries at 250 ms until connected, then heartbeats every 2 s. |
 | `command_take` | Runner. The outstanding ticket can be taken once in its five-second window; returns the name, argument and expected session. |
 | `command_step` | Runner. Declares the next exact step; requires a recorded `finished` for any previous step. The channel stamps declaration time. |
-| `command_status` | Runner. Reads declaration and completion evidence, the fence and guard age. A run requires safe evidence and a guard age under 3 s including the status call's elapsed time. |
+| `command_status` | Runner. Reads declaration and completion evidence, the fence and guard age. A run requires safe evidence and a guard age under 3 s including the time to read status and then recheck the session. |
 | `command_check` | Guard. Matches an unchecked declaration by command and argument, once; returns the ticket, step index, expected session, declaration time and model-switch evidence. |
 | `command_step_done` | Guard. Reports `finished`, `declined` or `failed` for a checked step and can supply the session id after it. |
-| `command_result` | Runner. Reports `done`, `declined` or `failed`, with optional reason, step text and resolver diagnostic. It cannot certify a step as finished. |
+| `command_result` | Runner. Reports `done`, `declined` or `failed`, with optional reason, step text and resolver diagnostic. A decline may attest to the index the runner never queued (`pre_queue_index`). It cannot certify a step as finished. |
 
 Calls other than `mod_hello` require the current role's key. A different
 instance cannot replace a role heard within 6 s. The channel retains
-receipts for up to two recent ops. Exact repeated reports
-with retained receipts return the recorded answer, conflicting reports
+receipts for up to two recent ops. Exact repeated declarations and reports
+with retained receipts return the recorded answer, conflicting retries
 refuse, and `ok-unknown` on an unknown completion ticket lets a plugin
 forget its own report without proving any outcome. Plugins retry reports,
 not command execution.
@@ -1188,9 +1191,14 @@ The take and cancellation share the state lock. Expiry without a take or a
 runner decline before taking proves `not_taken`; cancellation after a take
 but before any declaration proves `not_declared`. When all declared steps
 were checked and declined without running, the channel can void the ticket
-with `guard_declined`. Only channel evidence establishes these proofs. A
-checked step with no completion holds the fence; a runner result or empty
-heartbeat alone cannot release it. An executed `/clear` needs the transition
+with `guard_declined`. If the keyed runner stops before even queueing the
+declared step, it attests to that exact index. The channel cancels only if
+that step was not checked; `pre_queue_cancelled` proves no step ran, or the
+result is partial if an earlier step finished. Replayed exact declarations
+return the original receipt without renewing their timestamp. After queueing,
+the runner retries a lost status read, never the built-in. A checked step
+with no completion holds the fence; a decline reason or empty heartbeat
+alone cannot release it. An executed `/clear` needs the transition
 proof in [After `/clear`](#after-clear-in-a-managed-pi-terminal).
 
 While a ticket is outstanding, runner replacement, guard replacement or

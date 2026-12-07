@@ -1,5 +1,5 @@
 import type { PromptSubmitInput } from 'claude-code'
-import { changed, DeskLink, errorClass, id32, MainTurns, Report, sessionId, unavailable, working, type Fields, type DeskIO } from './desk_link'
+import { changed, DeskLink, errorClass, id32, MainTurns, noAnswer, Report, sessionId, unavailable, working, type Fields, type DeskIO } from './desk_link'
 import { notListed, validateArgument } from './command_rule'
 import { appendText, decline, expand, stepStatus, type Step, type RunnerIO } from './steps'
 
@@ -73,28 +73,35 @@ export class Runner {
     const result = (outcome: string, reason?: string) => ({ outcome, ...(reason ? {reason} : {}), ...(Object.keys(texts).length ? {texts} : {}) })
     for (const [index, step] of steps.entries()) {
       if (this.busy(job)) return result('declined', working)
-      const d = await this.link.request(io, 'command_step', { ticket, index, ...step })
-      if (d.ok !== true || (index ? d.previous_status !== 'finished' : ![null, ''].some(v => v === d.previous_status))) return result('declined', unavailable)
-      if (await io.session() !== expected) return result('declined', changed)
+      // Only these branches may attest that we did not queue this index.
+      const cancel = (reason: string) => ({ ...result('declined', reason), pre_queue_index: index })
+      const declaration = { ticket, index, ...step }
+      let d = await this.link.request(io, 'command_step', declaration)
+      if (d === noAnswer && !this.busy(job)) d = await this.link.request(io, 'command_step', declaration)
+      if (d.ok !== true || (index ? d.previous_status !== 'finished' : ![null, ''].some(v => v === d.previous_status))) return cancel(unavailable)
       const requestedAt = performance.now()
       const s = await this.link.request(io, 'command_status', {ticket})
-      if (stepStatus(s, steps, index, true, performance.now() - requestedAt) !== 'declared') return result('declined', unavailable)
-      if (this.busy(job)) return result('declined', working)
+      const current = await io.session().catch(() => undefined)
+      if (current === undefined) return cancel(unavailable)
+      if (current !== expected) return cancel(changed)
+      if (stepStatus(s, steps, index, true, performance.now() - requestedAt) !== 'declared') return cancel(unavailable)
+      if (this.busy(job)) return cancel(working)
+      let runError: string | undefined
       try { appendText(texts, index, (await io.run(step)).text) }
-      catch (e) { return result('failed', errorClass(e)) }
+      catch (e) { runError = errorClass(e) }
       const status = await this.completion(io, ticket, steps, index)
-      if (status === 'failed') return result('failed', 'Error')
-      if (status !== 'finished') return result('declined', unavailable)
+      if (status === 'failed') return result('failed', runError ?? 'Error')
+      if (status !== 'finished') return runError ? result('failed', runError) : result('declined', unavailable)
     }
     return result('done')
   }
   private async completion(io: RunnerIO, ticket: string, steps: Step[], index: number) {
-    // A lost guard report may still arrive on its next heartbeat. Never
-    // repeat a run or manufacture a final outcome while it is checked.
+    // A lost reply to a read is not a status. A checked step can still
+    // receive the guard's report on its next heartbeat. Never repeat a run.
     for (;;) {
       const a = await this.link.request(io, 'command_status', {ticket})
       const status = stepStatus(a, steps, index, false)
-      if (status !== 'checked') return status
+      if (a !== noAnswer && status !== 'checked') return status
       await new Promise<void>(resolve => { io.after(2000, resolve) })
     }
   }

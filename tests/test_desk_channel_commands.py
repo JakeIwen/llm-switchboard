@@ -181,6 +181,66 @@ class CommandToolsTest(unittest.TestCase):
         self.assertEqual(self.notice('clear', op_id='e' * 32, ticket='f' * 32), (True, None))
         self.assertFalse(self.declare('clear')['ok'])  # retired ticket cannot advance the new op
 
+    def test_declaration_replay_preserves_stamp_and_receipt_through_settlement(self):
+        self.notice('compact', 'original')
+        self.take()
+        first = self.declare('compact', 'original')
+        self.clock.advance(1)
+        self.assertEqual(self.declare('compact', 'original'), first)
+        self.assertEqual(self.declare('compact', 'changed')['reason'], 'conflict')
+        steps = self.tool('command_status', ticket=TICKET)['steps']
+        self.assertEqual([(s['index'], s['status'], s['declared_at_ms']) for s in steps], [(0, 'declared', 50000)])
+        self.check('compact', 'original')
+        self.finish()
+        self.report()
+        self.assertEqual(self.declare('compact', 'original'), first)
+        self.assertEqual(self.declare('compact', 'changed')['reason'], 'conflict')
+        self.commands.acknowledge(OP)
+        self.assertEqual(self.declare('compact', 'original')['reason'], 'cancelled')
+
+    def test_pre_queue_cancellation_is_atomic_and_replayable(self):
+        self.notice('clear')
+        self.take()
+        self.declare('clear')
+        args = {'reason': 'Claude was working', 'pre_queue_index': 0}
+        self.assertFalse(self.report('declined', **args, texts={'0': 'invented'})['ok'])
+        self.assertTrue(self.tool('command_status', ticket=TICKET)['safe'])
+        self.assertFalse(self.report('declined', reason=args['reason'])['ok'])
+        self.assertFalse(self.tool('command_result', role='guard', ticket=TICKET, outcome='declined', **args)['ok'])
+        receipt = self.report('declined', **args)
+        self.assertTrue(receipt['ok'])
+        self.assertEqual(self.report('declined', **args), receipt)
+        [payload] = self.results()
+        self.assertEqual(payload['proof'], 'pre_queue_cancelled')
+        self.assertEqual(payload['steps'], [{'command': 'clear', 'args': '', 'status': 'did not run'}])
+        self.assertTrue(validate_command_result(payload, name='clear', expected_session=A))
+        self.assertFalse(validate_command_result({**payload, 'steps': []}))
+        self.assertFalse(self.check('clear')['ok'])
+        self.assertFalse(self.commands.event_refused())
+
+    def test_pre_queue_cancellation_cannot_release_a_checked_step(self):
+        self.notice('clear')
+        self.take()
+        self.declare('clear')
+        self.check('clear')
+        self.assertFalse(self.report('declined', pre_queue_index=0, reason='session changed')['ok'])
+        self.assertTrue(self.commands.event_refused())
+        self.assertEqual(self.results(), [])
+
+    def test_pre_queue_cancellation_after_first_step_reports_partial(self):
+        self.notice('m', 'hM')
+        self.take()
+        self.declare('model', 'haiku')
+        self.check('model', 'haiku')
+        self.finish()
+        self.declare('effort', 'max', 1)
+        self.assertTrue(self.report('declined', pre_queue_index=1, reason='session changed', texts={'0': 'ok'})['ok'])
+        [payload] = self.results()
+        self.assertEqual(payload['outcome'], 'partial')
+        self.assertNotIn('proof', payload)
+        self.assertEqual([step['status'] for step in payload['steps']], ['finished', 'did not run'])
+        self.assertEqual(payload['steps'][0]['text'], 'ok')
+
     def test_guard_decline_voids_ticket_and_unfinished_guard_keeps_it(self):
         self.notice('clear')
         self.take()
@@ -195,7 +255,8 @@ class CommandToolsTest(unittest.TestCase):
         self.assertTrue(self.report('declined')['ok'])
         self.assertEqual(self.results()[0]['proof'], 'guard_declined')
         self.assertFalse(self.commands.event_refused())
-        self.assertFalse(self.declare('clear')['ok'])
+        self.assertTrue(self.declare('clear')['ok'])  # Only the original receipt survives.
+        self.assertFalse(self.check('clear')['ok'])
 
     def test_plugin_loss_or_replacement_is_latched_before_and_after_check(self):
         for schedule, checked in ((kind, checked) for kind in ('stale', 'guard', 'runner') for checked in (False, True)):

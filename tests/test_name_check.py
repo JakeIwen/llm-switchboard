@@ -93,6 +93,19 @@ class NameCheckTest(unittest.TestCase):
         (self.home / "other").mkdir()
         self.assertEqual(self.cli("New title", cwd=self.home / "other").returncode, 3)
 
+    def test_reads_target_and_candidate_copies_but_not_unrelated_history(self):
+        target = self.transcript(B, "Original name")
+        moved = self.transcript(B, "Moved", cwd=self.home / "other")
+        self.store.create(A, str(self.work), "Provisional name")
+        saved = self.transcript(A, "Now elsewhere", cwd=self.home / "elsewhere")
+        self.transcript(C, "Unrelated history", cwd=self.home / "unrelated")
+        os.utime(target, (100, 100))
+        os.utime(moved, (200, 200))
+        with patch("llm_switchboard.transcripts.summarize", wraps=summarize) as read:
+            check_name(str(self.work), C, "Original name", projects=self.projects, store=self.store)
+            check_name(str(self.work), C, "Provisional name", projects=self.projects, store=self.store)
+        self.assertEqual({call.args[0] for call in read.call_args_list}, {target, moved, saved})
+
     def test_codex_taken_and_catalog_failure(self):
         daemon = FakeCodexDaemon(self.sock, [thread(B, str(self.work), name="Codex title")])
         try:
