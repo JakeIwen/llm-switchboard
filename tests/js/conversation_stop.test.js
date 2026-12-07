@@ -103,8 +103,10 @@ test("normal reply end waits for the stop mic, drops late matches, and resumes o
   await h.advance(LIMITS.GUARD_MS);
   assert.equal(h.recs.length, 2);
   rec.end();
-  assert.equal(h.state(), "Listening.");
   assert.equal(h.recs.length, 3);
+  assert.equal(h.state(), "Waiting for the mic.");
+  await settle();
+  assert.equal(h.state(), "Listening.");
 });
 
 test("release timeout refuses fresh Start and Dictate until the exact mic ends", async () => {

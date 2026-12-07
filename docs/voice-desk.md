@@ -1465,10 +1465,12 @@ service retains.
   such as AirPods, or a cable. The page cannot check the route: the completion
   rule holds only where sound stops when the tablet reports `end`; output
   that keeps playing after that can put reply audio into an open mic.
-- **Rhythm: pause for the start tone.** The recognizer's own start tone marks
-  the mic opening. Pause for it before each thought: a recognition session
-  that opens while Jacob is already speaking hears nothing of those words,
-  and they are dropped silently. Say each command on its own, after a pause.
+- **Rhythm: speak after the start tone finishes.** The tablet's speech
+  recognizer, not the desk page, plays the start tone. Its sound is not proof
+  the first words will be recognized. If you can glance, wait for **Listening**
+  too; the page waits for the recognizer's `audiostart` to show it. Leave a
+  pause between thoughts and say each command on its own. Recognition can
+  drop words that overlap startup, including on a restart between thoughts.
 - **One page.** A browser runs one live desk page: a second tab waits
   behind the first and stays silent (The page's pairing). Moving to a new
   page in another browser or profile (Incognito included, which pairs for
@@ -1527,7 +1529,7 @@ reload.
 | State | Overlay | What happens |
 | --- | --- | --- |
 | `starting` | Starting. The mic is closed. | Fetches a fresh snapshot, takes the screen wake lock, asks for the grant, then checks again that the frozen target is still selected and available with no request outstanding and no lock, that sends and voice confirm are on, that the page is visible and the tablet has a voice. Requests the snapshot already holds for the target are history; any other request on the target, in any state, or a lock not tied to this conversation's request is *foreign activity* from then on |
-| `listening` | Listening. | The only dictation state. Recognition restarts on each `end`; `no-speech` restarts it |
+| `listening` | Waiting for the mic. / Listening. | The only dictation state. The display says Listening only after the current recognizer reports `audiostart`, until `audioend`, `end` or the page stops it. Recognition restarts on each `end`, including after `no-speech` |
 | `reading` | Speaking. The mic is closed. | A read-back or a cue inside a turn |
 | `sending` | Sending. The mic is closed. | A ticket for the frozen identity, then `POST /desk/api/send {ticket, text, confirm: "voice", grant}`. No retry: a refusal ends the conversation without a spoken closing cue, its reason on screen ("not sent: <reason>" when the refusal proves nothing was handed off), and a send with no usable answer is unknown |
 | `waiting` | Sent. Waiting for the reply. The mic is closed. | After the "Sent." cue; follows the exact request id the send returned |
@@ -1673,7 +1675,7 @@ may still be speaking; wait until it is quiet.
 Spoken cues: "Sent.", "Nothing to send.", "Cleared.", "The draft is
 empty.", "Too long. The draft was cleared.", "Can't send that: <reason>.",
 "No spoken summary." and "Conversation ended: <reason>.". What can be told
-without looking: the start tone marks the mic opening; "Sent." and the
+without looking: wait until the recognizer's start tone has finished before speaking; "Sent." and the
 reply are spoken; waiting is the silence after "Sent."; an eligible end the
 page decided itself may have a spoken cue (below). After "send it" on a sendable draft he
 hears "Sent." or no spoken cue, unless he taps End: no spoken cue means the send was

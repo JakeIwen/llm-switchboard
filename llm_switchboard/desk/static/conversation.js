@@ -144,7 +144,7 @@
     } });
     var cutsAtStart = 0;     // sound.cuts() at the Start tap: more means this conversation cut one off
     var interim = "";
-    var mic = R.create({ env: env, nextId: nextId, dispatch: dispatch,
+    var mic = R.create({ env: env, nextId: nextId, dispatch: dispatch, changed: notify,
       released: deps.draftingReleased || function () {}, phase: function () { return c.phase; }, quietAt: function () { return sound.quietAt(); } });
 
     function nextId() { return ++seq; }
@@ -752,6 +752,7 @@
       return {
         phase: c.phase, active: active(), serial: c.serial, dest: c.dest, label: c.label, draft: c.draft,
         interim: interim, endCue: endCue, stopReplyId: replyId(), stopListening: !!(utt && listener && listener.listening(utt.u)),
+        waitingForMic: c.phase === PHASE.LISTENING && !mic.capturing(),
         reason: c.reason, speaking: !!utt, canStart: canStart(), soundClear: soundClear(),
         reply: L.currentReply(c), ownUnresolved: L.ownUnresolved(c)
       };
