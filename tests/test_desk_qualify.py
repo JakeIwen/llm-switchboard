@@ -12,7 +12,7 @@ from uuid import uuid4
 from llm_switchboard.desk.config import DeskConfig
 from llm_switchboard.desk.qualification import MAX_VERSIONS, VersionQualification, read_qualifications, record_qualification
 from llm_switchboard.desk.qualify import (
-    Answer, DELAY_ENV, HOOKS_HELD, RUN_FILE, RUN_ROOT, SCOPE_PREFIX, SCOPE_SUFFIX, WARM_HAIKU, WARM_SONNET, qualify,
+    Answer, DELAY_ENV, HOOKS_HELD, RUN_SECONDS, RUN_FILE, RUN_ROOT, SCOPE_PREFIX, SCOPE_SUFFIX, WARM_HAIKU, WARM_SONNET, qualify,
 )
 from llm_switchboard.desk.qualify_channel import (
     CATCH_PROMPT, OBSERVER_KEY_ENV, OWN_PROMPT, QUEUE_PROMPT, THROW_PROMPT, TIMEOUT_PROMPT, QualificationChannel,
@@ -168,6 +168,8 @@ class FakeLinux:
             self.finish()
         elif name == "model":
             self.pre(arg)
+            if self.behavior == "burn" and grant["model_switch"] == "allowed":
+                self.now += RUN_SECONDS - 20  # the optional overlap probe hangs
             self.mode = "terminal" if grant["model_switch"] == "terminal" else "held"
             self.held_at = self.now
         else:
@@ -410,6 +412,15 @@ class QualificationTest(unittest.TestCase):
                 self.assertTrue(any(line.startswith("FAIL model overlap") for line in self.report))
                 for name in inventory:
                     self.assertFalse(any(line.startswith(f"SKIP model overlap / {name}") for line in self.report))
+
+    def test_an_optional_probe_that_exhausts_its_time_does_not_cost_the_general_pass(self):
+        run = FakeLinux(["config", "fast"], behavior="burn")
+        self.assertEqual(self.run_qualification(run), 0, self.report)
+        self.assertTrue(self.entry().commands, self.report)
+        self.assertFalse(self.entry().model)
+        self.assertTrue(any("ran out of its time budget" in line and line.startswith("FAIL model overlap")
+                            for line in self.report), self.report)
+        self.assertFalse(run.scopes)
 
     def test_daily_skip_says_what_is_and_is_not_qualified(self):
         for model, phrase in ((True, "already qualified"),

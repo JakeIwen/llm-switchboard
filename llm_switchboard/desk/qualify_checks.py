@@ -1,5 +1,6 @@
 """The qualification run's checks: the terminal driver, screen predicates and each fact's probe."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import re
 import uuid
@@ -20,6 +21,8 @@ HOOKS_HELD = "Running PreModelSwitch hooks"
 WARM_HAIKU = "Reply only QUA44, no tools."
 WARM_SONNET = "Reply only QUA46, no tools."
 APPLIED_HOLD_SECONDS = 0.4
+# The final pinned-binary recheck and the scope cleanup (CLEANUP_SECONDS) follow.
+OPTIONAL_RESERVE_SECONDS = 45
 SUBMIT_RETRIES = 3
 SUBMIT_SETTLE_SECONDS = 0.5
 _FAST = frozenset({"fast", "fast-mode"})
@@ -28,6 +31,15 @@ _FAST = frozenset({"fast", "fast-mode"})
 class Terminal:
     def __init__(self, scope: Scope, launch: Launch, budget: Budget):
         self.scope, self.launch, self.budget = scope, launch, budget
+
+    @contextmanager
+    def optional_window(self, reserve: float):
+        full = self.budget
+        self.budget = full.reserving(reserve)
+        try:
+            yield
+        finally:
+            self.budget = full
 
     def tmux(self, *args: str) -> str:
         result = self.budget.command((*self.scope.tmux, *args), self.launch.env, maximum=1)
@@ -438,6 +450,14 @@ def _checks(term: Terminal, pid: int, checks: Checks) -> tuple[bool, bool]:
     if checks.failed or not clear:
         checks.skip("model overlap", "required runtime facts did not pass")
         return False, False
+    # An optional probe that hangs must not cost the general pass: it gets a
+    # budget that ends early, leaving time for the binary recheck and teardown.
+    with term.optional_window(OPTIONAL_RESERVE_SECONDS):
+        _optional_checks(term, pid, checks)
+    return True, not checks.optional_failures
+
+
+def _optional_checks(term: Terminal, pid: int, checks: Checks) -> None:
     session = term.budget.runtime.session(term.scope.folder, pid)
     listed = term.find("command-list")
     commands = listed and listed.get("commands")
@@ -453,4 +473,3 @@ def _checks(term: Terminal, pid: int, checks: Checks) -> tuple[bool, bool]:
             prepare = (lambda: _switch_fast(term, fast)) if names == _FAST else (lambda: None)
             checks.check(f"model overlap / {label}", lambda: _overlap(term, session, drive, prepare=prepare),
                          optional=True)
-    return True, not checks.optional_failures

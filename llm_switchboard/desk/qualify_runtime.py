@@ -108,12 +108,20 @@ class Budget:
     runtime: Runtime
     until: float
     interrupted: object = lambda: False
+    optional: bool = False
+
+    def reserving(self, seconds: float) -> "Budget":
+        """An optional probe's budget: it ends `seconds` early with a plain
+        failure, leaving the run time for the pinned-binary recheck and teardown."""
+        return Budget(self.runtime, self.until - seconds, self.interrupted, optional=True)
 
     def remaining(self) -> float:
         if self.interrupted():
             raise DeadlineReached("interrupted")
         remaining = self.until - self.runtime.clock()
         if remaining <= 0:
+            if self.optional:
+                raise QualifyFailure("the optional probe ran out of its time budget")
             raise DeadlineReached("deadline reached")
         return remaining
 
