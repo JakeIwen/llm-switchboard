@@ -14,6 +14,7 @@
     var showing = false, retired = false, wanted = win.location.hash === HASH || stored();
     var wake = null, pending = null, wakeTried = false, wakeFailed = false;
     var playing = null, endTimer = null, lastEnd = "", serial = null;
+    var tone = root.DeskEndTone.create(win, conv.reserveSound), toneHandled = null;
     var notices = new Map(), noticeId = 0;
     var view = root.DeskDriveView.create(doc, { el: opts.el, hostBadge: opts.hostBadge, tap: tap,
       dismiss: function (id) { notices.delete(id); render(); } });
@@ -67,6 +68,7 @@
     function setShowing(value) {
       if (value === showing) return;
       showing = value;
+      if (!value) fenceTone();
       if (value) doc.body.setAttribute("data-view", DRIVE);
       else doc.body.removeAttribute("data-view");
       syncWake();
@@ -107,7 +109,11 @@
       return L.tile(t, p.state, L.pageBlocker(p.state, p.start), audio.unheard, playing);
     }
     var actions = Object.freeze({ [L.ACTION.STOP]: stop, [L.ACTION.PLAY]: play,
-      [L.ACTION.START]: function (tile) { if (visible()) opts.start(D.keyOf(tile.target)); } });
+      [L.ACTION.START]: function (tile) {
+        if (!visible()) return;
+        tone.unlock();
+        opts.start(D.keyOf(tile.target));
+      } });
     function tap(bound) {
       var p = opts.page();
       if (!showing || !eligible(p) || overlayOpen()) return;
@@ -121,7 +127,17 @@
       win.clearTimeout(endTimer.handle);
       endTimer = null;
     }
+    function fenceTone() {
+      toneHandled = conv.view().serial;
+      tone.stop();
+    }
+    function updateTone(v) {
+      if (v.phase !== C.PHASE.ENDED || v.endCue === null || toneHandled === v.serial) return;
+      toneHandled = v.serial;
+      if (showing && visible() && v.endCue === false) tone.play();
+    }
     function updateEnd(v) {
+      updateTone(v);
       if (serial !== v.serial) { serial = v.serial; if (v.active) lastEnd = ""; }
       if (!showing || !overlayOpen() || !L.ordinaryEnd(v) || v.speaking) return cancelEnd();
       if (endTimer && endTimer.serial === v.serial && endTimer.reason === v.reason) return;
@@ -180,6 +196,7 @@
     }
     function purge() {
       setShowing(false);
+      fenceTone();
       stop();
       cancelEnd();
       notices.clear();
@@ -188,6 +205,7 @@
     }
     function retire() {
       retired = true;
+      fenceTone();
       cancelEnd();
       syncWake();
       stop();
@@ -198,12 +216,12 @@
     $("drive-toggle").addEventListener("click", switchView);
     win.addEventListener("hashchange", hashChanged);
     doc.addEventListener("visibilitychange", function () {
-      if (!visible()) stop();
+      if (!visible()) { fenceTone(); stop(); }
       syncWake();
     });
 
     return { showing: function () { return showing; }, render: render, purge: purge, retire: retire,
-      remember: remember, reconcile: reconcile, closed: closed, focus: view.focus, overlay: view.overlay };
+      fenceTone: fenceTone, remember: remember, reconcile: reconcile, closed: closed, focus: view.focus, overlay: view.overlay };
   }
   root.DeskDrive = { create: create };
 })(window);

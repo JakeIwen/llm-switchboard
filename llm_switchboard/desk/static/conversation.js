@@ -128,7 +128,7 @@
     var grant = null;        // the grant id this conversation holds
     // {freshUntil} while the closing cue plays: the grant is still held, and
     // beaten and checked like a conversation's, until the cue ends or fails.
-    var closing = null;
+    var closing = null, endCue = null;
     // {id, epoch}: an abandoned grant request, or the release of the grant
     // it brought. Start waits for it, so it can't reach the hub after a
     // newer acquisition and replace that grant (the hub keeps the latest).
@@ -548,8 +548,10 @@
       try {
         env.synth.speak(u);
         if (requestId && deps.replySubmitted) deps.replySubmitted(requestId, c.dest.host);
+        return true;
       } catch (e) {
         if (mine()) u.onerror({ error: "speak failed" });
+        return false;
       }
     }
 
@@ -609,6 +611,7 @@
       });
       wake.release();
       interim = "";
+      endCue = false;
       if (!held) return;
       if (!cue) {
         grant = null;
@@ -617,9 +620,10 @@
       // The cue must not outlive the grant: freshness is still checked every
       // tick, and a lapse, any status but 200 (hubStatus) or any other
       // answer that silences the page (silence) cuts the cue short.
+      endCue = null;
       closing = { freshUntil: c.freshUntil };
       setTimer(TIMER.TICK, LIMITS.TICK_MS);
-      speak(CUE.ENDED + ": " + reason + ".", SAY.END);
+      endCue = speak(CUE.ENDED + ": " + reason + ".", SAY.END);
     }
 
     // The closing cue ended or failed, or was cut: the grant is let go.
@@ -656,6 +660,7 @@
 
     function start(dest) {
       if (!dest || !canStart()) return false;
+      endCue = null;
       cutsAtStart = sound.cuts();
       fetches.forgetLate();
       dispatch({ type: EV.START, dest: Object.freeze({
@@ -716,7 +721,7 @@
     function view() {
       return {
         phase: c.phase, active: active(), serial: c.serial, dest: c.dest, label: c.label, draft: c.draft,
-        interim: interim,
+        interim: interim, endCue: endCue,
         reason: c.reason, speaking: !!utt, canStart: canStart(), soundClear: soundClear(),
         reply: L.currentReply(c), ownUnresolved: L.ownUnresolved(c)
       };
@@ -724,7 +729,7 @@
 
     return {
       start: start, canStart: canStart, blocker: blocker, snapshot: snapshot, track: track, view: view, holds: holds,
-      soundClear: soundClear, stopPageSpeech: stopPageSpeech, hubStatus: hubStatus, bodyLost: bodyLost,
+      reserveSound: sound.reserve, soundClear: soundClear, stopPageSpeech: stopPageSpeech, hubStatus: hubStatus, bodyLost: bodyLost,
       pageSounding: function () { return sound.sounding() > 0; },
       command: function (cmd, draft) {
         if (c.phase !== PHASE.LISTENING || (cmd === L.COMMAND.SEND && (interim || draft !== c.draft))) return notify();

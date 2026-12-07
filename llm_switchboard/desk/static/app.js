@@ -779,7 +779,10 @@
     }
     // Leaving is a silent end whatever visibilityState still says: a page
     // being unloaded or frozen can't be relied on to finish a cue.
-    function leave() { if (!pairing.started()) return; batch(function () { conv.pageExit(); audio.stopSpeaking(); }); }
+    function leave() {
+      if (!pairing.started()) return;
+      batch(function () { drive.fenceTone(); conv.pageExit(); audio.stopSpeaking(); });
+    }
     document.addEventListener("freeze", leave);
     window.addEventListener("pagehide", leave);
   }

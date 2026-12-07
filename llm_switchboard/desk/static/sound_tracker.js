@@ -33,6 +33,7 @@
     var latest = null;
     var quietAt = -Infinity; // the latest end, error or cancel of this page's speech
     var uncertainUntil = 0;  // Start stays refused until then
+    var reservations = 0, reservationGuardUntil = 0;
     var cuts = 0;            // utterances stopped before their end, ever
     var quietHandle = null;  // tells the page when the quiet rules have passed
 
@@ -137,10 +138,26 @@
 
     // Something of this page's may still be sounding at `now`: an utterance
     // with no terminal event, or an uncertain period running.
-    function busy(now) { return sounding.length > 0 || now < uncertainUntil; }
+    function busy(now) {
+      return sounding.length > 0 || reservations > 0 || now < Math.max(uncertainUntil, reservationGuardUntil);
+    }
+
+    function reserve() {
+      reservations++;
+      var held = true;
+      return function release() {
+        if (!held) return;
+        held = false;
+        reservations--;
+        quietAt = env.now();
+        reservationGuardUntil = quietAt + L.LIMITS.GUARD_MS;
+        soundChanged();
+        changed();
+      };
+    }
 
     return {
-      submit: submit, cancel: cancel, track: track, busy: busy, markUncertain: markUncertain,
+      reserve: reserve, submit: submit, cancel: cancel, track: track, busy: busy, markUncertain: markUncertain,
       sounding: function () { return sounding.length; },
       quietAt: function () { return quietAt; },
       cuts: function () { return cuts; }

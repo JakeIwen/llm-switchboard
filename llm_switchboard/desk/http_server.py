@@ -70,6 +70,7 @@ STATIC_ROUTES = {
     "/desk/conversation.js": (STATIC_DIR / "conversation.js", _JS),
     "/desk/drive_logic.js": (STATIC_DIR / "drive_logic.js", _JS),
     "/desk/drive_view.js": (STATIC_DIR / "drive_view.js", _JS),
+    "/desk/end_tone.js": (STATIC_DIR / "end_tone.js", _JS),
     "/desk/drive.js": (STATIC_DIR / "drive.js", _JS),
     "/desk/conversation_view.js": (STATIC_DIR / "conversation_view.js", _JS),
     "/desk/page_audio.js": (STATIC_DIR / "page_audio.js", _JS),
