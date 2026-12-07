@@ -23,7 +23,7 @@ from .qualify import HAIKU, Launch, QualifyFailure, prepare_home, write_probe_js
 def enrolled_probe(config, scope, binary, env):
     # Qualification's extra observer/caller plugins are deliberately not
     # admissible on a real enrolled channel. Test that exact argv separately.
-    child_env = prepare_home(config, scope, env)
+    child_env = prepare_home(config, scope, binary, env)
     child_env.update(XDG_CONFIG_HOME=str(scope.folder / "c"), XDG_STATE_HOME=str(scope.folder / "s"))
     isolated = DeskConfig.from_env(child_env, repo=config.repo)
     versions = isolated.claude_versions_dir

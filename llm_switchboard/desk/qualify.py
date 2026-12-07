@@ -288,7 +288,7 @@ class Launch:
     env: dict[str, str]
 
 
-def prepare_home(config: DeskConfig, scope: Scope, env: dict[str, str]) -> dict[str, str]:
+def prepare_home(config: DeskConfig, scope: Scope, binary: Path, env: dict[str, str]) -> dict[str, str]:
     home, work = (scope.folder / name for name in ("home", "work"))
     for path in (home, work, home / ".claude", scope.folder / "tmp"):
         path.mkdir(mode=0o700)
@@ -316,7 +316,7 @@ def prepare_home(config: DeskConfig, scope: Scope, env: dict[str, str]) -> dict[
 
 
 def _prepare(config: DeskConfig, scope: Scope, binary: Path, env: dict[str, str]) -> Launch:
-    child_env = prepare_home(config, scope, env)
+    child_env = prepare_home(config, scope, binary, env)
     mcp = scope.folder / "mcp.json"
     child_env.update({DELAY_ENV: str(MODEL_DELAY_MS), OBSERVER_KEY_ENV: uuid.uuid4().hex})
     write_probe_json(mcp, {"mcpServers": {"desk": {"command": sys.executable, "args": ["-P", "-B", "-m",
