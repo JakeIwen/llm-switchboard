@@ -124,6 +124,8 @@ test("release timeout refuses fresh Start and Dictate until the exact mic ends",
   h.$("conv-start").click();
   assert.equal(h.recs.length, 2);
   rec.end();
+  assert.match(h.$("stop-listener-warning").textContent, /mic has closed.*Settings/);
+  assert.doesNotMatch(h.$("stop-listener-warning").textContent, /Reload/i);
   assert.equal(h.recs.length, 2);
   assert.equal(h.$("dictate").disabled, false);
   assert.equal(h.$("conv-start").disabled, false);
@@ -218,7 +220,8 @@ for (const release of ["never until after the timeout", "late before the callbac
     }
     assert.equal(h.state(), ended(REASON.REC_HUNG));
     assert.equal(h.store["desk.stopit"], "off");
-    assert.match(h.$("stop-listener-warning").textContent, /The mic did not close/);
+    assert.match(h.$("stop-listener-warning").textContent,
+      release === "late before the callback" ? /mic has closed/ : /The mic did not close/);
     h.$("conv-end").click();
     if (release === "never until after the timeout") {
       assert.equal(h.$("dictate").disabled, true);

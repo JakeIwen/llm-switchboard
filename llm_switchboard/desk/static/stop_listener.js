@@ -7,6 +7,7 @@
   var LIMITS = L.LIMITS, KEY = "desk.stopit";
   var CUT = "Listening for 'stop it' was turned off: speech was cut short while it listened. Reload to try again.";
   var STALL = "Listening for 'stop it' was turned off: speech stalled while it listened. Reload to try again.";
+  var CLOSED = "The mic has closed. Listening for 'stop it' stays off. Turn it on again in Settings.";
   var PERMISSION = "Listening for 'stop it' was turned off: microphone permission was denied. Reload to try again.";
 
   function create(win, env, opts) {
@@ -54,8 +55,9 @@
       var natural = session === rec && qualifies(attachment);
       held = session = null;
       if (rec.timer !== null) env.clearTimeout(rec.timer);
-      if (natural) schedule(attachment, rec.startedAt);
-      else if (!rec.timedOut && rec.due !== null) start(attachment);
+      if (rec.timedOut) { warning = CLOSED; suspended = false; }
+      else if (natural) schedule(attachment, rec.startedAt);
+      else if (rec.due !== null) start(attachment);
       opts.changed(false);
     }
     function schedule(a, startedAt) {
@@ -138,13 +140,16 @@
       return !!reason;
     }
     function setEnabled(value) {
-      enabled = value;
+      enabled = value && !(held && held.timedOut);
+      if (enabled && warning === CLOSED) warning = "";
       save();
       if (!enabled) invalidate();
       opts.changed(false);
     }
     function blocker() {
-      return held ? held.timedOut ? L.BLOCKER.MIC_HUNG : L.BLOCKER.MIC_CLOSING : null;
+      if (!held) return null;
+      if (held.timedOut) return L.BLOCKER.MIC_HUNG;
+      return held.due === null ? L.BLOCKER.NOT_QUIET : L.BLOCKER.MIC_CLOSING;
     }
     function wire($) {
       var box = $("stop-listener-enabled");

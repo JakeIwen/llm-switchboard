@@ -1424,12 +1424,14 @@ revokes results immediately, but is not release. The stop-only listener
 rechecks the current reply on release; if a drafting recognizer never
 releases, the reply can still play and be stopped by tap, with no timeout.
 Drafting recognizers do not wait for other drafting recognizers to release.
-While a stop-only recognizer is unreleased, Start and Dictate report "the mic is
-still closing", and a conversation waits before opening dictation. If release
+While the stop-only listener is listening to a reply, Start and Dictate stay
+refused with the speaking blocker. Once abort is requested they report "the
+mic is still closing", and a conversation waits before opening dictation. If release
 has not arrived `LIMITS.STOP_RELEASE_MS` (2,000 ms) after abort, the listener
 is suspended and switched off, a running conversation ends, and Start and
 Dictate stay refused with "The mic did not close. Reload the page." until that
-recognizer's `end`; a late release starts nothing.
+recognizer's `end`. A late release starts nothing and reports "The mic has
+closed. Listening for 'stop it' stays off. Turn it on again in Settings."
 
 The listener suspends for the page load if an attached reply with a listener
 session errors unexpectedly while listening or within `LIMITS.STOP_BLAME_MS`

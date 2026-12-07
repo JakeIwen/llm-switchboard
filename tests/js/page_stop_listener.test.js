@@ -148,6 +148,18 @@ test("a release timeout still fails closed if saving the switch throws", async (
   h.rec().end();
   await h.advance(L.estimateMs(h.utt().text) * L.SPEECH_DEADLINE_FACTOR);
   assert.equal(h.$("dictate").disabled, false);
+  assert.match(h.$("stop-listener-warning").textContent, /mic has closed/);
+  playFor(h, "r").click();
+  h.utt().fire("start");
+  assert.equal(h.recs.length, 1);
+  h.utt().fire("end");
+  const box = h.$("stop-listener-enabled");
+  box.checked = true;
+  box.dispatch("change");
+  playFor(h, "r").click();
+  h.utt().fire("start");
+  assert.equal(h.recs.length, 2);
+  assert.equal(h.$("stop-listener-warning").hidden, true);
 });
 
 test("Dictate prevents Desk auto and Play; already playing audio prevents Dictate", async () => {
@@ -267,3 +279,19 @@ for (const release of [true, false]) {
     }
   });
 }
+
+test("Drive and drafting controls distinguish speaking from a closing stop-only mic", async () => {
+  const h = await paired(undefined, { hash: "#drive" });
+  await after(h, [reply("r")]);
+  await h.advance(0);
+  h.utt().fire("start");
+  for (const id of ["drive-blocker", "conv-why", "dictate-why"]) {
+    assert.ok(h.$(id).textContent.includes(L.BLOCKER.NOT_QUIET), id);
+  }
+  assert.equal(h.$("conv-start").disabled, true);
+  assert.equal(h.$("dictate").disabled, true);
+  stop(h).click();
+  for (const id of ["drive-blocker", "conv-why", "dictate-why"]) {
+    assert.ok(h.$(id).textContent.includes(L.BLOCKER.MIC_CLOSING), id);
+  }
+});
