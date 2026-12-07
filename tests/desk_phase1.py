@@ -18,14 +18,15 @@ REPO = Path(__file__).resolve().parent.parent
 PHASE1_COMMIT = "d024217"
 
 
-def phase1_root(case: unittest.TestCase) -> Path:
+def phase1_root(case: unittest.TestCase, revision: str | None = None) -> Path:
     """A directory holding the phase 1 `llm_switchboard` package; SkipTest,
     naming the reason, when the commit isn't in the local repository."""
-    found = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", f"{PHASE1_COMMIT}^{{commit}}"],
+    revision = PHASE1_COMMIT if revision is None else revision
+    found = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", f"{revision}^{{commit}}"],
                            capture_output=True)
     if found.returncode != 0:
-        raise unittest.SkipTest(f"phase 1 commit {PHASE1_COMMIT} is not in the local repository")
-    archive = subprocess.run(["git", "-C", str(REPO), "archive", "--format=tar", PHASE1_COMMIT, "llm_switchboard"],
+        raise unittest.SkipTest(f"desk compatibility commit {revision} is not in the local repository")
+    archive = subprocess.run(["git", "-C", str(REPO), "archive", "--format=tar", revision, "llm_switchboard"],
                              capture_output=True, check=True)
     root = Path(tempfile.mkdtemp(prefix="desk-phase1"))
     case.addCleanup(shutil.rmtree, root, True)

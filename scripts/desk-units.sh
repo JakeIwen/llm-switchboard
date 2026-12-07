@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs and reconciles the voice desk's user units; install.sh calls it
-# after the picker unit. Usage: desk-units.sh <repo> <local.env path>.
+# after the picker unit. Usage: desk-units.sh <repo> <local.env path> [--install-commands].
 # Reconciling matters because `enable --now` leaves an active unit running on
 # its old process: a rotated TLS leaf, a changed unit file or a new adb serial
 # only takes effect after a restart. Every action is printed.
@@ -129,4 +129,9 @@ else
     echo "Tablet link not enabled: set DESK_ADB_SERIAL=<adb serial> in $env_file (adb devices lists it), then rerun install.sh."
   fi
   rm -f "$applied_file"
+fi
+
+# Use the same TLS decision that actually started the hub, not a second file check.
+if [ "$desk_tls" = 1 ] && [ "${3:-}" = --install-commands ]; then
+  "$repo/bin/llm-switchboard" desk install-commands
 fi

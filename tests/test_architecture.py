@@ -24,6 +24,7 @@ DESK_PI = {
     "command_fence", "command_ops", "hub_command",
     "durable_write", "enrollment_views", "grants", "http_server", "hub", "hub_enrollment", "hub_link_ops",
     "hub_managed", "hub_pairing", "hub_state", "labels", "link_admission", "link_authorize", "link_candidates",
+    "install_cli", "install_drain", "install_probe",
     "managed_marker", "managed_pane", "managed_recovery",
     "link_fence", "link_hub", "link_pump", "link_session", "link_views", "locks", "operator", "page_build",
     "pairing_tokens", "peer", "remote_enrollment", "session_list", "startup_ack", "startup_identity", "startup_registry",

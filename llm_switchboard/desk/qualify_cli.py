@@ -12,6 +12,10 @@ def register(subparsers, dispatch) -> None:
 
 
 def run(args, config) -> int:
+    return run_qualification(config, keep=args.keep, if_unqualified=args.if_unqualified)
+
+
+def run_qualification(config, *, keep=False, if_unqualified=False, install_check=None) -> int:
     if sys.platform != "linux":
         print("FAIL qualification: requires Linux with a systemd user manager", file=sys.stderr)
         return 2
@@ -25,8 +29,8 @@ def run(args, config) -> int:
 
     before = {signum: signal.signal(signum, interrupt) for signum in (signal.SIGINT, signal.SIGTERM)}
     try:
-        return qualify(config, keep=args.keep, if_unqualified=args.if_unqualified, interrupted=lambda: cancelled,
-                       report=lambda text: print(text, flush=True))
+        return qualify(config, keep=keep, if_unqualified=if_unqualified, interrupted=lambda: cancelled,
+                       report=lambda text: print(text, flush=True), install_check=install_check)
     finally:
         for signum, handler in before.items():
             signal.signal(signum, handler)

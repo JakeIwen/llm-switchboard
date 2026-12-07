@@ -436,6 +436,22 @@ class CommandPolicyTest(CommandCase):
         self.channel_state(ch, version="2.1.999")
         self.assert_prompt(ch)
 
+    def test_install_drain_blocks_new_admissions_and_survives_restart(self):
+        ch = self.connect()
+        job, _ = self.start_command(ch)
+        draining = self.pool.submit(run_desk_cli, self.home, "install-drain")
+        wait_until(lambda: self.operator()["commands_enabled"] is False)
+        self.assertFalse(draining.done())
+        self.result(ch)
+        self.assert_ack(ch)
+        self.assertEqual(job.result(3)[1]["state"], "ran")
+        completed = draining.result(8)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(self.post(COMMAND, self.command_body(op=NEXT_OP))[0], 409)
+        self.hub.close()
+        self.hub = self.start_hub()
+        self.assertIs(self.operator()["commands_enabled"], False)
+
     def test_switch_update_repairs_a_non_boolean_without_dropping_valid_values(self):
         from llm_switchboard.desk.enrollment import DeskSettings
 

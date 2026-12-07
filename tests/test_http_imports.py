@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 
+from desk_fixtures import make_home
+
 REPO = Path(__file__).resolve().parents[1]
 HEAVY = {"fastapi", "starlette", "uvicorn", "pydantic", "pydantic_core"}
 # -I removes the checkout; this single test bootstrap supplies only its explicit
@@ -49,13 +51,15 @@ class LightImportsTest(unittest.TestCase):
                 (["index"], "", 0, "search_indexer"),
                 (["settings"], "", 0, "settings_cli"),
                 (["desk", "flags"], "", 0, "desk.cli"),
+                (["desk", "install-drain"], "", 0, "desk.install_drain"),
                 (["name-check", "--cwd", str(root), "--session", "01234567-89ab-cdef-0123-456789abcdef"],
                  "Unused title", 0, "name_check"),
             ]
             for args, stdin, code, module in cases:
                 with self.subTest(command=args[0]):
+                    case_env = {**env, "HOME": str(make_home(self))} if args[-1] == "install-drain" else env
                     result = subprocess.run([sys.executable, "-I", "-X", "importtime", "-c", BOOTSTRAP,
-                                             str(REPO), *args], cwd=root, env=env, input=stdin,
+                                             str(REPO), *args], cwd=root, env=case_env, input=stdin,
                                             capture_output=True, text=True, timeout=30)
                     self.assertEqual(result.returncode, code, result.stderr[-2000:])
                     imports = {line.rsplit("|", 1)[-1].strip() for line in result.stderr.splitlines()

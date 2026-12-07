@@ -4,6 +4,7 @@ The user scope, not a process name or socket scan, owns cleanup. The runtime
 adapter is injectable; no fake can turn missing evidence into a passing check.
 """
 
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import os
@@ -287,7 +288,7 @@ class Launch:
     env: dict[str, str]
 
 
-def _prepare(config: DeskConfig, scope: Scope, binary: Path, env: dict[str, str]) -> Launch:
+def prepare_home(config: DeskConfig, scope: Scope, env: dict[str, str]) -> dict[str, str]:
     home, work = (scope.folder / name for name in ("home", "work"))
     for path in (home, work, home / ".claude", scope.folder / "tmp"):
         path.mkdir(mode=0o700)
@@ -301,12 +302,17 @@ def _prepare(config: DeskConfig, scope: Scope, binary: Path, env: dict[str, str]
     fd = os.open(home / ".claude" / ".credentials.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as stream:
         stream.write(creds)
-    mcp = scope.folder / "mcp.json"
     # tmux's first server inherits the scope command's environment; filter
     # the parent instead of carrying Claude config, auth, routing or tmux vars.
     child_env = {k: v for k, v in env.items() if k in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "USER", "LOGNAME")}
     child_env.update(PATH=os.defpath, LANG="C.UTF-8", HOME=str(home), SHELL="/bin/sh",
                      TMPDIR=str(scope.folder / "tmp"), CLAUDE_CONFIG_DIR=str(home / ".claude"), DISABLE_AUTOUPDATER="1")
+    return child_env
+
+
+def _prepare(config: DeskConfig, scope: Scope, binary: Path, env: dict[str, str]) -> Launch:
+    child_env = prepare_home(config, scope, env)
+    mcp = scope.folder / "mcp.json"
     child_env.update({DELAY_ENV: str(MODEL_DELAY_MS), OBSERVER_KEY_ENV: uuid.uuid4().hex})
     write_probe_json(mcp, {"mcpServers": {"desk": {"command": sys.executable, "args": ["-P", "-B", "-m",
                      "llm_switchboard.desk.qualify_channel", str(scope.folder)], "env": {
@@ -405,7 +411,7 @@ def _pane_identity(term: Terminal, config: DeskConfig, scopes: Scopes, binary: P
     return entry
 
 
-def _start(term: Terminal, config: DeskConfig, scopes: Scopes, binary: Path):
+def _start(term: Terminal, config: DeskConfig, scopes: Scopes, binary: Path, check=None):
     scope = term.scope
     result = term.budget.command(("systemd-run", "--user", "--scope", f"--unit={scope.unit}", "--slice=-.slice",
                                   "--collect", "-p", f"RuntimeMaxSec={SCOPE_SECONDS}", *scope.tmux, "new-session", "-d",
@@ -417,8 +423,11 @@ def _start(term: Terminal, config: DeskConfig, scopes: Scopes, binary: Path):
     capture = term.screen(lambda s: desk_startup_selection(s) == DESK_WARNING_ACCEPT_OPTION or _idle(s), "unrecognized Claude startup screen", 30)
     if desk_startup_selection(capture) == DESK_WARNING_ACCEPT_OPTION:
         term.keys("Enter")
-    term.wait(lambda: term.find("hello", role="runner") and term.find("hello", role="guard")
-              and term.find("session-start", session=term.launch.session), "two plugin hellos and session proof missing", 30)
+    if check is None:
+        term.wait(lambda: term.find("hello", role="runner") and term.find("hello", role="guard")
+                  and term.find("session-start", session=term.launch.session), "two plugin hellos and session proof missing", 30)
+    else:
+        check(term, pinned)
     term.screen(_idle, "the pinned session did not reach an idle editor", 30)
     return pinned
 
@@ -680,22 +689,30 @@ def _checks(term: Terminal, pid: int, checks: Checks) -> tuple[bool, bool]:
     return True, not checks.optional_failures
 
 
-def _run_probe(config, binary, root, slice_path, scopes, budget, report, *, keep):
+def _run_probe(config, binary, root, slice_path, scopes, budget, report, *, keep, install_check=None):
     scope = Scope(Path(tempfile.mkdtemp(dir=root, prefix="")), slice_path)
     requested = False
     commands = model = False
     completed = False
     unsettled = False
     try:
-        scope.save()
-        launch = _prepare(config, scope, binary, scopes.env)
-        terminal = Terminal(scope, launch, budget)
-        requested = True
-        pinned = _start(terminal, config, scopes, binary)
-        report(f"PASS version pin: {binary.name}; executable and pane are in the private scope")
-        commands, model = _checks(terminal, pinned.pid, Checks(report))
-        _pane_identity(terminal, config, scopes, binary, pinned)
-        budget.remaining()
+        with ExitStack() as stack:
+            scope.save()
+            if install_check is None:
+                launch, check = _prepare(config, scope, binary, scopes.env), None
+            else:
+                launch, check = stack.enter_context(install_check(config, scope, binary, scopes.env))
+            terminal = Terminal(scope, launch, budget)
+            requested = True
+            pinned = _start(terminal, config, scopes, binary, check)
+            if check is None:
+                report(f"PASS version pin: {binary.name}; executable and pane are in the private scope")
+                commands, model = _checks(terminal, pinned.pid, Checks(report))
+            else:
+                report("PASS disposable enrolled session: pinned mod argv and both plugin hellos")
+                commands = True
+            _pane_identity(terminal, config, scopes, binary, pinned)
+            budget.remaining()
         completed = True
     except LaunchUnsettled as exc:
         unsettled = True
@@ -730,7 +747,7 @@ def _run_probe(config, binary, root, slice_path, scopes, budget, report, *, keep
 
 
 def qualify(config: DeskConfig, *, keep=False, if_unqualified=False, runtime=None, env=None,
-            interrupted=lambda: False, report=print) -> int:
+            interrupted=lambda: False, report=print, install_check=None) -> int:
     """Check the installed version and replace only its record, under the run lock."""
     runtime = Runtime() if runtime is None else runtime
     env = dict(os.environ if env is None else env)
@@ -742,6 +759,12 @@ def qualify(config: DeskConfig, *, keep=False, if_unqualified=False, runtime=Non
             slice_path = scopes.root_slice(budget)
             root = _runtime_root(env, budget)
             scopes.recover(root, slice_path, budget)
+            if install_check is not None:
+                smoke = _run_probe(config, binary, root, slice_path, scopes, budget, report,
+                                   keep=False, install_check=install_check)
+                if smoke is None or not smoke[0]:
+                    return 1
+                budget = Budget(runtime, runtime.clock() + RUN_SECONDS, interrupted)
             if if_unqualified:
                 try:
                     current = read_qualifications(config.qualified_claude_file).for_version(binary.name)
