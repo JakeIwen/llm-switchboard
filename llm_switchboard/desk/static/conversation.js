@@ -161,7 +161,7 @@
         while (queue.length) {
           var next = queue.shift();
           next.now = env.now();
-          next.quietAt = sound.quietAt();
+          next.quietAt = sound.quietAt(); next.stopGuardUntil = sound.stopGuardUntil();
           next.releaseDue = listener ? listener.releaseDue() : null;
           next.uncertainUntil = sound.uncertainUntil(next.type === EV.STOP_TERMINAL && settlement ? settlement.entry : null);
           if (next.type === EV.STOP_REPLY) next.liveReplyId = replyId();
@@ -191,7 +191,7 @@
     RUN[FX.TICKET] = requestTicket;
     RUN[FX.SEND] = function (fx) { postSend(fx.ticket, fx.text); };
     RUN[FX.CUT_REPLY] = cutReply;
-    RUN[FX.SETTLED_CUT] = function () { sound.settledCut(settlement.entry); abandonSettlement(); };
+    RUN[FX.SETTLED_CUT] = function (fx) { sound.settledCut(settlement.entry, fx.until); abandonSettlement(); };
     RUN[FX.END] = function (fx) { teardown(fx.reason, fx.cue); };
 
     function run(fx) { RUN[fx.fx](fx); }

@@ -1381,7 +1381,9 @@ listener can listen during reply speech, but never contributes to a draft.
 There is one exception for a reply the controller was asked to stop: before
 `LIMITS.STOP_SETTLE_MS` (3,000 ms), that same utterance's first terminal
 `end`, or `error` with code `interrupted` or `canceled`, settles the cut.
-After `LIMITS.STOP_GUARD_MS` (1,500 ms), other sound uncertainties, listener
+The page sound tracker keeps the 1,500 ms `LIMITS.STOP_GUARD_MS` deadline
+from settlement, even after an end and Close. It gates all drafting mics
+and automatic Drive reading. After that guard, other sound uncertainties, listener
 release and a fresh admission check, dictation can resume. Another error or
 expiry ends the conversation; another utterance's terminal event cannot settle
 the cut. The tablet's cancel event and this guard for cancel while listening

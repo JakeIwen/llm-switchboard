@@ -33,7 +33,7 @@
     var latest = null;
     var quietAt = -Infinity; // the latest end, error or cancel of this page's speech
     var uncertainty = new Map(), retiredCut = 0;
-    var reservations = 0, reservationGuardUntil = 0;
+    var reservations = 0, reservationGuardUntil = 0, stopGuardUntil = 0;
     var cuts = 0;            // utterances stopped before their end, ever
     var quietHandle = null;  // tells the page when the quiet rules have passed
 
@@ -63,14 +63,18 @@
       return retiredCut > number || Array.from(uncertainty.values()).some(function (cut) { return cut.number > number; });
     }
 
-    function settledCut(entry) { uncertainty.delete(entry); soundChanged(); }
+    function settledCut(entry, until) {
+      uncertainty.delete(entry);
+      stopGuardUntil = Math.max(stopGuardUntil, until);
+      soundChanged();
+    }
 
     // Start's quiet period and the guard pass with time, not with an event:
     // one timer tells the page when they have.
     function soundChanged() {
       if (quietHandle !== null) env.clearTimeout(quietHandle);
       quietHandle = null;
-      var wait = Math.max(uncertainUntil(), quietAt + L.LIMITS.GUARD_MS) - env.now();
+      var wait = Math.max(uncertainUntil(), stopGuardUntil, quietAt + L.LIMITS.GUARD_MS) - env.now();
       if (wait > 0) quietHandle = env.setTimeout(function () { quietHandle = null; changed(); }, wait);
     }
 
@@ -171,7 +175,7 @@
     // Something of this page's may still be sounding at `now`: an utterance
     // with no terminal event, or an uncertain period running.
     function busy(now) {
-      return sounding.length > 0 || reservations > 0 || now < Math.max(uncertainUntil(), reservationGuardUntil);
+      return sounding.length > 0 || reservations > 0 || now < Math.max(uncertainUntil(), reservationGuardUntil, stopGuardUntil);
     }
 
     function reserve() {
@@ -192,7 +196,7 @@
       settledCut: settledCut, uncertainUntil: uncertainUntil, unsettledSince: unsettledSince,
       reserve: reserve, submit: submit, cancel: cancel, track: track, busy: busy, markUncertain: markUncertain,
       sounding: function () { return sounding.length; },
-      quietAt: function () { return quietAt; },
+      quietAt: function () { return quietAt; }, stopGuardUntil: function () { return stopGuardUntil; },
       cuts: function () { return cuts; }
     };
   }

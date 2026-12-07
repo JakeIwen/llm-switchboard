@@ -73,7 +73,7 @@
       posted: false, evidence: null,
       current: null, seenCurrent: false, sentCueLive: false, pendingReply: null,
       // Which mic opening the pending guard timer is for: "turn" or "resume".
-      guardFor: null, stopGuardAt: null, settlement: null,
+      guardFor: null, guardAfterStop: false, settlement: null,
       quickEnds: 0, listenAt: null, freshUntil: 0, snap: null,
       // The drafting deadlines as absolute times; their timers may fire late.
       turnAt: null, idleAt: null,
@@ -204,7 +204,8 @@
     c.draft = "";
     c.frozenText = null;
     c.pendingReply = null;
-    c.guardFor = c.settlement = c.stopGuardAt = null;
+    c.guardFor = c.settlement = null;
+    c.guardAfterStop = false;
     fx.push({ fx: FX.END, reason: c.reason, cue: !silent && SPOKEN_ENDS.indexOf(reason) !== -1 });
   }
 
@@ -231,8 +232,8 @@
     var why = admissionProblem(c, ev);
     if (why) return finish(c, fx, why);
     if (ev.releaseDue != null && ev.now >= ev.releaseDue) return finish(c, fx, REASON.REC_HUNG);
-    var due = ev.quietAt + LIMITS.GUARD_MS;
-    if (c.stopGuardAt !== null) due = Math.max(due, c.stopGuardAt, ev.uncertainUntil || 0);
+    var due = Math.max(ev.quietAt + LIMITS.GUARD_MS, ev.stopGuardUntil || 0);
+    if (c.guardAfterStop) due = Math.max(due, ev.uncertainUntil || 0);
     if (ev.releaseDue != null) due = Math.max(due, ev.releaseDue);
     var wait = due - ev.now;
     if (wait > 0) {
@@ -243,7 +244,7 @@
     if (c.guardFor) fx.push(clearTimer(TIMER.GUARD));
     c.guardFor = null;
     c.phase = PHASE.LISTENING;
-    c.stopGuardAt = null;
+    c.guardAfterStop = false;
     if (newTurn) {
       c.draft = "";
       c.quickEnds = 0;
@@ -510,9 +511,10 @@
     if (!ev.settled || ev.now >= c.settlement.due) return finish(c, fx, REASON.SPEECH);
     c.settlement = null;
     c.phase = PHASE.SPEAKING;
-    c.stopGuardAt = ev.now + LIMITS.STOP_GUARD_MS;
-    fx.push(clearTimer(TIMER.STOP_SETTLE), { fx: FX.SETTLED_CUT });
-    toListening(c, ev, fx, true);
+    c.guardAfterStop = true;
+    var until = ev.now + LIMITS.STOP_GUARD_MS;
+    fx.push(clearTimer(TIMER.STOP_SETTLE), { fx: FX.SETTLED_CUT, until: until });
+    toListening(c, Object.assign({}, ev, { stopGuardUntil: until }), fx, true);
   }
 
   var DRAFTING = {};

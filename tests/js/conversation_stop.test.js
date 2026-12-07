@@ -111,6 +111,7 @@ test("release timeout refuses fresh Start and Dictate until the exact mic ends",
   h.utt().fire("start");
   const rec = h.rec();
   h.rec().hear("stop it");
+  await settle();
   await h.advance(LIMITS.STOP_RELEASE_MS);
   assert.equal(h.state(), ended(REASON.REC_HUNG));
   assert.equal(h.store["desk.stopit"], "off");
@@ -308,3 +309,27 @@ test("settling a long reply does not erase the separate uncertainty of another t
   assert.equal(h.recs.length, 2);
   assert.equal(h.ctl.soundClear(), true);
 });
+
+for (const control of ["dictate", "conv-start"]) {
+  test(`the settled cut still fences ${control} through a silent end and Close`, async () => {
+    const h = await replying();
+    h.cancelTiming = "sync";
+    h.onRecAbort = (rec) => rec.end();
+    h.utt().fire("start");
+    stop(h).click();
+    await h.answer(POLL, 503, { error: "bad status" });
+    assert.equal(h.state(), ended(REASON.CALL_FAILED + ": HTTP 503"));
+    h.$("conv-end").click();
+    await h.advance(1000); // the state poll retries after the 503
+    await h.answer(POLL, 200, snap());
+    assert.equal(h.$(control).disabled, true);
+    await h.advance(LIMITS.STOP_GUARD_MS - 1000 - 1);
+    assert.equal(h.$(control).disabled, true);
+    await h.advance(1);
+    assert.equal(h.$(control).disabled, false);
+    h.$(control).click();
+    await settle();
+    if (control === "dictate") assert.equal(h.recs.length, 3);
+    else assert.notEqual(h.$("conv-overlay").hidden, true);
+  });
+}
