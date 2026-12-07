@@ -9,7 +9,8 @@ through the channel's `reply` tool.
 
 Beside the reviewed tap, the page offers **conversation mode** (below): one
 tap starts a conversation with one session, sent on a spoken "send it" or
-Drive's Send tap and answered aloud.
+Drive's Send tap and answered aloud. Reviewed slash drafts can run
+[terminal commands](#terminal-commands) in a managed Pi terminal.
 
 Phase 2 (the Mac link, below) was installed on the Pi and Mac on 2026-11-24.
 Phase 3 (a "prime" orchestrator) is not designed.
@@ -21,8 +22,25 @@ check in "Conversation mode" is recommended.
 
 | Module | Role | Concern |
 | --- | --- | --- |
-| `desk/config.py` | model | `DeskConfig`: paths, port 8796, pinned channel argv and launch flags |
-| `desk/protocol.py` | model | Channel socket framing and messages; the delivery suffix and channel instructions |
+| `desk/config.py` | model | `DeskConfig`: paths, port 8796, pinned channel argv, channel launch flags and Pi-only plugin flags |
+| `desk/protocol.py` | model | Channel socket framing, including command capability; the delivery suffix and channel instructions |
+| `desk/command_rule.py` | rules | Command allow-list, argument rule and expanded steps |
+| `desk/command_protocol.py` | model | Command frames, bounded result shapes and settlement evidence |
+| `desk/terminal_status.py` | rules | Bounded `/status` footer extraction from plain tmux output |
+| `name_check.py` | entry | Light, strict folder uniqueness check for `/rename` |
+| `desk/command_ops.py` | rules | Hub command operations, claims and writer accounting (a `HubState` mixin) |
+| `desk/command_fence.py` | adapter | Durable unresolved ledger and its exclusive lock |
+| `desk/channel_commands.py` | rules | Channel command tickets, plugin tools and execution fence |
+| `desk/hub_command.py` | runtime | Command admission and dispatch, managed proof, `/status` capture and settlement (a `Hub` mixin) |
+| `desk/qualification.py` | adapter | Version qualification record, strict reads and bounded writes |
+| `desk/qualify.py` | runtime | Disposable Pi qualification probes and scoped teardown |
+| `desk/qualify_channel.py` | runtime | Private MCP server and probe evidence for qualification |
+| `desk/qualify_cli.py` | entry | `desk qualify-claude`, flags and signals |
+| `desk-mod/runner/` | plugin | Runs only declared built-ins; the rule vectors in `hooks/command_rule_cases.json` have a checked TypeScript mirror for the sealed plugin tests |
+| `desk-mod/guard/` | plugin | Checks runner-origin commands at execution and records the outcome |
+| `tests/test_desk_mod_plugins.py` | test | Tests and validates both plugin roots with the installed engine |
+| `desk/static/command_rule.js`, `terminal_logic.js`, `terminal_view.js`, `terminal_commands.js`, `command_store.js` | page | Command rules, pure page decisions, result display, tracked sender, and unresolved-op storage, respectively |
+| `systemd/llm-switchboard-desk-qualify.service`, `llm-switchboard-desk-qualify.timer` | unit | User oneshot and daily timer, installed with the desk when TLS is present |
 | `desk/text_rule.py` | rules | The prompt text rule (`check_text`, `normalize_text`); mirrored by `static/text_rule.js` over `text_rule_cases.json` |
 | `desk/model.py` | model | `RequestState`, `Registration`, request/ticket/token/pairing records, limits |
 | `desk/refusals.py` | model | `Refusal`: every reason the hub's HTTPS API and operator socket refuse with (hub, state, grants, HTTP layer) and the text rule's reasons, declared once, each with its `Delivery` class (whether a send refused with it was certainly not handed off) and `NOT_SENT`; `tests/test_desk_refusals.py` fails on a refusal raised in those modules without it. The startup acknowledgement keeps its own `StartupRefusal` |
@@ -37,7 +55,7 @@ check in "Conversation mode" is recommended.
 | `desk/token_revoke.py` | entry | `desk revoke [--token ID]`: through the hub when one answers, else the offline edit of `tokens.json` under the run lock's probe; its messages and exit codes |
 | `desk/session_list.py` | adapter | `GET /desk/api/sessions`: the kept sessions a tablet can enroll, from one bounded read of the switchboard's store, labelled through `labels.py` |
 | `desk/locks.py` | adapter | The target lock file (written through `durable_write`, so it is synced before handoff; refuses on unreadable, oversize, malformed or full) |
-| `desk/enrollment.py` | adapter | `enrolled.json` and `desk-settings.json` (`sends_enabled`, `voice_confirm_enabled`): read through `bounded_read`, written and locked through `JsonFile`; `FailedReads` logs a broken file once when it breaks and once when it reads again or is gone |
+| `desk/enrollment.py` | adapter | `enrolled.json` and `desk-settings.json` (`sends_enabled`, `voice_confirm_enabled`, `commands_enabled`): bounded reads, locked updates and durable settings writes; `FailedReads` logs a broken file once when it breaks and once when it reads again or is gone |
 | `desk/grants.py` | rules | Conversation grants (a `HubState` mixin): the one-page rule, grant, beat and end, the voice-send checks at `begin_send` and `hand_off`, the voice gate's in-memory copy; refusal reasons |
 | `desk/page_build.py` | adapter | `PageFiles`: the page files read once at hub start and served from memory, and their build id (`<meta name="desk-build">`), which a pairing claim must match |
 | `desk/bounded_read.py` | adapter | `read_bounded`: one non-blocking open, no link followed, a regular file only, at most N bytes (absent vs. unreadable); shared by enrollment and `startup_registry` |
@@ -49,9 +67,9 @@ check in "Conversation mode" is recommended.
 | `desk/channel.py` | runtime | The channel server: MCP over stdio plus the hub socket client |
 | `desk/hub.py` | runtime | Wires the state, the channel socket, the operator socket and HTTPS |
 | `desk/http_server.py` | adapter | HTTPS (stdlib `ssl` + `ThreadingHTTPServer`), Host/Origin/credential guards (bare token or bearer, per route), long-poll |
-| `desk/operator.py` | adapter | The 0600 operator socket and its client (`pair`, `revoke`, `sends`, `voice`, `status`, `clear`, `enroll`, `unenroll`, `startup_view`, `startup_ack`) |
-| `desk/cli.py` | entry | `llm-switchboard desk serve|pair|revoke|status|enroll|unenroll|sends|voice|ack|flags|install-config` |
-| `launcher.py`, `supervisor.py` | runtime | Start a kept Pi session through `claudepd`, adding desk flags only if enrolled at launch |
+| `desk/operator.py` | adapter | The 0600 operator socket and its client (`pair`, `revoke`, `sends`, `voice`, `commands`, `status`, `clear`, `enroll`, `unenroll`, `startup_view`, `startup_ack`) |
+| `desk/cli.py` | entry | `llm-switchboard desk serve|pair|revoke|status|enroll|unenroll|sends|voice|commands|qualify-claude|ack|flags|install-config` |
+| `launcher.py`, `supervisor.py` | runtime | Start a kept Pi session through `claudepd`, adding the channel and plugin flags only if enrolled at launch |
 | `screen.py`, `supervisor_state.py` | rules | Identify the complete development-channel dialog and its selected option, and report `startup_blocked` without restarting the session |
 | `tmux.py` | adapter | `Tmux.panes()` (pane id, pid, copy mode, by `@car_session`; raises when tmux fails rather than reading as no panes), `capture(..., check=True)`, and `send_enter_if(pane_id, PaneGuard)`, the server-side guarded Enter the acknowledgement uses |
 | `desk/static/` | page | The tablet page: plain HTML/CSS/JS, no build step, Chrome 119. Scripts, in load order: `text_rule.js` (the text rule's mirror), `desk_logic.js` (the tap flow's pure decisions), `desk_hosts.js` (the words and rules for hosts, the Mac link and the enrollment lists), `activity_view.js` (activity chips and poll freshness), `stable_dom.js` (keep controls when their markup matches), `conversation_vocabulary.js` (conversation mode's vocabulary, declared once: phases, commands, cues, end reasons, limits, Start's blockers), `conversation_logic.js` (conversation mode's pure reducer, which re-exports that vocabulary, and `startBlocker`), `sound_tracker.js` (the page's own sound: every utterance it submitted until its end, error or the page's cancel, the guard's start, uncertain periods and the overdue watchdog), `conversation_answers.js` (what the hub's answers to a conversation's calls establish, for the controller), `conversation_timers.js` (the conversation's timers and its fetches' deadlines, each kept as the time it is due, and `heard()`, the one order every event from outside them is applied in: one that silences the page before any overdue timer, any other only after every limit already due has applied), `conversation_fetches.js` (the kinds of fetch a conversation can have and each one's own limit, the fetches in flight, one of each kind, which answer is still current, and the two answers an end still listens for), `conversation_recognition.js` (the conversation's speech recognizer, one at a time, its callbacks honored only while it is current), `conversation.js` (the conversation controller: every mic, sound and send effect, no DOM; `app.js` gives it every status line the hub sends, on any call, as it arrives (its `hubStatus()`, the gate), and every snapshot the page receives (its `snapshot(state, from)`, whichever call brought it)), `conversation_view.js` (the Start control and the overlay; renders only), `page_audio.js` (the tap flow's own sound: reply speech, Play and one-shot Dictate, deferring to the controller), `startup.js` (the startup-blocked view), `link_view.js` (the Mac link's lines), `enroll_view.js` (Settings' enrollment: the lists, the Pi sessions that can be enrolled, the typed form), `hub_api.js` (the page's one way to the hub: `app.js`'s `api`, through which every call goes; after a 412 it sends nothing), `page_session.js` (the page's credential: the `desk-page` Web Lock, the stored token, pairing, each load's activation and the bearer, the pairing id), `page_retire.js` (a 412 retires the page: the one decision between a reload and the warning), `app.js` (wiring and the tap flow). Node tests in `tests/js/` |
@@ -71,12 +89,19 @@ All 0600 in 0700 directories.
 | Path (`DeskConfig`) | Content | Bound |
 | --- | --- | --- |
 | `config_dir/enrolled.json` | `{"sessions": {<session id>: {"since": <unix s>}}}` and nothing else; an unreadable file (anything but a regular file, such as a FIFO or a link, or over 64 KiB, counts as unreadable and is never waited on), or any key or record of another shape (a `null` record, an extra field), makes the whole file malformed: the hub publishes no Pi or Mac enrollment, the supervisor launches without desk flags, and the startup acknowledgement, enroll and Pi unenroll refuse (503). An enroll needs both enrollment files readable; Pi unenroll needs only this file, and Mac unenroll needs only `enrolled-hosts.json` | 64 sessions, 64 KiB |
-| `config_dir/desk-settings.json` | `{"sends_enabled": false, "voice_confirm_enabled": false}`, both switches off by default; read the same bounded way, and anything unreadable reads as both off. `desk sends` and `desk voice` each change one key in one locked read-modify-write that keeps the other (a file holding only one key keeps it; a broken file is replaced, and the other switch then reads as off); any other key is dropped | fixed, 64 KiB |
+| `config_dir/desk-settings.json` | `sends_enabled`, `voice_confirm_enabled`, `commands_enabled`; all default off. A locked update preserves the other valid booleans. A command switch write always syncs the file and directory, even if unchanged | fixed, 64 KiB |
+| `config_dir/command-unsettled.json` | Durable pending-command fence, no arguments or output. Missing means empty for routing; an unreadable file blocks Pi routing | 64 entries, 32 KiB |
+| `config_dir/command-unsettled.lock` | File lock shared by updates to the command fence | fixed |
+| `config_dir/qualified-claude.json` | Exact native versions, qualification date, and results for commands and model switching | 10 versions, 8 KiB |
+| `config_dir/run/qualify.lock` | Qualification run lock, held from before cleanup through any record update | fixed |
 | `config_dir/tokens.json` | `{"version": 1, "tokens": [{"hash": "<64 lowercase hex>", "created": <unix s>}]}`, exact keys only, no hash twice: the SHA-256 of each paired token and when it was paired. It holds no bearer; a token is 256 random bits, so its hash can't be turned back into it. A missing file is the empty set. A file that is not a regular file, is over 4 KiB, or fails any check above (`created` past 2**63-1 included) is **unreadable**; the writer refuses a payload over 4 KiB before touching the disk, so the hub never writes a file its own reader would refuse. Written only by the hub when a claim issues a token or a revoke runs, and by the offline `desk revoke` (below), always through `durable_write`; read once, when the hub starts | 4 entries, under 1 KiB |
 | `config_dir/mcp.json` | The pinned MCP config (`desk install-config` writes it) | fixed |
 | `config_dir/tls/leaf.pem`, `leaf.key` | The hub's TLS leaf (from `scripts/desk-ca.sh`) | fixed |
 | `state_dir/locks.json` | Target locks, no prompt or reply content | 64 entries, 64 KiB |
 | `runtime_dir/channel.sock`, `operator.sock` | Unix sockets | n/a |
+
+The existing 1 MiB Pi root budget for the desk config directory covers all
+four command files above.
 
 The hub and these files never hold prompt or reply text on disk, and the
 hub's logs carry ids and reasons only: a request id that came from a channel
@@ -383,6 +408,8 @@ U+2028/U+2029, and does not start with `/`, `+` or `!`. `normalize_text(text)`
 is what the page applies before review: `\r\n` and `\r` to `\n`, then strip.
 The hub never normalizes; it refuses text that `check_text` rejects. The
 shared cases in `desk/text_rule_cases.json` run through both implementations.
+Slash drafts are not prompts: Review uses the separate command rule and
+[command route](#terminal-commands).
 
 ## HTTPS API
 
@@ -408,8 +435,10 @@ unreadable or unwritable, enrollment file unreadable, the session's channel
 or process can't be checked, tmux didn't answer). A 401 always carries
 `WWW-Authenticate: Bearer`. A 503 whose body also has
 `"delivery": "unknown"` (only from the startup acknowledgement) means tmux
-may have typed the key, and so does the catch-all 500 `internal error`;
-every other error means nothing was typed.
+may have typed the key. A catch-all 500 `internal error` also leaves
+the outcome uncertain. For terminal commands, a lost answer or 412 after
+submission is not proof of non-execution: look up the op instead of
+repeating it. For other sends, every other error means nothing was typed.
 
 The page acts on an answer's status line as soon as it arrives: a 401 on
 any protected request drops its token (and the stored copy, see "The page's
@@ -478,10 +507,21 @@ page` for a paired token whose activation is missing, replaced, or from an
 earlier hub run, and for the bare stored token alone; 503 `token store
 unreadable` while the store is unreadable. A long-poll whose bearer stops
 being current is answered 401 or 412 at once):
+- `POST /desk/api/command {ticket, text, op_id}`: submit a reviewed terminal
+  command once. `op_id` is 32 lowercase hex digits. The handler waits at
+  most 8 s from request entry; it checks the bearer again before returning
+  an answer. An op response has `{op_id, run_id, state}` and may add
+  `required`, `steps`, `diagnostic`, `output` (for `/status`), `note` or
+  `reason`. See [Terminal commands](#terminal-commands) for state meanings.
+- `POST /desk/api/command/op {op_id}`: same result shape, available only to
+  the initiating token's current activation. A missing op answers `{state:
+  "no record", run_id}`. An unseen id also gets a tombstone for at least a
+  ticket lifetime; a subsequent submission with that id returns 409. If the
+  table is full, an unseen lookup returns 503 `busy, retry` instead.
 - `GET /desk/api/state?after=<version>`: returns at once when the state
   version differs from `after` (or `after` is absent), else holds up to 25 s
   and returns the unchanged state. Body:
-  `{version, epoch, sends_enabled, voice_confirm_enabled, pi_enrollment_cap, lock_store_error, targets: [Target], requests: [Request]}` (plus link and candidate fields). `pi_enrollment_cap` is the Pi enrollment limit.
+  `{version, epoch, run_id, sends_enabled, voice_confirm_enabled, commands_enabled, pi_enrollment_cap, lock_store_error, targets: [Target], requests: [Request]}` (plus link and candidate fields). `pi_enrollment_cap` is the Pi enrollment limit.
   `Target = {host: "pi", session_id, label, cwd, enrolled, registration:
   "replied"|"registered"|"none"|"ambiguous", generation,
   activity: "working"|"idle"|"closed"|"unknown", lock: {lock_id,
@@ -607,11 +647,12 @@ unreadable`, exit 1), `revoke [--token <id>]` (all tokens when no id; see
 "Revoking a pairing" below), `status` (epoch, registrations, locks,
 `tokens: [{token_id, created}]` oldest first with `created` in unix
 seconds and never a hash, `token_store_error`, `pending_pairings`, sends
-flag, voice flag, and the live conversation's session, generation and
+flag, voice flag, [command state](#install-drain-and-downgrade), and the live conversation's session, generation and
 token id or `null`; `token_store_error` is `null`, the reason the token
 file was unreadable, or the last failed write's reason until a write
 succeeds), `clear <session id> <lock id>`, `sends on|off` and `voice
-on|off` (persisted in `desk-settings.json`), `enroll|unenroll <session id>`
+on|off` (persisted in `desk-settings.json`), `commands on|off` (also
+persisted, running hub only), `enroll|unenroll <session id>`
 (the hub edits `enrolled.json` and publishes it under its policy lock;
 unenroll drops the session's registrations at once). `sends`, `voice`,
 `enroll` and `unenroll` edit their
@@ -703,6 +744,10 @@ the tablet is lent, lost or replaced.
 
 ## Channel identity
 
+The Pi channel socket includes the [command capability and frames](#channel-protocol-and-fence)
+in addition to normal registration and prompt delivery; those frames are
+not part of the Mac relay protocol.
+
 See `desk/peer.py`. Linux only in phase 1 (`SO_PEERCRED`); macOS
 (`LOCAL_PEERPID`) comes with the Mac relay. The peer's `/proc/<pid>/cmdline`
 must equal `DeskConfig.channel_argv`, and `/proc/<pid>/exe` must resolve to
@@ -728,15 +773,17 @@ retried. Then `adb -s <serial> wait-for-disconnect`, and the loop starts over.
 It never runs `kill-server`, `am`, `input`, `shell` or `reverse --remove`. The
 unit doesn't restart after exit 2 (bad arguments) or 4.
 
-`install.sh` hands the two desk units to `scripts/desk-units.sh`, which
-reconciles them on every run. Both units are rendered first (a failed render
-or replacement aborts before any reload or restart). The hub is restarted when
+After the [install drain](#install-drain-and-downgrade), `install.sh` hands
+unit reconciliation to `scripts/desk-units.sh`. It renders the applicable
+hub, adb and qualification units before reloading or restarting. The hub is restarted when
 active (a rotated leaf or changed unit takes effect), enabled if it was
 active but disabled, and stopped and disabled when its leaf or key is missing.
 The adb unit is restarted when the serial, `bin/desk-adb-link`'s checksum
 (both recorded in `~/.config/llm-switchboard/desk/adb-link.applied`) or its
 unit file changed, enabled if active but disabled, and disabled and stopped
-when `DESK_ADB_SERIAL` is empty. Each action is printed.
+when `DESK_ADB_SERIAL` is empty. The qualification timer runs only with
+desk TLS; with either leaf file missing the qualification units are removed.
+Each action is printed.
 
 ## Pairing across restarts: install, rollback, restore and a lost tablet
 
@@ -866,12 +913,13 @@ Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
   (below). One function then decides, from the page's state as it was
   before anything was silenced, whether anything is unresolved: each part
   that can send or acknowledge (the tap compose, the conversation
-  controller, the startup view) answers for itself whether it holds an
+  controller, the startup view, the terminal-command sender) answers for itself whether it holds an
   outcome the hub has not settled, and the last snapshot adds any request
   it listed as outstanding. Each part keeps every operation it handed off,
   or whose outcome is unknown, until that operation's own outcome arrives,
   whatever the selection, the conversation's phase, the tab's visibility or
-  a display timer: a snapshot listing the request as answered. A request listed unknown or no longer listed (aged out, or from an earlier hub run) keeps the page, and so does an unknown acknowledgement, which nothing settles; evidence also survives a 401 and a new pairing. Only a 412 answering the operation itself proves that operation had no effect, from its status line alone: the call's caller is answered at once with `stale page` and the body is never read, so the tap send shows "Not sent: stale page.", the voice send ends "not sent: stale page" and an acknowledgement shows "Not sent to <label>: stale page. Nothing was typed this time."; a 412 on another call proves nothing about it.
+  a display timer: a snapshot listing the request as answered. A request listed unknown or no longer listed (aged out, or from an earlier hub run) keeps the page, and so does an unknown acknowledgement, which nothing settles; evidence also survives a 401 and a new pairing. Except for terminal commands, only a 412 answering the operation itself proves that operation had no effect, from its status line alone: the call's caller is answered at once with `stale page` and the body is never read, so the tap send shows "Not sent: stale page.", the voice send ends "not sent: stale page" and an acknowledgement shows "Not sent to <label>: stale page. Nothing was typed this time."; a 412 on another call proves nothing about it. A command stays unresolved
+  after a 412 on its own POST or lookup; see [page recovery](#operation-states-and-page-recovery).
   - Nothing unresolved: the page calls `location.reload()` once. The new
     load activates with the stored token and comes back paired. It cannot
     loop: a fresh load's activation stays current until a newer load or a
@@ -921,7 +969,8 @@ Chrome restart, a hub restart and a Pi reboot leave the tablet paired until
 ## Enrollment and launch
 
 For a kept Pi session, `llm-switchboard desk enroll <session id>` adds the
-pinned flags to its **next launch** through `claudepd`, whether new or resumed.
+pinned channel and command plugin flags to its **next launch** through
+`claudepd`, whether new or resumed.
 It does not restart a running session. `desk unenroll <session id>` stops hub
 routing immediately; the next launch omits the flags. If enrollment cannot
 be read, the supervisor launches normally without desk flags. The prompt-send
@@ -939,8 +988,9 @@ id>`, or in the attached terminal.
 
 ### Downgrading past managed recovery
 
-Before any downgrade to code without managed recovery, not only a phase 1
-rollback, stop new sends with `llm-switchboard desk sends off`, end tablet
+Also complete the [terminal command drain](#install-drain-and-downgrade)
+if downgrading to code without terminal commands. Before any downgrade to
+code without managed recovery, not only a phase 1 rollback, stop new sends with `llm-switchboard desk sends off`, end tablet
 conversations and do not start any more sends. With the current hub still
 running, inspect a fresh paired page's requests for every target: wait until
 none is pending or handed off, and investigate unknown outcomes in the actual
@@ -960,9 +1010,15 @@ unavailable, the checks are not confirmed; do not downgrade on that basis.
 
 ### After `/clear` in a managed Pi terminal
 
-This recovery applies only when the running managed launch started with the
-updated desk channel. Type `/clear` in that terminal; the desk does not deliver
-slash commands. Mac and hand-started sessions are unaffected. Call the kept
+This recovery applies only to a managed Pi launch with the desk channel. Type `/clear` in the terminal or use the tablet's
+reviewed `/clear` on a qualified managed Pi session. A desk command only
+reports `ran` with `conversation changed` once the channel's own session
+file read matches a valid, different id reported by the guard. An executed
+clear with no valid new id in the guard report stays fenced until a new id
+is observed or the parent exits, and never reports `ran` on that evidence
+alone. An outcome can return through the [result-only exchange](#channel-protocol-and-fence)
+without registering the successor. Mac and hand-started sessions do not
+have this managed recovery path. Call the kept
 launch A and its new conversation B. The supervisor still keeps A, not B:
 if A is still kept, a stop/restart or supervisor relaunch resumes A. B is
 temporary even if Remote Control works. If Remote Control is lost, the
@@ -1017,6 +1073,316 @@ in one CLI version; it did not verify the tablet or production behavior. Product
 acceptance separately requires an isolated managed CLI and tablet check,
 including the actual permission behavior, without approving warnings or
 changing permission mode as a shortcut.
+
+## Terminal commands
+
+A reviewed draft beginning with `/` uses **Run command** in place of Send.
+The page shows the destination and the command (and the shortcut expansion
+for `/m` or `/e`); a Mac target has no Run button. Commands are for enrolled
+Pi sessions started by the switchboard. If the session predates the command
+plugins, restart it normally to load them. Both the sends and commands
+switches must be on. Voice-confirmed sends and Drive conversation sends
+still use the prompt rule; they do not run terminal commands.
+
+### Command list
+
+After outer normalization, a command is one printable ASCII line. The name
+ignores case; the argument keeps its case. Only these forms are accepted:
+
+| Command | Argument and effect |
+| --- | --- |
+| `/clear` | None. Starts a new conversation in the same terminal. |
+| `/compact` | Optional instruction, up to 400 characters. Compacts the current conversation; the original transcript stays on disk. |
+| `/model` | A model name matching `[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}`. Sets the process's model. |
+| `/effort` | `low`, `medium`, `high`, `xhigh`, `max` or `auto`. Sets the process's effort. |
+| `/m` | A lowercase model letter, optionally followed by an effort letter. Runs `/model` with the resolved model, then `/effort` only if a letter was supplied and the model step finished. |
+| `/e` | `l`, `m`, `h`, `x`, `M` → `low`, `medium`, `high`, `xhigh`, `max`; runs `/effort` with that level. Uppercase `U` is refused in either shortcut. |
+| `/rename` | A valid session title, at most 120 characters and unique in the folder. |
+| `/status` | None. Reads the terminal footer through the hub without running or typing a command. |
+
+Bare forms that open pickers (`/model`, `/effort`, `/m`, `/e`, `/rename`),
+extra arguments on `/clear` or `/status`, malformed arguments and other
+command names are refused. `/m` uses the installed model-selection resolver
+in `~/config/shared/model-selection/resolve.py`, with a five-second limit.
+It requires a valid model line and, for a two-letter spec, the effort
+level corresponding to the letter. Failure declines the op and can return the resolver's first
+stderr line, bounded to 200 characters. For `/rename`, the hub checks the
+current folder through `name-check` (title on stdin, five seconds and 4 KiB
+per stream at most, within the request budget). Exit 0 is free, 3 is taken
+(409), and a failed or incomplete Claude or enabled Codex enumeration
+refuses (503). The check and the rename are not one atomic operation.
+
+### Plugins and channel tools
+
+The supervisor appends `DeskConfig.mod_flags` to `DeskConfig.launch_flags`
+for an enrolled Pi launch: `--plugin-dir` for each of `desk-mod/runner/` and
+`desk-mod/guard/`, in that order. The pinned Pi peer checks allow exactly that
+suffix and identify a launch with it as expecting both plugins. The Mac's
+four-line `desk flags --lines` contract and launch are unchanged.
+
+The runner drops a `prompt.submit` from the desk channel whose first line
+has the command envelope and ticket. It does not drop an ordinary prompt
+containing command-shaped text. The channel sends a fixed notice and an opaque
+ticket; the argument comes only in `command_take`'s answer. The runner checks
+the session id, the argument rule and that each expanded command appears
+exactly once as a built-in before it runs anything. The guard intercepts only
+`command.run` from `desk-commands-runner`; it matches a declaration, checks
+its session and timing, and records the outcome of allowing or declining it.
+Only during a checked, open `/model` step, with `model_switch: allowed`, can
+it auto-allow one `PreModelSwitch` matching the command source, model and
+session. Otherwise it does not answer the permission question; normal terminal
+permission behavior applies.
+
+The Pi channel lists the following internal MCP tools (`mcp__desk__` prefix
+on the plugin side); both plugins hide them from the model's tool offer.
+
+| Tool | Role and evidence |
+| --- | --- |
+| `mod_hello` | Both. Sends role, version 1, random instance id and running ticket (or empty); gets an instance key scoped to the channel process. Retries at 250 ms until connected, then heartbeats every 2 s. |
+| `command_take` | Runner. The outstanding ticket can be taken once in its five-second window; returns the name, argument and expected session. |
+| `command_step` | Runner. Declares the next exact step; requires a recorded `finished` for any previous step. The channel stamps declaration time. |
+| `command_status` | Runner. Reads declaration and completion evidence, the fence and guard age. A run requires safe evidence and a guard age under 3 s including the status call's elapsed time. |
+| `command_check` | Guard. Matches an unchecked declaration by command and argument, once; returns the ticket, step index, expected session, declaration time and model-switch evidence. |
+| `command_step_done` | Guard. Reports `finished`, `declined` or `failed` for a checked step and can supply the session id after it. |
+| `command_result` | Runner. Reports `done`, `declined` or `failed`, with optional reason, step text and resolver diagnostic. It cannot certify a step as finished. |
+
+Calls other than `mod_hello` require the current role's key. A different
+instance cannot replace a role heard within 6 s. The channel retains
+receipts for up to two recent ops. Exact repeated reports
+with retained receipts return the recorded answer, conflicting reports
+refuse, and `ok-unknown` on an unknown completion ticket lets a plugin
+forget its own report without proving any outcome. Plugins retry reports,
+not command execution.
+
+### Channel protocol and fence
+
+The existing `hello` and `managed_hello` shapes do not change. A Pi hub's
+`welcome` with `commands: 1` enables the additional frames; a channel sends
+no command frames to a hub that did not advertise it on that link. The Mac
+relay does not advertise the capability. Ordinary prompt framing stays the
+same.
+
+| Direction | Frame | Fields and use (besides `v` and `type`) |
+| --- | --- | --- |
+| Channel → hub | `command_state` | `state`, `outstanding`, `claude_version`; first frame after a command-capable welcome, then on changes. |
+| Hub → channel | `command` | `op_id`, `name`, `arg`, `expected_session`, `model_switch` (`allowed` or `terminal`). |
+| Channel → hub | `command_delivered` / `command_undeliverable` | `op_id`; the latter adds `reason` and proves no notice was written. |
+| Channel → hub | `command_result` | `op_id`, `outcome`, `required`, `steps`; optional `reason`, `diagnostic`, `session_after`, `transition`, `not_taken`, `proof`. |
+| Hub → channel | `command_ack` | `op_id`, `known`; either value retires the channel's unacknowledged copy. |
+| Channel → hub, separate connection | `command_report` | `parent_pid`, `parent_start`, `result`; result only, with the same peer and parent checks, no registration. Used after loss of routing (including `/clear`), only after a command-capable welcome on the previous link. |
+
+A launch expecting plugins is unroutable until its first `command_state`;
+if it never arrives the hub drops the registration after 25 s. `ready` means
+both plugins are fresh (heard within 6 s) and there is no outstanding work;
+`unavailable` means no work is outstanding but command readiness is
+missing (including when both result receipt slots await ack);
+`busy` means a command is outstanding; `unsafe` means a command may still
+run or be running and the channel cannot settle it. The channel and hub
+block both desk prompts and commands in `busy` or `unsafe`; commands also
+require `ready`. The hub's claims and durable fence can block a channel
+that otherwise reports `ready`.
+
+Before writing the MCP notice, the channel verifies the session and reserves
+the ticket under its state lock. A write error is uncertain, not a refusal.
+The take and cancellation share the state lock. Expiry without a take or a
+runner decline before taking proves `not_taken`; cancellation after a take
+but before any declaration proves `not_declared`. When all declared steps
+were checked and declined without running, the channel can void the ticket
+with `guard_declined`. Only channel evidence establishes these proofs. A
+checked step with no completion holds the fence; a runner result or empty
+heartbeat alone cannot release it. An executed `/clear` needs the transition
+proof in [After `/clear`](#after-clear-in-a-managed-pi-terminal).
+
+While a ticket is outstanding, runner replacement, guard replacement or
+6 s without a guard heartbeat can latch the channel `unsafe` for the rest
+of the session. Every channel in a launch expecting plugins starts unsafe
+until both plugins have reported fresh, idle state. A replacement does not
+reconstruct an op: it stays unsafe while either plugin reports still running. A durable hub entry still fences
+the parent if the replacement saw neither plugin's old state. The channel
+keeps reportable results until ack and resends after `command_state` on a
+compatible reconnect, or uses the result-only path without needing to enroll
+a successor.
+
+### Hub admission, settlement and `/status`
+
+A command uses the reviewed generation's ticket. The hub checks the bearer,
+rule, op id and page rate (20 attempts per minute), then checks the name for
+`/rename` and proves the registration's native Claude parent is the foreground
+process of the kept supervisor pane. A managed successor uses its kept launch
+for this proof. Admission under the state mutex consumes the ticket only
+after checking routing, switches, qualification and existing
+requests, locks and command claims. Each plugin op claims its parent pid and
+start time and the launch and destination's busy keys. A pending op can hand
+off only before both five seconds after admission and eight seconds after
+request entry. The hub checks identity and policy again before hand-off and
+counts the connection write against the token's in-flight writers. Revoke
+cannot report settlement with that writer still in flight, and activation
+replacement waits up to six seconds before refusing with `try again`.
+
+Before handing a plugin frame to the writer, the hub durably reserves an
+entry with parent identity, launch id, op id, command name, expected session
+and timestamp. Policy locks cover enrollment, settings and hand-off; the
+connection write follows their release. Name checking, managed proof and
+status capture run outside those locks. An unreadable fence blocks Pi
+routing, and a full fence refuses hand-off; nothing is evicted to make room. The hub removes an entry
+only on confirmed non-delivery, a validated channel proof of non-execution,
+a validated final execution result from that parent (with observed transition
+for `/clear`), or verified parent exit. The removal is synced before the
+hub acknowledges the settlement or publishes the final result it proves.
+An expired in-memory claim, timeout, lost connection or a replacement
+reporting `ready` does not remove the durable entry. A result from an earlier
+hub run can settle that entry, not recreate the page's op.
+
+`/status` uses the same admission checks and consumes the ticket, but does
+not claim the terminal, reserve a durable entry or write a frame. Before and
+after a plain tmux `capture-pane -p` (3 s and 64 KiB at most), the hub checks
+the proved pane and the parent's session. It returns the id prefix, label
+and folder, then up to four rows of 200 characters below the last editor
+row starting with `❯` and bracketed by full-width `─` rules. No qualifying
+editor or a failed identity or capture check gives `status line not visible
+right now` rather than unverified rows. The successful read path returns
+`ran`; it types nothing.
+
+### Operation states and page recovery
+
+| State | Meaning |
+| --- | --- |
+| `pending` | Admitted, checking hand-off (or reading `/status`). |
+| `sent` | Handed to the channel connection's writer. |
+| `delivered` | The channel wrote the notice to Claude. |
+| `refused` | Settled without execution (for example, `not picked up`). |
+| `ran` | All required steps finished, or the hub answered `/status`. A finished built-in returned; it is not proof a setting changed. |
+| `partial` | Some required steps finished, not all. |
+| `declined` | The plugins declined, with a reason. |
+| `failed` | A step failed. |
+| `unknown` | There is no conclusive result. Look at the terminal before repeating anything. |
+
+The first three states are nonfinal. The hub can end the page's wait as
+`unknown` after a failed frame write, 10 s without delivery evidence while
+connected, or the result budget (60 s, 15 minutes for `/compact`). The page
+shows expanded steps and their statuses (`finished`, `declined`, `failed`,
+`did not run`), bounded direct text (1 KiB total), any resolver diagnostic,
+and the `/status` rows when present. Without direct text, look at the terminal.
+The result panel belongs to the originating op, not the current selection;
+`ran` can clear its draft, but a partial result is not safe to repeat blindly.
+
+The fourth page sender records unresolved ops before POST (12 s client cap)
+and never repeats the POST. It looks up a lost or nonfinal answer every 2 s
+(each lookup capped at 5 s), for up to 15 minutes. `busy, retry` keeps polling.
+The page treats `no record` in the same hub run as not started, and in
+another or an unknown run as outcome unknown. A 412 after submission leaves the
+op unresolved for a lookup after activation with the same token. The page
+keeps at most four unresolved records in `desk-command-ops`, each with just
+`op_id`, `run_id`, `target_label`, `generation` and `sent_at_ms`. When storage
+is unavailable that list is memory-only and cannot survive reload. Neither
+command text nor output is stored there. Dropping the token clears its ops;
+a new token cannot look them up.
+
+### Runtime qualification
+
+A passing record for the exact native installer version the channel reports
+is required. Missing, unreadable or invalid records, unknown versions and
+new auto-updated versions without their own result refuse commands, not
+ordinary prompts. A version can pass for commands without passing the model
+switch check; in that case `/model` and `/m` refuse, and no automatic model
+permission is granted.
+
+Run `llm-switchboard desk qualify-claude` on the Pi, or let the daily user
+timer run it with `--if-unqualified` (skips a version already qualified
+for commands, even if model switching failed). It takes `run/qualify.lock`,
+resolves the exact installed native executable, and uses a disposable HOME, copied
+credentials, clean settings, a private tmux socket and a test MCP channel
+rather than the live hub, under `$XDG_RUNTIME_DIR/llm-switchboard-qualify/`.
+It starts on Haiku and checks the live executable identity. Its transient systemd user scope covers both Claude and tmux; it
+requires the six-minute scope limit even though the CLI's own deadline is
+five minutes. Qualification requires the real runner and guard behavior;
+model qualification additionally requires visible acceptance of overlapping
+terminal model input and proof it does not take the desk step's permission.
+The probes include a competing `/model`, the `/config` Model row if listed,
+and the competing switch with fast mode enabled if a fast-mode command is
+listed. A listed case that cannot be driven or proved does not qualify model
+switching. A new run checks prior scopes under the same lock; uncertain
+ownership or teardown refuses. Cleanup signals only the verified scope
+and requires both the scope and its cgroup to be confirmed gone. A probe
+that cannot complete or prove teardown leaves qualification unchanged. The ten-version record and the run
+lock are listed under [Files](#files).
+
+### Failure model, logs and recovery
+
+A command is refused when Claude was working when the notice arrived, or
+between then and queueing, or when it waited more than two seconds from
+its declaration to execution. The runner checks main-turn events and their
+revision, not elapsed time between turns; the guard checks that no main turn
+is open at execution and that the wall clock shows a declaration age from
+0 to 2 s. A backward clock step can hide part of a delay; a negative age
+refuses. A main turn that starts after the runner's last check and finishes
+before execution within that window is outside the promise. Terminal and
+picker input remain independent of the desk, and there is no abort API for
+an already queued run.
+
+Jacob accepted on 2026-12-06 that **if the guard is not running at execution,
+a queued desk command may run late in whatever conversation the process
+then holds**. The runner's fresh guard check and the channel's unsafe latch
+limit further desk work but cannot recall a queued run. `/model` and `/effort`
+change the process (including across `/clear` or `/resume`); `/rename`,
+`/compact` and `/clear` act on the conversation then held. Hidden tools and
+instance keys prevent stray calls; they are not a security boundary against
+a Claude process that already has bypass permissions.
+
+The desk does not persist or log command arguments, renamed titles, command
+output, or captured `/status` rows. Command logs use id prefixes, names,
+states and fixed reasons, not exception bodies with command content. Claude
+can record commands and their output in its own transcript as with typed
+commands. The guard and runner do not send that content to another service.
+
+If a command is stuck, check `llm-switchboard desk status` and the session's
+actual terminal. A restart of the **session** is the recovery for missing
+settlement evidence: the hub can remove the entry on verified exit of the
+old parent. Reloading the page, restarting just the hub or replacing a
+plugin is not a release. Do not edit the fence, repeat the command on an
+unknown outcome, or change the loaded plugins while work is outstanding.
+For rollback and checkout or plugin changes, use the install drain below.
+
+### Install drain and downgrade
+
+`desk commands off` stops new command admissions and durably saves the
+switch; it does not cancel an admitted write or queued work. `desk status`
+reports `commands_enabled`, unfinished ops or active writers in `command_ops`,
+and `command_unsettled` (file state and count). A failed settings sync is
+not confirmation, even if the file appears to contain the requested value.
+Missing or invalid settings do not turn commands on.
+
+Before updating the checkout or installed units, `install.sh` runs `desk
+install-drain`. It uses `hub.lock`, `desk status` and the command fence, not
+the installed unit file or TLS. It decides in this order:
+
+1. **Fresh install:** hold a free `hub.lock` probe, get no status answer
+   and confirm the fence is absent. Durably save commands off under the probe.
+2. **Pre-command install:** a running hub answers status without
+   `commands_enabled`, and the fence is confirmed absent. No drain is needed.
+3. **Offline empty fence:** hold a free `hub.lock` probe, get no status
+   answer, and verify an existing, valid, empty fence. Durably save commands
+   off under the probe. A missing-file default is not an existing empty file.
+4. **Command-capable install:** for a reachable hub not proved pre-command,
+   turn commands off through the hub and wait up to 15 minutes for status
+   to confirm no unfinished command or writer and an empty fence.
+
+If none of these decisions is confirmed, stop before the update. Do not
+infer a drain from an unanswered status call, a held probe, a nonempty or
+unreadable offline fence, or an unconfirmed write. After the update,
+`scripts/desk-units.sh` consults TLS. With both leaf files, start or restart
+the desk and run `desk install-commands`: check a fresh session's plugin
+hellos and argv, qualify the installed version, then enable commands only
+after the checks pass. Without TLS, run the picker only; commands stay off
+and the post-install command checks do not run.
+
+Before downgrading to code without commands, require the live
+command-capable drain, keep admissions off through the checkout, plugin and
+unit changes, and leave them off after restart. Also follow the managed
+recovery downgrade checks if crossing that boundary. An older hub refuses
+slash drafts, does not advertise commands in `welcome`, and drops a stray
+result-only first frame. Already launched sessions may retain idle plugins;
+those plugins receive no command events from the older hub.
 
 ## Startup acknowledgement
 
@@ -3551,7 +3917,8 @@ recovery go to the existing hub journal, rate-limited.
 - **While off**, the desk shows **Mac link down since <time>**, Mac targets
   unavailable with their locks, and nothing for Pi targets changes.
 - **Rolling the Pi back to phase 1 code**, in this order:
-  First stop new sends and resolve all pending work and all managed Pi
+  Complete the [terminal command drain](#install-drain-and-downgrade) if
+  running a command-capable hub. Then stop new sends and resolve all pending work and all managed Pi
   successor locks through the normal checks on their actual destinations.
   Confirm none remain before downgrade: older code cannot interpret a Pi
   lock's `launch_id` or preserve the cross-destination fence. `link-fence`
