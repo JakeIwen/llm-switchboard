@@ -12,7 +12,7 @@ from uuid import uuid4
 from llm_switchboard.desk.config import DeskConfig
 from llm_switchboard.desk.qualification import MAX_VERSIONS, VersionQualification, read_qualifications, record_qualification
 from llm_switchboard.desk.qualify import (
-    Answer, DELAY_ENV, RUN_FILE, RUN_ROOT, SCOPE_PREFIX, SCOPE_SUFFIX, qualify,
+    Answer, DELAY_ENV, HOOKS_HELD, RUN_FILE, RUN_ROOT, SCOPE_PREFIX, SCOPE_SUFFIX, WARM_HAIKU, WARM_SONNET, qualify,
 )
 from llm_switchboard.desk.qualify_channel import (
     CATCH_PROMPT, OBSERVER_KEY_ENV, OWN_PROMPT, QUEUE_PROMPT, THROW_PROMPT, TIMEOUT_PROMPT, QualificationChannel,
@@ -43,6 +43,11 @@ class FakeLinux:
         self.unrelated = {OBSERVER_PID}
         self.cancelled = False
         self.before_launch = lambda: None
+        self.held_at = 0.
+        self.pending = ""
+        self.late_polls = 0
+        self.restore_at = None
+        self.lost_enter = False
 
     def clock(self):
         return self.now
@@ -51,8 +56,16 @@ class FakeLinux:
         self.now += seconds
         if self.channel is not None and self.scopes:
             self.channel.poll_request()
+            if self.restore_at is not None and self.now >= self.restore_at:
+                self.restore_at = None
+                self.draft = OWN_PROMPT
+                self.marker = "∷ Prompt dropped by a hook: qualification caller"
             if self.mode == "resolve":
                 self.resolve_overlap()
+            elif self.behavior == "modal" and self.mode == "held" and self.now - self.held_at >= 3:
+                # The delayed hook returns and the desk step ends on its own model.
+                self.finish()
+                self.model = "haiku"
 
     def command(self, argv, env, timeout):
         self.calls.append(tuple(argv))
@@ -156,6 +169,7 @@ class FakeLinux:
         elif name == "model":
             self.pre(arg)
             self.mode = "terminal" if grant["model_switch"] == "terminal" else "held"
+            self.held_at = self.now
         else:
             raise AssertionError(name)
 
@@ -179,7 +193,11 @@ class FakeLinux:
         if argv[0] == "capture-pane":
             return Answer(0, self.screen())
         if "-l" in argv:
-            self.draft = argv[-1]
+            # The real hooks strip takes no keystrokes while the desk step is held.
+            if not (self.behavior == "modal" and self.mode == "held"):
+                self.draft += argv[-1]
+        elif argv[-1] == "C-u":
+            self.draft = ""
         elif argv[-1] in ("Down", "Enter", "Escape"):
             self.keys(argv[-1])
         return Answer(0)
@@ -191,7 +209,16 @@ class FakeLinux:
         self.model = "haiku" if self.behavior == "wrong-final" else self.after_close
 
     def screen(self):
-        if self.mode == "terminal" or (self.mode == "held" and not self.draft):
+        if self.mode == "terminal":
+            return "Switch model?\n❯ 1. Yes\n"
+        if self.mode == "held" and not self.draft:
+            return f"{HOOKS_HELD}… (Esc to cancel)\n"
+        if self.mode == "late":
+            # Right after Enter the editor looks idle; the dialog comes a moment later.
+            self.late_polls += 1
+            self.mode = "dialog" if self.late_polls >= 3 else "late"
+            return f"\n{RULE}\n❯ \n{RULE}\n{self.model}\n"
+        if self.mode == "dialog":
             return "Switch model?\n❯ 1. Yes\n"
         if self.mode == "queued":
             self.after_close = "sonnet"
@@ -207,11 +234,22 @@ class FakeLinux:
             return "Settings\n❯ Model  Sonnet\n"
         return f"{getattr(self, 'marker', '')}\n{RULE}\n❯ {self.draft}\n{RULE}\n{self.model}\n"
 
+    def set_marker(self, model):
+        self.marker = f"❯ /model {model}\n  ⎿  Set model to {model.title()} 5.5 and saved as your default for new sessions"
+
     def keys(self, key):
         if key != "Enter":
             return
         draft, self.draft = self.draft, ""
-        if self.mode == "terminal":
+        if self.mode == "dialog":
+            self.model = self.pending
+            self.save_model(self.pending)
+            self.set_marker(self.pending)
+            self.mode = "idle"
+        elif self.behavior == "lost-enter" and draft == QUEUE_PROMPT and not self.lost_enter:
+            self.lost_enter = True
+            self.draft = draft
+        elif self.mode == "terminal":
             self.model = "haiku"
             self.finish()
         elif self.mode == "config":
@@ -228,6 +266,11 @@ class FakeLinux:
         elif draft == OWN_PROMPT:
             self.observe("command-run", command="effort", origin="plugin", plugin="desk-qualification-caller")
             self.observe("own-done")
+            if self.behavior == "restored-drop":
+                # The engine hands the dropped text back a moment after the run.
+                self.restore_at = self.now + 1.5
+            else:
+                self.marker = "∷ Prompt dropped by a hook: qualification caller"
         elif draft == CATCH_PROMPT:
             self.observe("catch")
             self.marker = "Prompt dropped by a hook: qualification caught failure"
@@ -238,7 +281,11 @@ class FakeLinux:
             self.observe("turn-complete")
             self.observe("command-run", command="effort", origin="plugin", plugin="desk-qualification-caller")
             self.observe("own-done")
-        elif draft in (THROW_PROMPT, TIMEOUT_PROMPT, "Reply only QUA44, no tools."):
+        elif draft == WARM_SONNET:
+            assert self.model == "sonnet", self.model
+            self.observe("turn-start")
+            self.observe("turn-complete")
+        elif draft in (THROW_PROMPT, TIMEOUT_PROMPT, WARM_HAIKU):
             assert self.model == "haiku", self.model
             if draft == THROW_PROMPT:
                 self.observe("throw")
@@ -248,9 +295,25 @@ class FakeLinux:
             self.observe("turn-complete")
             self.marker = "● QUA45" if draft == TIMEOUT_PROMPT else "● QUA42"
         elif draft.startswith("/model "):
-            self.model = draft.split()[-1]
+            self.observe("command-run", command="model", origin="composer", plugin=None)
+            self.typed_model(draft.split()[-1])
         elif draft.startswith("/fast") and self.behavior != "no-fast":
             self.marker = "Fast mode enabled"
+
+    def typed_model(self, model):
+        if self.behavior == "late-dialog":
+            self.pending = model
+            self.mode, self.late_polls = "late", 0
+        else:
+            self.model = model
+            self.save_model(model)
+            self.set_marker(model)
+
+    def save_model(self, model):
+        path = self.folder / "home" / ".claude" / "settings.json"
+        data = json.loads(path.read_text())
+        data["model"] = model
+        path.write_text(json.dumps(data))
 
 
 
@@ -347,6 +410,36 @@ class QualificationTest(unittest.TestCase):
                 self.assertTrue(any(line.startswith("FAIL model overlap") for line in self.report))
                 for name in inventory:
                     self.assertFalse(any(line.startswith(f"SKIP model overlap / {name}") for line in self.report))
+
+    def test_a_hooks_strip_that_takes_no_keys_fails_overlap_and_leaves_the_session_usable(self):
+        # 2.1.337: while the delayed PreModelSwitch hook runs, the composer is
+        # gone and typed keys are lost, so no competitor can be accepted.
+        run = FakeLinux(["config", "fast"], behavior="modal")
+        self.assertEqual(self.run_qualification(run), 0, self.report)
+        self.assertTrue(self.entry().commands)
+        self.assertFalse(self.entry().model)
+        failures = [line for line in self.report if line.startswith("FAIL model overlap")]
+        self.assertEqual(len(failures), 3, self.report)
+        self.assertIn("composer never showed the typed competitor", failures[0])
+        # Each later check starts from a settled editor and fails for its own reason.
+        self.assertIn("listed /config did not open", failures[1])
+        self.assertIn("composer never showed the typed competitor", failures[2])
+
+    def test_a_model_switch_dialog_that_appears_after_an_idle_looking_editor_is_confirmed(self):
+        run = FakeLinux(["config", "fast"], behavior="late-dialog")
+        self.assertEqual(self.run_qualification(run), 0, self.report)
+        self.assertTrue(self.entry().commands, self.report)
+
+    def test_an_enter_lost_after_a_command_is_sent_again_for_prompts(self):
+        run = FakeLinux(behavior="lost-enter")
+        self.assertEqual(self.run_qualification(run), 0, self.report)
+        self.assertTrue(run.lost_enter)
+        self.assertTrue(self.entry().commands, self.report)
+
+    def test_a_dropped_prompt_restored_to_the_composer_is_cleared_before_the_next_prompt(self):
+        run = FakeLinux(behavior="restored-drop")
+        self.assertEqual(self.run_qualification(run), 0, self.report)
+        self.assertTrue(self.entry().commands, self.report)
 
     def test_no_manager_failed_listing_or_wrong_process_never_qualifies(self):
         for behavior in ("no-manager", "no-list", "wrong-exe"):
