@@ -1,0 +1,115 @@
+import { expect, test } from 'claude-code/testing'
+import { complete, event, setup, turn, type Options } from './runner_fixture'
+
+test('drops the envelope immediately, runs only on timer, relays direct text not hidden context', async ($, on) => {
+  const f = await setup($, on, {name:'compact',arg:'',text:'Not enough messages to compact.'})
+  expect(await $.prompt.submit(event)).toEqual({drop:'desk command'})
+  expect(f.runs).toEqual([])
+  await f.clock.advance(0)
+  expect(f.runs).toEqual(['compact '])
+  expect(f.results[0]).toEqual(expect.objectContaining({outcome:'done',texts:{0:'Not enough messages to compact.'}}))
+})
+
+test('content and other sources never intercept an ordinary prompt', async ($, on) => {
+  on('prompt.submit', (_, e) => ({text:e.text}))
+  for (const e of [{...event, text:`<channel source="desk" kind="message">\n${event.text}`},
+    {...event, origin:{kind:'channel' as const, server:'other'}},
+    {...event, text:event.text.replace('kind="command"','note="kind=&quot;command&quot;"')},
+    {...event, text:event.text.replace('ticket="ab','ticket="AB')}]) expect((await $.prompt.submit(e)).text).toBe(e.text)
+})
+
+for (const when of ['turnId', 'open', 'between', 'subagent']) test(`turns at notice and before take: ${when}`, async ($, on) => {
+  const f = await setup($, on)
+  if (when === 'open') await $.turn.start(turn)
+  await $.prompt.submit(when === 'turnId' ? {...event, turnId: 'running'} : event)
+  if (when === 'between' || when === 'subagent') {
+    const agent = when === 'subagent' ? {agentId:'worker'} : {}
+    await $.turn.start({...turn, ...agent}); await $.turn.complete({...complete, ...agent})
+  }
+  await f.clock.advance(0)
+  expect(f.calls.includes('command_take')).toBe(when === 'subagent')
+  expect(f.results[0]?.[when === 'subagent' ? 'outcome' : 'reason']).toBe(when === 'subagent' ? 'done' : 'Claude was working')
+})
+
+const builtin = {name:'clear',description:'',source:'builtin' as const}
+const failures: [string, Options, string][] = [
+  ['wrong session', {id:'different'}, 'session changed'],
+  ['missing provider',{providers:[]}, 'command not available'],
+  ['shadow provider',{providers:[builtin, {...builtin,source:'plugin'}]}, 'command not available'],
+  ['wrong provider',{providers:[{...builtin,source:'plugin'}]}, 'command not available'],
+  ['bad rule',{name:'clear',arg:'arg'}, 'not on the list'],
+  ['status is hub-only',{name:'status'}, 'not on the list'],
+  ['resolver exit',{name:'m',arg:'h',exitCode:1,stderr:'x'.repeat(220)+'\nprivate line'}, "can't resolve h"],
+  ['resolver timeout',{name:'m',arg:'h',timedOut:true}, "can't resolve h"],
+  ['resolver junk',{name:'m',arg:'h',stdout:'model\neffort\n'}, "can't resolve h"],
+  ['resolver effort differs from shortcut',{name:'m',arg:'hl',stdout:'haiku\nmax\n'}, "can't resolve hl"],
+]
+for (const [label,opts,reason] of failures) test(`refuses ${label}`, async ($, on) => {
+  const f = await setup($,on,opts); await f.send()
+  expect(f.runs).toEqual([]); expect(f.results[0]?.reason).toBe(reason)
+  if (label === 'resolver exit') {
+    expect(f.results[0]?.diagnostic).toBe('x'.repeat(200))
+    expect(f.argvs[0]).toEqual(expect.objectContaining({argv:['/usr/bin/python3','-I','-B','/fixture/config/shared/model-selection/resolve.py','claude','h','--model-only'], init:{timeoutMs:5000}}))
+  }
+})
+
+for (const age of [-1, null, 3000, 2750]) test(`freshness is checked for step two: ${age}`, async ($, on) => {
+  const f = await setup($,on,{name:'m',arg:'hl',alter:(n,_,a) => n === 'command_status' && Array.isArray(a.steps) && a.steps.length === 2 ? {...a,guard_heartbeat_age_ms:age} : a})
+  await f.send(); expect(f.runs).toEqual(age === 2750 ? ['model haiku','effort low'] : ['model haiku'])
+})
+test('main turn between expanded steps prevents even the second declaration', async ($,on) => {
+  const f = await setup($,on,{name:'m',arg:'hl', onRun:async () => { await $.turn.start(turn); await $.turn.complete(complete) }})
+  await f.send(); expect(f.steps.length).toBe(1); expect(f.results[0]?.reason).toBe('Claude was working')
+})
+test('an unguarded return is not guarded success or a reason to start step two', async ($,on) => {
+  const f = await setup($,on,{name:'m',arg:'hl', alter:(n,_,a,calls) => n==='command_status' && calls.filter(x=>x===n).length === 2 ? {...a,steps:[{...(a.steps as object[])[0],status:'declared'}]} : a})
+  await f.send(); expect(f.runs).toEqual(['model haiku']); expect(f.results[0]?.outcome).not.toBe('done')
+})
+
+test('failed hello and lost result responses retry the same instance and final payload', async ($, on) => {
+  let h = 0, r = 0
+  const f = await setup($,on,{alter:(n,_,a) => n === 'mod_hello' && ++h === 1 || n === 'command_result' && ++r === 1 ? 'not JSON' : a})
+  await f.clock.advance(250); await f.send(); await f.clock.advance(2000); await f.clock.advance(2000)
+  expect(f.runs).toEqual(['clear ']); expect(f.results.length).toBe(2); expect(f.results[1]).toEqual(f.results[0])
+  expect(new Set(f.hellos.map(h=>h.instance)).size).toBe(1)
+  expect(f.hellos.map(h=>h.running)).toEqual(['','',f.results[0]!.ticket,''])
+})
+
+test('a valid envelope still drops when the receipt hook throws on malformed busy evidence', async ($,on) => {
+  let passed = false
+  on('prompt.submit',(_,e) => {passed=true;return {text:e.text}})
+  expect(await $.prompt.submit({...event,turnId:4 as unknown as string})).toEqual({drop:'desk command'})
+  expect(passed).toBe(false)
+})
+
+for (const evidence of ['unsafe','wrong-step','missing-stamp','already-checked','bad-frame','no-heartbeat']) test(`no run without safe declaration: ${evidence}`, async ($,on) => {
+  const f = await setup($,on,{alter:(tool,_,a) => {
+    if (tool !== 'command_status') return a
+    const step = (a.steps as object[])[0]
+    if (evidence === 'bad-frame') return 'null'
+    if (evidence === 'unsafe') return {...a, safe:false}
+    if (evidence === 'no-heartbeat') return {...a,guard_heartbeat_age_ms:null}
+    return {...a,steps:[{...step,...({'already-checked':{status:'checked'},'wrong-step':{command:'compact'},'missing-stamp':{declared_at_ms:null}}[evidence])}]}
+  }})
+  await f.send(); expect(f.runs).toEqual([]); expect(f.results[0]?.outcome).toBe('declined')
+})
+test('waits for a guard retry without re-running a checked step', async ($,on) => {
+  const f = await setup($,on,{name:'m',arg:'hl',alter:(n,_,a,calls) => n==='command_status' && calls.filter(x=>x===n).length === 2 ? {...a,steps:[{...(a.steps as object[])[0],status:'checked'}]} : a})
+  await f.send(); expect(f.runs).toEqual(['model haiku']); expect(f.results.length).toBe(0)
+  await f.clock.advance(2000)
+  expect(f.runs).toEqual(['model haiku','effort low']); expect(f.results[0]?.outcome).toBe('done')
+})
+test('a non-finished previous status bars the second built-in', async ($,on) => {
+  const f = await setup($,on,{name:'m',arg:'hl',alter:(n,fields,a) => n === 'command_step' && fields.index === 1 ? {...a,previous_status:'checked'} : a})
+  await f.send(); expect(f.runs).toEqual(['model haiku']); expect(f.results[0]?.outcome).toBe('declined')
+})
+
+test('a lost take response is reported, never repeated or treated as a command', async ($,on) => {
+  const f = await setup($,on,{alter:(n,_,a)=> n==='command_take' ? 'truncated' : a})
+  await f.send(); expect(f.runs).toEqual([]); expect(f.calls.filter(n=>n==='command_take').length).toBe(1)
+  expect(f.results[0]?.outcome).toBe('declined')
+})
+for (const [name,arg,stdout,run] of [['e','M','','effort max'], ['m','h','haiku\n','model haiku']]) test(`runs the single-step expansion for /${name}`,async ($,on) => {
+  const f = await setup($,on,{name,arg,stdout}); await f.send()
+  expect(f.runs).toEqual([run]); expect(f.results[0]?.outcome).toBe('done')
+})
