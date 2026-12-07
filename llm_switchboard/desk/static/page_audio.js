@@ -63,9 +63,10 @@
       var next = win.document.createElement("div"), current = playback;
       if (current) {
         var btn = el("button", { type: "button", "class": "btn", "data-playback": current.id,
-          text: "Stop reading " + current.label });
+          "aria-describedby": "playback-context", text: L.PHRASES[L.EV.STOP_REPLY] });
         bindAction(btn, function () { stopPlayback(current.id); });
         next.appendChild(btn);
+        next.appendChild(el("span", { id: "playback-context", "class": "note", text: "Reading " + current.label }));
       }
       Stable.replaceIfChanged($("page-playback"), next);
     }

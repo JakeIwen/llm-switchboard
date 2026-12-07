@@ -21,11 +21,10 @@
   var TIMER = V.TIMER, SAY = V.SAY, FX = V.FX, EV = V.EV, COMMAND = V.COMMAND, CUE = V.CUE;
   var REASON = V.REASON, BLOCKER = V.BLOCKER, withDetail = V.withDetail;
 
-  // Only an isolated phrase is a command; anything else is draft text.
-  var PHRASES = Object.freeze({
-    "send it": COMMAND.SEND, "scratch that": COMMAND.SCRATCH,
-    "read it back": COMMAND.READBACK, "stop listening": COMMAND.STOP
-  });
+  var COMMAND_BY_PHRASE = Object.freeze(Object.fromEntries(Object.values(COMMAND).map(function (cmd) {
+    return [normalizeCommand(V.PHRASES[cmd]), cmd];
+  })));
+  var SCRATCH_SUFFIX = " " + normalizeCommand(V.PHRASES[COMMAND.SCRATCH]);
 
   // The ends the page decides by itself, the only ones its closing cue may
   // follow (the controller adds that the grant is held and fresh, the page
@@ -108,14 +107,17 @@
 
   function utf8Bytes(text) { return new TextEncoder().encode(text).length; }
 
-  // "Send it." / " SEND IT " -> COMMAND.SEND; anything else -> null.
-  function normalizeCommand(text) {
-    return String(text).toLowerCase().replace(/\p{P}/gu, "").replace(/\s+/g, " ").trim();
+  function normalizeCommand(text, splitPunctuation) {
+    return String(text).toLowerCase().replace(/\p{P}/gu, splitPunctuation ? " " : "").replace(/\s+/g, " ").trim();
   }
 
   function command(text) {
     var norm = normalizeCommand(text);
-    return Object.prototype.hasOwnProperty.call(PHRASES, norm) ? PHRASES[norm] : null;
+    if (Object.prototype.hasOwnProperty.call(COMMAND_BY_PHRASE, norm)) return COMMAND_BY_PHRASE[norm];
+    // A recognizer may join a thought and its retraction in one final result.
+    // Scratch is safe at the end of that result; send still needs its own.
+    var words = normalizeCommand(text, true);
+    return (" " + words).endsWith(SCRATCH_SUFFIX) ? COMMAND.SCRATCH : null;
   }
 
   // Appends a final result word for word. A result that would take the
@@ -764,7 +766,7 @@
 
   var api = {
     PHASE: PHASE, CONFIRM: CONFIRM, REQUEST_STATE: REQUEST_STATE, REGISTRATION: REGISTRATION,
-    LIMITS: LIMITS, TIMER: TIMER, SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, CUE: CUE, REASON: REASON,
+    LIMITS: LIMITS, TIMER: TIMER, SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, PHRASES: V.PHRASES, CUE: CUE, REASON: REASON,
     BLOCKER: BLOCKER, SPEECH_DEADLINE_FACTOR: SPEECH_DEADLINE_FACTOR, SPOKEN_ENDS: SPOKEN_ENDS,
     GRANT_ID: GRANT_ID, DELIVERY: DELIVERY, targetProblem: targetProblem, awaitsSend: awaitsSend,
     initial: initial, reduce: reduce, active: active, fresh: fresh, renew: renew, withDetail: withDetail,

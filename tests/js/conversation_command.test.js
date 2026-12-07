@@ -80,3 +80,27 @@ test("tap Scratch closes the old mic and only the cue completion and guard reope
   await h.advance(1);
   assert.equal(h.recs.length, 2);
 });
+
+for (const text of ["Scratch that.", "  SCRATCH\tTHAT! ", "Last thought, scratch that.", "Last thought—scratch that!"]) {
+  test(`a final ${JSON.stringify(text)} clears both the old draft and any same-result prefix`, async () => {
+    const h = await listening(harness());
+    await h.hear("previous words");
+    h.rec().result(text, false);
+    assert.equal(h.view().draft, "previous words");
+    assert.equal(h.view().interim, text);
+    await h.hear(text);
+    assert.equal(h.view().draft, "");
+    assert.equal(h.view().interim, "");
+    assert.equal(h.utt().text, CUE.CLEARED);
+    assert.equal(h.all(PATH.TICKET).length, 0);
+  });
+}
+
+test("nonterminal scratch and a suffix of a different word remain draft text", async () => {
+  const h = await listening(harness());
+  await h.hear("Scratch that idea.");
+  await h.hear("Don't underscratch that.");
+  await h.hear("Prefixed send it.");
+  assert.equal(h.view().draft, "Scratch that idea. Don't underscratch that. Prefixed send it.");
+  assert.equal(h.all(PATH.TICKET).length, 0);
+});

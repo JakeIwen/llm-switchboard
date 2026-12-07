@@ -1280,8 +1280,9 @@ speech is not allowed, its claim returns to the queue and reading pauses:
 "Drive can't read replies aloud yet." and **Allow reading** appear above the
 grid. The button or a manual playback that starts clears the pause.
 
-A page-level **Stop reading <label>** control is available in either view
-while page reply playback is current. It and the tile Stop are bound to the
+A page-level **Stop it** control, with the current reply's session label
+beside it, is available in either view while page reply playback is current.
+It and the Drive tile's **Stop it** action are bound to the
 playback id, so a stale control cannot stop a later reply; the page-level
 control remains reachable if the tile or row disappears or the view changes.
 When the conversation overlay is open, the same control moves inside it.
@@ -1291,9 +1292,11 @@ Neither page playback nor automatic reading starts while Dictate is listening.
 
 The same modal overlay displays STARTING, LISTENING, SPEAKING (reading,
 speaking or stopping), SENDING, WAITING or ENDED, with the ordinary state sentence, draft,
-interim words, reply and end reason. **Stop** interrupts the current reply and is emphasized in Drive’s command row;
-**Send**, **Read back** and **Scratch**
-are enabled only while listening; **End** ends the conversation. Send is
+interim words, reply and end reason. **Stop it** interrupts the current reply
+and is emphasized in Drive's command row. **Send it**, **Read it back** and
+**Scratch that** are enabled only while listening. **Stop listening** ends
+the conversation; that control reads **End** when the drafting mic is not
+listening. **Send it** is
 disabled for an empty draft or interim words and confirms only the draft
 shown when the press began: a changed draft, interim or a different
 conversation cancels the press, never queues a send for later. Long drafts
@@ -1334,7 +1337,7 @@ that one session; it then runs hands-free until it ends. Jacob dictates a
 prompt and says "send it"; the session's `spoken` reply is read aloud; the
 mic opens again for the next turn. Reply playback can also open the stop-only
 listener without a conversation tap, as described below. Drive's
-overlay also offers a Send tap. The reviewed tap flow (Review, then Send)
+overlay also offers a **Send it** tap. The reviewed tap flow (Review, then Send)
 remains available in Desk; the page can restore the Drive view. The hub offers
 conversations only while the voice gate is on (`desk voice on`, off by
 default).
@@ -1370,15 +1373,16 @@ the residual risk Jacob accepts by using one is:
   outward-facing, but it is advice to a model, not a gate: nothing in the
   desk prevents such an action. A session's question followed by a misheard
   "yes" is the same risk one turn later.
-- **A misheard command is draft text.** A spoken command counts only when the whole
-  recognition result is the phrase; other words ("sent it", "scratch
-  dat") land in the draft. An isolated final "stop it" is dropped instead.
+- **A misheard command is draft text.** Conversation commands need a final
+  recognition result. "Scratch that" can end a longer result and clear the
+  whole draft; other commands need an isolated phrase. Misheard words ("sent
+  it", "scratch dat") land in the draft. An isolated final "stop it" is dropped instead.
   A repeated "send it" then sends the
   draft with those stray words in it. "Read it back" before "send it" is the
   check: it speaks the exact text that would be sent.
 
 What narrows it: a spoken send command counts only as an isolated, final
-recognition result; Drive's Send tap confirms the displayed draft; read-back
+recognition result; Drive's **Send it** tap confirms the displayed draft; read-back
 speaks the draft unaltered; a voice draft is
 at most 1,024 bytes; the target is frozen at the tap and any change ends the
 conversation; every way a conversation becomes uncertain ends it with the
@@ -1495,23 +1499,26 @@ service retains.
 
 Recognition runs `continuous = false`, `interimResults = true`,
 `maxAlternatives = 1`, `en-US`; only a final result is used, and only its
-first alternative. A final result is a command only when the whole result,
-lowercased, with punctuation removed and spaces collapsed, is one of these:
+first alternative. Commands ignore case, punctuation and whitespace runs.
+They must be the whole result except "scratch that", which can also appear
+as the last words of a longer result:
 
 | Say | What happens |
 | --- | --- |
 | "send it" | The draft is sent exactly as it stands. An empty draft gets the cue "Nothing to send."; a draft the text rule refuses gets "Can't send that: <reason>." and stays |
-| "scratch that" | The draft is cleared; cue "Cleared." |
+| "scratch that" | Clears the draft, including any words before this phrase in the same final result; cue "Cleared." If words follow the phrase, it stays draft text. |
 | "read it back" | The whole draft is spoken, unaltered, with the mic closed ("The draft is empty." when it is), then the mic reopens with the draft intact |
 | "stop listening" | The conversation ends |
 
 Anything else is appended to the draft word for word except an isolated final
 "stop it", which is dropped and counts as activity: "…and summarize them send it" in one breath stays in the
 draft as spoken and sends nothing. Commands are heard only while the mic is
-open; Drive also offers tapped commands while listening. During a reply,
-"stop it" or **Stop** interrupts only that reply; during a cue, read-back,
-send or wait, use the full-screen **End conversation** control (or **End**
-in Drive).
+open; the **Stop listening** button is available in either view at that
+point, and Drive also offers the other tapped commands. During a reply,
+"stop it" or **Stop it** interrupts only that reply. To end the entire
+conversation during a reply, cue, read-back, send or wait, tap **End
+conversation** (or **End** in Drive). One-shot **Dictate** in Desk does not
+interpret commands and leaves the words for review.
 
 ### States
 

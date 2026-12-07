@@ -224,6 +224,7 @@ test("stopping a conversation reply leaves the automatic queue intact", async ()
   const replyStop = h.$("drive-commands").querySelectorAll("[data-stop-utterance]")[0];
   assert.ok(replyStop, "Stop belongs to the Drive command row");
   assert.equal(replyStop.className, "btn primary");
+  assert.equal(replyStop.textContent, L.PHRASES[L.EV.STOP_REPLY]);
   assert.equal(h.$("conv-stop-control").hidden, true);
   assert.equal(h.$("conv-end").textContent, "End");
   replyStop.click();

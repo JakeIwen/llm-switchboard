@@ -5,7 +5,7 @@
   var L = root.DeskConversationLogic || require("./conversation_logic.js");
   var ACTION = Object.freeze({ START: "start", PLAY: "play", STOP: "stop" });
   var STATUS = Object.freeze({ [ACTION.START]: "Tap to talk", [ACTION.PLAY]: "Reply waiting",
-    [ACTION.STOP]: "Playing. Tap to stop" });
+    [ACTION.STOP]: L.PHRASES[L.EV.STOP_REPLY] });
   var PHASE_WORD = Object.freeze({ [L.PHASE.STARTING]: "STARTING", [L.PHASE.LISTENING]: "LISTENING",
     [L.PHASE.READING]: "SPEAKING", [L.PHASE.SPEAKING]: "SPEAKING", [L.PHASE.STOPPING]: "SPEAKING", [L.PHASE.SENDING]: "SENDING",
     [L.PHASE.WAITING]: "WAITING", [L.PHASE.ENDED]: "ENDED" });

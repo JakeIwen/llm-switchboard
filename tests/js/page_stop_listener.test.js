@@ -64,14 +64,16 @@ test("the old stop control cannot stop a replacement or move its mic to the draf
 });
 
 for (const method of ["button", "hash"]) {
-  test(`Stop reading survives a ${method} switch and the target disappearing`, async () => {
+  test(`Stop it survives a ${method} switch and the target disappearing`, async () => {
     const t = target("s2"), r = reply("other", "Other target.", { session_id: "s2" });
     const h = await paired(snap({ targets: [target("s1"), t] }), { hash: "#drive" });
     await after(h, [r], [target("s1"), t]);
     await h.advance(0);
     h.utt().fire("start");
     const button = stop(h), rec = h.rec();
-    assert.equal(button.textContent, "Stop reading label s2");
+    assert.equal(button.textContent, L.PHRASES[L.EV.STOP_REPLY]);
+    assert.equal(button.getAttribute("aria-describedby"), "playback-context");
+    assert.equal(h.$("page-playback").querySelectorAll("[id]")[0].textContent, "Reading label s2");
     if (method === "button") h.$("drive-toggle").click();
     else { h.win.location.hash = ""; await h.fire("window:hashchange"); }
     assert.equal(h.document.body.getAttribute("data-view"), null);

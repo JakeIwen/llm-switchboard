@@ -8,7 +8,8 @@
   "use strict";
 
   var L = root.DeskConversationLogic || require("./conversation_logic.js");
-  var PHASE = L.PHASE;
+  var PHASE = L.PHASE, PHRASES = L.PHRASES, COMMAND = L.COMMAND;
+  var STOP_REPLY_LABEL = PHRASES[L.EV.STOP_REPLY];
   var Activity = root.DeskActivityView || require("./activity_view.js");
   var Logic = root.DeskLogic || require("./desk_logic.js");
 
@@ -19,7 +20,7 @@
   STATE_TEXT[PHASE.READING] = "Speaking. The mic is closed.";
   STATE_TEXT[PHASE.SENDING] = "Sending. The mic is closed.";
   STATE_TEXT[PHASE.WAITING] = "Sent. Waiting for the reply. The mic is closed.";
-  STATE_TEXT[PHASE.SPEAKING] = "Reading the reply. Tap Stop to interrupt.";
+  STATE_TEXT[PHASE.SPEAKING] = "Reading the reply. Tap '" + STOP_REPLY_LABEL + "' to interrupt.";
   STATE_TEXT[PHASE.STOPPING] = "Stopping.";
 
   var END_LABEL = { active: "End conversation", ended: "Close" };
@@ -34,6 +35,11 @@
     var closed = null;    // the serial of the ended conversation whose overlay was closed
     var open = false;     // whether the overlay is up
     var invoker = null;   // the control whose tap brought it up
+
+    $("conv-commands").textContent = "Pause for the start tone before each thought. Say each command on its own: " +
+      [COMMAND.SEND, COMMAND.READBACK, COMMAND.SCRATCH, COMMAND.STOP].map(function (cmd) {
+        return '"' + PHRASES[cmd] + '"';
+      }).join(", ") + ".";
 
     $("conv-start").addEventListener("click", function () {
       // Saved before the tap's own render disables Start and makes the page
@@ -88,14 +94,19 @@
       state.setAttribute("data-phase", v.waitingForMic ? PHASE.STARTING : v.phase);
       $("conv-commands").hidden = ended;
       $("conv-draft-area").hidden = ended;
-      $("conv-end").textContent = ended ? END_LABEL.ended : (taps.drive && taps.drive.showing() ? "End" : END_LABEL.active);
+      $("conv-end").textContent = ended ? END_LABEL.ended : endLabel(v.phase, driveShown);
+    }
+
+    function endLabel(phase, driveShown) {
+      if (phase === PHASE.LISTENING) return PHRASES[COMMAND.STOP];
+      return driveShown ? "End" : END_LABEL.active;
     }
 
     function stateText(v) {
       if (v.waitingForMic) return "Waiting for the mic.";
       if (v.phase !== PHASE.SPEAKING) return STATE_TEXT[v.phase];
       if (v.stopReplyId == null) return "Reply finished. Waiting for the mic.";
-      return v.stopListening ? "Reading the reply. Say 'stop it' or tap Stop." : STATE_TEXT[v.phase];
+      return v.stopListening ? "Reading the reply. Say or tap '" + STOP_REPLY_LABEL + "'." : STATE_TEXT[v.phase];
     }
 
     function renderStop(v, shown) {
@@ -106,7 +117,7 @@
     }
 
     function stopButton(v, className) {
-      var btn = Stable.element(doc, "button", { type: "button", "class": className, text: "Stop",
+      var btn = Stable.element(doc, "button", { type: "button", "class": className, text: STOP_REPLY_LABEL,
         "data-stop-serial": v.serial, "data-stop-utterance": v.stopReplyId });
       bindAction(btn, function () { taps.stopReply(v.serial, v.stopReplyId); });
       return btn;
