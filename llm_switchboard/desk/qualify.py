@@ -52,6 +52,15 @@ DELAY_ENV = "LLM_SWITCHBOARD_DESK_GUARD_SWITCH_DELAY_MS"
 MODEL_DELAY_MS = 3000
 HAIKU = "haiku"
 SONNET = "sonnet"
+# The screen while the desk step's PreModelSwitch hooks run (2.1.337): a
+# modal strip replaces the composer and the "Switch model?" dialog waits
+# behind it, so the 3 s delay is observable only as this text.
+HOOKS_HELD = "Running PreModelSwitch hooks"
+WARM_HAIKU = "Reply only QUA44, no tools."
+WARM_SONNET = "Reply only QUA46, no tools."
+APPLIED_HOLD_SECONDS = 0.4
+SUBMIT_RETRIES = 3
+SUBMIT_SETTLE_SECONDS = 0.5
 _FAST = frozenset({"fast", "fast-mode"})
 
 
@@ -341,17 +350,41 @@ class Terminal:
     def keys(self, *keys: str) -> None:
         self.tmux("send-keys", "-t", PANE, *keys)
 
-    def type(self, text: str, *, submit=True) -> None:
+    def type(self, text: str, *, submit=True, resend=False) -> None:
         self.tmux("send-keys", "-l", "-t", PANE, "--", text)
-        if submit:
+        if not submit:
+            return
+        self.keys("Enter")
+        # An Enter sent while Claude is still redrawing after a command can be
+        # lost (seen on 2.1.337), leaving the text in the composer. Only a plain
+        # prompt that is meant to reach the model asks for a resend: a hook-dropped
+        # prompt comes back into the composer on purpose, and a slash command's
+        # picker or dialog may simply not have drawn yet.
+        if not resend:
+            return
+        for _ in range(SUBMIT_RETRIES):
+            self.budget.runtime.sleep(SUBMIT_SETTLE_SECONDS)
+            if not _composer_holds(self.capture(), text):
+                return
             self.keys("Enter")
+
+    def clear_composer(self) -> None:
+        # A prompt a hook drops comes back as text in the composer, where the
+        # next typed prompt would be appended to it.
+        self.keys("C-u")
+        self.screen(_idle, "the dropped prompt stayed in the composer", 3)
 
     def wait(self, test, failure: str, seconds=10):
         return self.budget.wait(test, failure, seconds)
 
-    def screen(self, match, failure: str, seconds=10) -> str:
+    def screen(self, match, failure: str, seconds=10, hold=0.0) -> str:
         def check():
             capture = self.capture()
+            if not match(capture):
+                return None
+            if hold:
+                self.budget.runtime.sleep(hold)
+                capture = self.capture()
             return capture if match(capture) else None
         return self.wait(check, failure, seconds)
 
@@ -432,6 +465,27 @@ def _idle(screen: str) -> bool:
     return bool(re.search(r"^❯\s*$", screen, re.MULTILINE)) and status_rows(screen, WIDTH) is not None
 
 
+def _composer_holds(screen: str, text: str) -> bool:
+    # The composer is the last "❯" row; earlier ones are echoes of history.
+    rows = re.findall(r"^❯ ?(.*)$", screen, re.MULTILINE)
+    return bool(rows) and bool(rows[-1].strip()) and rows[-1].strip().startswith(text.strip()[:40])
+
+
+def _switched(screen: str, target: str) -> bool:
+    # The command's own result row, after the newest echo of the typed command.
+    echoes = list(re.finditer(rf"^❯ /model {target}\s*$", screen, re.IGNORECASE | re.MULTILINE))
+    return bool(echoes) and bool(re.search(rf"\bSet model to {target}\b", screen[echoes[-1].end():], re.IGNORECASE))
+
+
+def _saved_model(term: Terminal):
+    # Claude saves every applied "/model X" to the user settings. Unlike a result
+    # row on screen, that file can't be an earlier identical command's leftover
+    # (the new echo only appears once the confirmation dialog is answered).
+    raw = read_bounded(term.scope.folder / "home" / ".claude" / "settings.json", 64 * 1024)
+    current = loads_shallow(raw, 10) if raw else {}
+    return current.get("model") if isinstance(current, dict) else None
+
+
 def _model(screen: str, expected: str) -> bool:
     # Only the idle footer or current switched-model banner counts, never
     # a historical command echo. Use /model picker for the final proof below.
@@ -446,6 +500,10 @@ def _own_runs(term: Terminal) -> str:
     if (not term.find("command-run", mark, origin="plugin", plugin=OWN_RUNNER, command="effort")
             or term.find("own-hook", mark)):
         raise QualifyFailure("hook origin or self re-entry differed")
+    # The dropped prompt comes back into the composer together with the engine's
+    # notice, up to a couple of seconds after the caller's own run is done.
+    term.screen(lambda s: "Prompt dropped by a hook: qualification caller" in s, "the caller's prompt drop never showed", 6)
+    term.clear_composer()
     return "second plugin observed caller-origin effort; caller's own hook was skipped"
 
 
@@ -469,7 +527,7 @@ def _decline(term: Terminal) -> str:
     if not isinstance(current, dict) or current.get("effortLevel") != "medium":
         raise QualifyFailure("declined effort changed or could not verify the setting")
     mark = len(term.events())
-    term.type(QUEUE_PROMPT)
+    term.type(QUEUE_PROMPT, resend=True)
     term.wait(lambda: term.find("own-done", mark), "no queued call completed after a live turn", 30)
     events = term.events()[mark:]
     order = [e["event"] for e in events if e["event"] in {"queue-attempt", "turn-complete"}
@@ -538,12 +596,26 @@ def _current_model(term: Terminal, target: str) -> None:
         term.screen(selected, f"could not verify selected {target} in the model picker", 3)
     finally:
         term.keys("Escape")
+    # Anything typed while the picker is still closing would be read as its keys.
+    term.screen(lambda s: _idle(s) and "Select model" not in s, "the model picker did not close", 5)
 
 
 def _typed_model(term: Terminal, target: str) -> None:
+    mark = len(term.events())
     term.type(f"/model {target}")
-    term.screen(lambda s: _idle(s) or "Switch model?" in s, "typed model switch did not settle")
-    _confirm(term)
+    # First wait for the runtime to run this command. An idle-looking editor
+    # right after Enter also precedes the confirmation dialog, so only the
+    # dialog or the applied (saved) model settles it.
+    term.wait(lambda: term.find("command-run", mark, command="model", origin="composer"),
+              "typed model command never ran", 5)
+    # Keys sent while Claude is still finishing the command are lost, so the
+    # applied state (idle, saved, result row shown) must hold across two reads.
+    applied = lambda s: (_idle(s) and "Switch model?" not in s and _saved_model(term) == target
+                         and _switched(s, target))
+    term.screen(lambda s: "Switch model?" in s or applied(s), "typed model switch did not settle", hold=APPLIED_HOLD_SECONDS)
+    if "Switch model?" in term.capture():
+        _confirm(term)
+        term.screen(applied, "confirmed model switch did not complete", hold=APPLIED_HOLD_SECONDS)
     _current_model(term, target)
 
 
@@ -555,8 +627,19 @@ def _pre_event(event, target: str, session: str) -> bool:
             and type(event.get("observed_ms")) is int)
 
 
+def _warm(term: Terminal, prompt: str) -> None:
+    # "Switch model?" asks only when the current model holds a cached turn: right
+    # after a switch that has had no turn, a further switch opens no dialog even
+    # though PreModelSwitch reports prompt_cache_warm. One tiny turn warms it.
+    mark = len(term.events())
+    term.type(prompt, resend=True)
+    term.wait(lambda: term.find("turn-complete", mark), "warming turn did not complete", 25)
+    term.screen(_idle, "warming turn did not return to the editor")
+
+
 def _terminal_model(term: Terminal) -> str:
     _typed_model(term, SONNET)
+    _warm(term, WARM_SONNET)
     mark = len(term.events())
     ticket = term.step(term.launch.session, CommandName.MODEL, HAIKU)
     term.wait(lambda: term.find("checked", ticket=ticket), "guard did not check the model declaration")
@@ -580,8 +663,9 @@ def _terminal_model(term: Terminal) -> str:
 def _queued_command(term: Terminal) -> None:
     command = "/model sonnet"
     term.type(command, submit=False)
-    term.screen(lambda s: bool(re.search(r"^❯\s*/model sonnet\s*$", s, re.MULTILINE)),
-                "the composer never showed the typed competitor", 1)
+    # Only the composer row counts: an earlier "/model sonnet" echo in the
+    # history would match any pattern for the typed text.
+    term.screen(lambda s: _composer_holds(s, command), "the composer never showed the typed competitor", 1)
     term.keys("Enter")
     term.screen(lambda s: bool(re.search(r"^\s*(?:[❯›⏵]\s*)?/model sonnet\b[^\n]*\bqueued\b|"
                                          r"\bqueued\b[^\n]*/model sonnet\b", s, re.IGNORECASE | re.MULTILINE)),
@@ -617,17 +701,41 @@ def _config_model(term: Terminal) -> None:
 
 def _overlap(term: Terminal, session: str, competitor, *, prepare=lambda: None) -> str:
     _typed_model(term, HAIKU)
-    # Warm only Haiku. No prompt is ever sent after a competitor switches.
-    mark = len(term.events())
-    term.type("Reply only QUA44, no tools.")
-    term.wait(lambda: term.find("turn-complete", mark), "warm Haiku turn did not complete", 25)
-    term.screen(_idle, "warm Haiku turn did not return to the editor")
+    # No prompt is ever sent after a competitor switches.
+    _warm(term, WARM_HAIKU)
     _typed_model(term, SONNET)
+    # The desk step below switches away from Sonnet, so Sonnet needs the
+    # cached turn that makes the runtime hold its dialog.
+    _warm(term, WARM_SONNET)
     prepare()
     mark = len(term.events())
     ticket = term.step(session, CommandName.MODEL, HAIKU, ModelSwitch.ALLOWED)
+    try:
+        return _overlap_open(term, session, competitor, ticket, mark)
+    except QualifyFailure:
+        _settle(term, ticket)
+        raise
+
+
+def _settle(term: Terminal, ticket: str) -> None:
+    """Leave an overlap that failed with its desk step closed and an idle editor,
+    so the next optional check starts from a known screen."""
+    try:
+        term.wait(lambda: term.find("step-done", ticket=ticket), "the desk step never closed", 8)
+        if "Switch model?" in term.capture():
+            _confirm(term)
+        if not _idle(term.capture()):
+            term.keys("Escape")
+        term.clear_composer()
+    except DeadlineReached:
+        raise
+    except QualifyFailure:
+        pass
+
+
+def _overlap_open(term: Terminal, session: str, competitor, ticket: str, mark: int) -> str:
     term.wait(lambda: term.find("checked", ticket=ticket), "the desk model step never opened")
-    term.screen(lambda s: "Switch model?" in s, "the delayed desk confirmation was not visible", 2)
+    term.screen(lambda s: HOOKS_HELD in s, "the delayed desk model step was not held in its PreModelSwitch hooks", 2)
     competitor(term)
     if term.find("step-done", ticket=ticket):
         raise QualifyFailure("terminal acceptance was not proved while the desk step was open")
