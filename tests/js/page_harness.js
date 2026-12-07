@@ -90,7 +90,7 @@ function page(opts) {
   // activation calls, or the claims, for the test to answer; `h.claimToken` is what a claim answers.
   // `fakeClock` makes the page's Date.now follow the harness clock (`h.t`).
   const h = { t: 0, handle: 0, timers: [], calls: [], said: [], recs: [], sentinels: [], honorAbort: true, deaf: false,
-    store: Object.assign({}, opts.stored), storageThrows: {}, reloads: 0, claimToken: "tok", activations: 0 };
+    contexts: [], store: Object.assign({}, opts.stored), storageThrows: {}, reloads: 0, claimToken: "tok", activations: 0 };
   const byId = {};
   for (const m of HTML.matchAll(/<(\w+)\s([^>]*?)\bid="([^"]+)"([^>]*)>/g)) {
     const el = new El(m[1]);
@@ -114,9 +114,10 @@ function page(opts) {
     constructor(text) { this.text = text; this.listeners = {}; }
     addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
     fire(name, ev) {
-      if (this.over) return;
-      this.over = true;
-      synth.speaking = false;
+      if (name === "end" || name === "error") {
+        this.over = true;
+        if (synth.current === this) synth.speaking = false;
+      }
       if (this["on" + name]) this["on" + name](ev || {});
       (this.listeners[name] || []).forEach((fn) => fn(ev || {}));
     }
@@ -125,25 +126,66 @@ function page(opts) {
   const synth = {
     speaking: false, pending: false, cancels: 0, voices: [{ name: "v" }],
     getVoices() { return this.voices; },
-    addEventListener() {},
-    speak(u) { h.said.push(u); this.speaking = true; },
+    addEventListener(name, fn) { document.addEventListener("synth:" + name, fn); },
+    speak(u) {
+      if (h.speakFailure) throw h.speakFailure;
+      h.said.push(u);
+      this.current = u;
+      this.speaking = true;
+    },
     cancel() {
       this.cancels++;
       this.speaking = false;
-      h.said.filter((u) => !u.over).forEach((u) => Promise.resolve().then(() => u.fire("error", { error: "interrupted" })));
+      if (h.cancelTiming === "never") return;
+      for (const u of h.said.filter((u) => !u.over && !u.cancelScheduled)) {
+        u.cancelScheduled = true;
+        const fire = () => { if (!u.over) u.fire("error", { error: "interrupted" }); };
+        if (h.cancelTiming === "sync") fire();
+        else queueMicrotask(fire);
+      }
     }
   };
   class Recognition {
     constructor() { this.starts = 0; this.aborts = 0; h.recs.push(this); }
     start() {
       this.starts++;
+      if (h.recStartFailure) throw h.recStartFailure;
       if (!h.deaf) queueMicrotask(() => this.onaudiostart && this.onaudiostart({}));
     }
-    abort() { this.aborts++; }
-    hear(text) {
+    abort() { this.aborts++; if (h.onRecAbort) h.onRecAbort(this); }
+    end() { if (this.onend) this.onend({}); }
+    error(code) { if (this.onerror) this.onerror({ error: code }); }
+    hear(text, final = true) {
       const result = [{ transcript: text }];
-      result.isFinal = true;
+      result.isFinal = final;
       this.onresult({ resultIndex: 0, results: [result] });
+    }
+  }
+  class AudioContext {
+    constructor() {
+      this.state = "suspended";
+      this.destination = {};
+      this.notes = [];
+      h.contexts.push(this);
+    }
+    get currentTime() { return h.t / 1000; }
+    resume() {
+      return new Promise((resolve) => {
+        this.resumed = () => { this.state = "running"; resolve(); };
+        if (!opts.holdAudioResume) this.resumed();
+      });
+    }
+    createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; }
+    createOscillator() {
+      const note = {
+        frequency: { value: 0 }, connect() {},
+        disconnect() { this.disconnected = true; },
+        start(at) { this.startedAt = at; },
+        stop(at) { this.stoppedAt = at; },
+        end() { if (this.onended) this.onended(); }
+      };
+      this.notes.push(note);
+      return note;
     }
   }
   function fetch(url, init) {
@@ -220,7 +262,7 @@ function page(opts) {
     } } };
   if (!opts.noLocks) navigator.locks = locks;
   const win = {
-    document, fetch, TextEncoder, AbortController, speechSynthesis: synth, SpeechSynthesisUtterance: Utterance,
+    document, fetch, TextEncoder, AbortController, speechSynthesis: synth, SpeechSynthesisUtterance: Utterance, AudioContext,
     crypto: { getRandomValues: (a) => a, subtle: { digest: (alg, data) => sha256(data) } },
     performance: { now: () => h.t }, navigator, location: { hash: opts.hash || "", reload: () => { h.reloads++; } },
     setTimeout: (fn, ms) => { const id = ++h.handle; h.timers.push({ id, at: h.t + (ms || 0), ms, fn }); return id; },
