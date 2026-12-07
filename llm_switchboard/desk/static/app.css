@@ -171,7 +171,8 @@ body[data-view="drive"] .conv-state[data-phase] { color: inherit; }
 body[data-view="drive"] #page { height: 100vh; display: flex; flex-direction: column; }
 #drive { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: var(--drive-gap); }
 #drive-title { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-#drive .note, .drive-evidence { color: var(--drive-note); }
+#drive .note, .drive-evidence, body[data-view="drive"] :is(#stop-listener-warning, #conv-stop-listener-warning) { color: var(--drive-note); }
+#page-playback, #stop-listener-warning { margin-inline: var(--drive-gap); }
 .drive-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(min-content, 1fr); gap: var(--drive-gap); }
 .drive-tile { display: flex; flex-direction: column; align-items: start; gap: .35rem; text-align: start;
   padding: var(--drive-gap); min-height: var(--drive-touch-size); overflow-wrap: anywhere; color: var(--drive-ink);
