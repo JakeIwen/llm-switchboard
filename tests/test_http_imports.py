@@ -49,6 +49,8 @@ class LightImportsTest(unittest.TestCase):
                 (["index"], "", 0, "search_indexer"),
                 (["settings"], "", 0, "settings_cli"),
                 (["desk", "flags"], "", 0, "desk.cli"),
+                (["name-check", "--cwd", str(root), "--session", "01234567-89ab-cdef-0123-456789abcdef"],
+                 "Unused title", 0, "name_check"),
             ]
             for args, stdin, code, module in cases:
                 with self.subTest(command=args[0]):

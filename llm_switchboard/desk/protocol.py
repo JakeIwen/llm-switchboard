@@ -18,12 +18,18 @@ Conversation, in order:
   channel -> hub  reply      {request_id, text, spoken}  (the reply tool was called)
   hub -> channel  reply_result {request_id, ok, reason}
   either way      ping / pong                      (heartbeat; never reaches Claude)
+
+A welcome may advertise `commands: 1` without changing either hello. See
+command_protocol.py for the added command frame shapes and gating.
 """
 
 from enum import Enum
 import json
 
-from .shallow_json import loads_shallow
+from .command_protocol import (
+    CommandMessageType, MAX_COMMAND_FRAME_DEPTH, valid_command_payload, valid_command_welcome,
+)
+from .shallow_json import ShallowJsonError, loads_shallow
 
 PROTOCOL_VERSION = 1
 MAX_LINE_BYTES = 64 * 1024
@@ -50,13 +56,32 @@ class MessageType(str, Enum):
     REPLY_RESULT = "reply_result"
     PING = "ping"
     PONG = "pong"
+    COMMAND = CommandMessageType.COMMAND.value
+    COMMAND_DELIVERED = CommandMessageType.COMMAND_DELIVERED.value
+    COMMAND_UNDELIVERABLE = CommandMessageType.COMMAND_UNDELIVERABLE.value
+    COMMAND_STATE = CommandMessageType.COMMAND_STATE.value
+    COMMAND_RESULT = CommandMessageType.COMMAND_RESULT.value
+    COMMAND_ACK = CommandMessageType.COMMAND_ACK.value
+    COMMAND_REPORT = CommandMessageType.COMMAND_REPORT.value
+
+
+_COMMAND_KINDS = {MessageType(kind.value): kind for kind in CommandMessageType}
+_NESTED_COMMANDS = (MessageType.COMMAND_RESULT, MessageType.COMMAND_REPORT)
 
 
 class FrameError(ValueError):
     """A line that breaks the framing rules; the reader closes the connection."""
 
 
+def _validate_extension(kind: MessageType, fields: dict) -> None:
+    if kind in _COMMAND_KINDS and not valid_command_payload(_COMMAND_KINDS[kind], fields):
+        raise FrameError("invalid command payload")
+    if kind is MessageType.WELCOME and not valid_command_welcome(fields):
+        raise FrameError("invalid command welcome")
+
+
 def encode(kind: MessageType, **fields) -> bytes:
+    _validate_extension(kind, fields)
     line = json.dumps({"v": PROTOCOL_VERSION, "type": kind.value, **fields}, separators=(",", ":")) + "\n"
     data = line.encode()
     if len(data) > MAX_LINE_BYTES:
@@ -64,20 +89,35 @@ def encode(kind: MessageType, **fields) -> bytes:
     return data
 
 
+def _parse_line(line: bytes) -> tuple[object, bool]:
+    try:
+        try:
+            return loads_shallow(line, MAX_FRAME_DEPTH), False
+        except ShallowJsonError:
+            # Only the nested command shapes gain the extra depth; keep the
+            # previous depth limit and parsing path for all legacy frames.
+            return loads_shallow(line, MAX_COMMAND_FRAME_DEPTH), True
+    except ValueError as exc:
+        raise FrameError("not JSON") from exc
+
+
 def decode(line: bytes) -> tuple[MessageType, dict]:
     """`line` is one raw line as read (with or without its newline)."""
     if len(line) > MAX_LINE_BYTES:
         raise FrameError("line too long")
-    try:
-        message = loads_shallow(line, MAX_FRAME_DEPTH)
-    except ValueError as exc:
-        raise FrameError("not JSON") from exc
+    message, nested = _parse_line(line)
+    if nested and (not isinstance(message, dict) or message.get("type") not in _NESTED_COMMANDS):
+        raise FrameError("not JSON")
     if not isinstance(message, dict) or message.get("v") != PROTOCOL_VERSION:
         raise FrameError("wrong version or shape")
     try:
         kind = MessageType(message.get("type"))
     except ValueError as exc:
         raise FrameError("unknown type") from exc
+    if kind in _COMMAND_KINDS or (kind is MessageType.WELCOME and "commands" in message):
+        if type(message["v"]) is not int:
+            raise FrameError("wrong version or shape")
+        _validate_extension(kind, {k: v for k, v in message.items() if k not in ("v", "type")})
     return kind, message
 
 

@@ -357,6 +357,10 @@ OUT_OF_REACH = {
     # The operator-only rollback fence (hub_link_ops.py, link_fence.py).
     Refusal.FENCE_SIGNERS_UNREADABLE, Refusal.FENCE_SIGNERS_LISTED, Refusal.FENCE_LINK_LIVE, Refusal.FENCE_HANDOFF,
     Refusal.FENCE_LOCK_FILE, Refusal.FENCE_STORE_ERROR, Refusal.FENCE_MAC_LOCK,
+    # Only terminal command Review returns these. Conversation sends still
+    # refuse the leading slash through check_text.
+    Refusal.COMMAND_NOT_LISTED, Refusal.COMMAND_ARGUMENT_REQUIRED, Refusal.COMMAND_ARGUMENT_UNEXPECTED,
+    Refusal.COMMAND_ARGUMENT_INVALID, Refusal.COMMAND_SINGLE_ASCII_LINE, Refusal.MODEL_ULTRA, Refusal.EFFORT_ULTRA,
 }
 
 PATHS = ("ticket", "send", "grant", "beat")

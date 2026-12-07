@@ -102,6 +102,15 @@ class Refusal(StrEnum):
     CONTROL_CHARACTER = "control character", _NOT_SENT
     COMMAND_CHARACTER = "starts with a command character", _NOT_SENT
 
+    # -- terminal command review (command_rule.py) ---------------------------
+    COMMAND_NOT_LISTED = "not on the list"
+    COMMAND_ARGUMENT_REQUIRED = "command needs an argument"
+    COMMAND_ARGUMENT_UNEXPECTED = "command takes no argument"
+    COMMAND_ARGUMENT_INVALID = "invalid command argument"
+    COMMAND_SINGLE_ASCII_LINE = "command must be one printable ASCII line"
+    MODEL_ULTRA = "m: Claude has no ultra effort; M is max."
+    EFFORT_ULTRA = "e: Claude has no ultra effort; M is max."
+
     # -- conversation grants (grants.py) -------------------------------------
     BAD_CONFIRM = "bad confirm", _NOT_SENT
     VOICE_OFF = "voice confirm off", _NOT_SENT

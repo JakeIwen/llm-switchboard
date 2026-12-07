@@ -57,6 +57,10 @@ Sharing the socket would let its supervisor close the real windows.
 | `llm_switchboard/conflict.py` | `Conflict`: an action the session's current state doesn't allow (→ 409) |
 | `llm_switchboard/session_names.py` | Pure title validation (`clean_title`, `MAX_TITLE_LEN`) and comparison keys |
 | `llm_switchboard/names.py` | Per-folder uniqueness across sources (`Names`); compatibility imports for title validation |
+| `llm_switchboard/name_check.py` | Light `name-check` child: the picker's uniqueness rule with strict target transcript and Codex checks |
+| `llm_switchboard/desk/command_rule.py` | Terminal command allow-list, argument rules and expanded step matching (pure) |
+| `llm_switchboard/desk/command_protocol.py` | Command frames on the channel socket, including bounded result and proof validation (pure) |
+| `llm_switchboard/desk/terminal_status.py` | Read-only `/status` footer extraction from a plain pane capture (pure) |
 | `llm_switchboard/trash.py` | Deleted transcripts, kept 30 days for restore |
 | `llm_switchboard/folders.py` | Folders a new session may use (existing, trusted per `~/.claude.json`, never `~`); `existing_folder` for typed paths |
 | `llm_switchboard/notify.py` | Push notifications via `~/scripts/ntfy_send.sh` (`LLM_SWITCHBOARD_NOTIFY` overrides; empty disables) |
@@ -189,6 +193,7 @@ A Pi desk session after a terminal `/clear` is a new destination, not an alias. 
 | --- | --- | --- |
 | `bin/llm-switchboard` | Pi systemd, installed CLI link, SSH forced command, Mac desk setup over SSH (`/home/pi/dev/llm-switchboard/bin/llm-switchboard`); runs `.venv/bin/python` when present | `llm_switchboard/__main__.py` |
 | `python3 -m llm_switchboard` | Mac launchd (host agent, search index, loopback search), Mac setup, search index child, shell callers | `llm_switchboard/__main__.py` (light host/search dispatch), `cli.py` |
+| `llm-switchboard name-check --cwd <cwd> --session <id>` | Desk hub before `/rename`; title on stdin | `llm_switchboard/name_check.py` |
 | `systemd/llm-switchboard.service` | `install.sh` template input | `install.sh` |
 | `install.sh` | Pi operator installation | `systemd/llm-switchboard.service` and `bin/llm-switchboard` |
 | `scripts/setup-mac.sh` | Mac operator setup | `llm_switchboard/host_cli.py`, `host_launchd.py` |
