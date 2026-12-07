@@ -181,7 +181,9 @@ def qualify(config: DeskConfig, *, keep=False, if_unqualified=False, runtime=Non
                 except QualificationError:
                     current = None
                 if current is not None and current.commands:
-                    report(f"SKIP qualification: Claude Code {binary.name} is already qualified")
+                    detail = ("already qualified" if current.model else
+                              "general commands qualified; model switching remains unqualified")
+                    report(f"SKIP qualification: Claude Code {binary.name}: {detail}")
                     return 0
             outcome = _run_probe(config, binary, root, slice_path, scopes, budget, report, keep=keep)
             if outcome is None or interrupted():

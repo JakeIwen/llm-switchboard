@@ -411,6 +411,17 @@ class QualificationTest(unittest.TestCase):
                 for name in inventory:
                     self.assertFalse(any(line.startswith(f"SKIP model overlap / {name}") for line in self.report))
 
+    def test_daily_skip_says_what_is_and_is_not_qualified(self):
+        for model, phrase in ((True, "already qualified"),
+                              (False, "general commands qualified; model switching remains unqualified")):
+            with self.subTest(model=model):
+                self.report.clear()
+                record_qualification(self.config.qualified_claude_file, VersionQualification("2.1.337", True, model, DATE))
+                run = FakeLinux()
+                self.assertEqual(self.run_qualification(run, if_unqualified=True), 0)
+                self.assertFalse(run.launches)
+                self.assertTrue(any(phrase in line and line.startswith("SKIP") for line in self.report), self.report)
+
     def test_a_hooks_strip_that_takes_no_keys_fails_overlap_and_leaves_the_session_usable(self):
         # 2.1.337: while the delayed PreModelSwitch hook runs, the composer is
         # gone and typed keys are lost, so no competitor can be accepted.
