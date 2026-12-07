@@ -33,10 +33,14 @@
     }
     function invalidate() {
       attachment = null;
+      abortSession();
+    }
+    function abortSession() {
       clearRestart();
       session = null;
       var rec = held;
       if (!rec || rec.due !== null) return;
+      rec.startedAt = null;
       rec.due = env.now() + LIMITS.STOP_RELEASE_MS;
       rec.timer = env.setTimeout(function () { timeout(rec); }, LIMITS.STOP_RELEASE_MS);
       try { rec.browser.abort(); } catch (e) { /* Only its end is release. */ }
@@ -47,10 +51,10 @@
     function released(rec) {
       if (held !== rec) return;
       if (rec.due !== null && env.now() >= rec.due) timeout(rec);
-      var natural = session === rec && qualifies(rec.who);
+      var natural = session === rec && qualifies(attachment);
       held = session = null;
       if (rec.timer !== null) env.clearTimeout(rec.timer);
-      if (natural) schedule(rec.who, rec.startedAt);
+      if (natural) schedule(attachment, rec.startedAt);
       else if (!rec.timedOut && rec.due !== null) start(attachment);
       opts.changed(false);
     }
@@ -66,10 +70,10 @@
       }, LIMITS.STOP_RESTART_MS);
     }
     function result(rec, e) {
-      if (session !== rec || rec.errored || !qualifies(rec.who)) return;
+      if (session !== rec || rec.errored || !qualifies(attachment)) return;
       for (var i = e.resultIndex; i < e.results.length; i++) {
         if (!e.results[i][0] || !R.matches(e.results[i][0].transcript)) continue;
-        var stop = rec.who.onStop;
+        var stop = attachment.onStop;
         invalidate();
         stop();
         return;
@@ -78,9 +82,15 @@
     function error(rec, code) {
       if (session !== rec) return;
       rec.errored = true;
-      if (code === L.SPEECH_ERROR.NOT_ALLOWED || code === "service-not-allowed" || code === "audio-capture") {
-        if (code === L.SPEECH_ERROR.NOT_ALLOWED) { suspended = true; warning = PERMISSION; }
+      if (code === L.SPEECH_ERROR.NOT_ALLOWED) {
+        suspended = true;
+        warning = PERMISSION;
         invalidate();
+      } else if (code === "service-not-allowed" || code === "audio-capture") {
+        // Stop accepting words, but the reply's acoustic evidence still matters.
+        attachment.gaveUp = true;
+        attachment.onStop = null;
+        abortSession();
       }
       opts.changed(false);
     }
@@ -88,7 +98,7 @@
       if (!qualifies(a) || held || restart || !env.Recognition) return;
       var browser;
       try { browser = new env.Recognition(); } catch (e) { a.gaveUp = true; return; }
-      var rec = { browser: browser, who: a, startedAt: env.now(), due: null, timer: null };
+      var rec = { browser: browser, startedAt: env.now(), due: null, timer: null };
       browser.lang = "en-US";
       browser.continuous = false;
       browser.interimResults = true;
@@ -107,13 +117,14 @@
     }
     function attach(u, onStop) {
       invalidate();
-      var a = { u: u, onStop: onStop, startedAt: null, sessionAt: null, quick: 0, gaveUp: false };
-      attachment = a;
-      u.addEventListener("start", function () {
-        if (attachment !== a || a.startedAt !== null) return;
-        a.startedAt = env.now();
-        start(a);
-      });
+      attachment = { u: u, onStop: onStop, startedAt: null, sessionAt: null, quick: 0, gaveUp: false };
+      u.addEventListener("start", utteranceStarted.bind(null, u));
+    }
+    function utteranceStarted(u) {
+      var a = attachment;
+      if (!a || a.u !== u || a.startedAt !== null) return;
+      a.startedAt = env.now();
+      start(a);
     }
     // Callers do this before the same terminal event can reach the reducer.
     // Page-caused cancellation has already revoked the attachment.
@@ -149,7 +160,7 @@
     return { wire: wire, attach: attach, terminal: terminal, invalidate: invalidate, blocker: blocker, setEnabled: setEnabled,
       enabled: function () { return enabled; }, warning: function () { return warning; },
       releaseDue: function () { return held ? held.due : null; },
-      listening: function (u) { return !!session && !session.errored && session.who.u === u; } };
+      listening: function (u) { return !!session && !session.errored && attachment.u === u; } };
   }
   var exported = { create: create };
   root.DeskStopListener = exported;

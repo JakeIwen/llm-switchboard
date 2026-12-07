@@ -333,3 +333,21 @@ for (const control of ["dictate", "conv-start"]) {
     else assert.notEqual(h.$("conv-overlay").hidden, true);
   });
 }
+
+for (const code of ["audio-capture", "service-not-allowed"]) {
+  for (const event of ["end", "error"]) {
+    test(`${code} preserves evidence for the reply's suspect ${event}`, async () => {
+      const h = await replying("Words ".repeat(40)), u = h.utt();
+      u.fire("start");
+      const rec = h.rec();
+      rec.error(code);
+      rec.hear("stop it", false);
+      rec.end();
+      u.fire(event, { error: "synthesis-failed" });
+      assert.match(h.$("conv-stop-listener-warning").textContent, /cut short/);
+      assert.equal(h.state(), ended(REASON.SPEECH));
+      await h.advance(LIMITS.GUARD_MS);
+      assert.equal(h.recs.length, 2);
+    });
+  }
+}

@@ -171,11 +171,11 @@ for (const fence of ["visibilitychange", "freeze", "window:pagehide", "401", "41
     const h = await paired();
     await after(h, [reply("r")]);
     h.utt().fire("start");
-    const rec = h.rec(), u = h.utt();
+    const rec = h.rec(), u = h.utt(), abortCounts = [];
     const cancel = h.synth.cancel.bind(h.synth);
     h.cancelTiming = "sync";
     h.synth.cancel = () => {
-      assert.equal(rec.aborts, 1);
+      abortCounts.push(rec.aborts);
       rec.hear("stop it", false);
       cancel();
     };
@@ -184,7 +184,10 @@ for (const fence of ["visibilitychange", "freeze", "window:pagehide", "401", "41
       if (fence === "visibilitychange") h.document.visibilityState = "hidden";
       await h.fire(fence);
     }
+    assert.ok(abortCounts.length > 0);
+    assert.ok(abortCounts.every((count) => count === 1));
     assert.equal(stop(h), null);
+    assert.equal(h.$("stop-listener-warning").hidden, true);
     rec.hear("send it", true);
     rec.end();
     u.fire("end");
@@ -214,3 +217,24 @@ for (const code of ["service-not-allowed", "audio-capture", "not-allowed"]) {
     assert.equal(h.$("stop-listener-warning").hidden, code !== "not-allowed");
   });
 }
+
+test("an unreleased listener ignores results and errors after a 401 purges its playback", async () => {
+  const h = await paired(), secret = "private reply words";
+  await after(h, [reply("r", secret)]);
+  const u = h.utt();
+  u.fire("start");
+  const rec = h.rec();
+  await h.answer(POLL, 401, { error: "lost activation" });
+  const cancels = h.synth.cancels;
+  rec.hear("stop it", false);
+  rec.error("not-allowed");
+  u.fire("end");
+  await h.advance(LIMITS.STOP_RESTART_MS);
+  assert.equal(h.synth.cancels, cancels);
+  assert.equal(h.recs.length, 1);
+  assert.equal(stop(h), null);
+  assert.equal(h.$("replies").textContent.includes(secret), false);
+  assert.equal(h.$("stop-listener-warning").hidden, true);
+  assert.equal(h.all(PATH.TICKET).length, 0);
+  assert.equal(h.all(PATH.SEND).length, 0);
+});

@@ -8,7 +8,7 @@
   function matches(text) { return (" " + L.normalizeCommand(text) + " ").includes(" " + L.STOP_WORDS + " "); }
 
   function suspension(e) {
-    if (!e.hadSession || e.pageCaused) return null;
+    if (!e.hadSession) return null;
     if (e.type === TERMINAL.WATCHDOG) return SUSPEND.STALL;
     if (e.type === TERMINAL.ERROR && (e.open || e.now - e.sessionAt <= L.LIMITS.STOP_BLAME_MS)) return SUSPEND.CUT;
     if (e.type === TERMINAL.END && e.estimate >= L.LIMITS.STOP_MIN_ESTIMATE_MS && e.now - e.startedAt < e.estimate / 4) return SUSPEND.CUT;

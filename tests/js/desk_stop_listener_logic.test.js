@@ -26,9 +26,8 @@ test("an outside error is suspicious during or near a listening session", () => 
 });
 
 for (const type of Object.values(TERMINAL)) {
-  test(`${type}: the listener is not blamed without listening or for page-caused sound`, () => {
+  test(`${type}: the listener is not blamed without listening`, () => {
     assert.equal(suspension(evidence(type, { hadSession: false })), null);
-    assert.equal(suspension(evidence(type, { pageCaused: true })), null);
     assert.notEqual(suspension(evidence(type)), null);
   });
 }
