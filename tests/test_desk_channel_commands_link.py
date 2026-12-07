@@ -10,7 +10,10 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from desk_fixtures import SESSION_A as A, SESSION_B as B, SESSION_C as C, desk_config, enroll_file, make_home
+import test_desk_terminal_commands as hub_fixture
+from desk_fixtures import SESSION_A as A, SESSION_B as B, SESSION_C as C, desk_config, enroll_file, make_home, wait_until
+from llm_switchboard.desk.command_fence import CommandFence
+from llm_switchboard.desk.operator import OperatorOp
 from desk_phase1 import phase1_root, run_phase1
 from relay_fixture import DeskChannel
 from test_desk_channel import HubConnection, wait_for
@@ -46,6 +49,63 @@ class CommandToolSurfaceTest(unittest.TestCase):
                 else:
                     self.assertEqual(response['error']['code'], -32602)
                     link.call_command.assert_not_called()
+
+
+class CommandReportSocketTest(hub_fixture.CommandCase):
+    def test_completed_result_drains_durable_fence_after_unenrollment(self):
+        parent, pane = hub_fixture.PARENT, hub_fixture.PANE
+        argv = ('claude', *self.config.launch_flags, *self.config.mod_flags, '--resume', A)
+        exe = self.config.claude_versions_dir / hub_fixture.VERSION
+        self.write_process(parent, pane, hub_fixture.START, argv, pgrp=parent, tpgid=parent,
+                           environ={MANAGED_ENV_VAR: A}, exe=exe)
+        output = io.BytesIO()
+        parent_os = self.enterContext(patch('llm_switchboard.desk.channel_parent.os', wraps=os))
+        parent_os.getppid.return_value = parent
+        with patch('sys.platform', 'linux'):
+            channel = DeskChannel(self.config, A, StdoutWriter(output))
+        self.addCleanup(channel.stop)
+        keys = {role: channel.call_command('mod_hello', dict(role=role, instance=instance, version=1, running=''))['key']
+                for role, instance in INSTANCES.items()}
+        channel.start()
+        wait_until(lambda: any(r.command_state == 'ready' for r in self.hub.state.registrations()))
+        generation = self.target(A)['generation']
+        job = self.pool.submit(self.post, hub_fixture.COMMAND, self.command_body())
+
+        def tool(name, role='runner', **args):
+            answer = channel.call_command(name, dict(key=keys[role], ticket=ticket, **args))
+            self.assertTrue(answer['ok'], answer)
+            return answer
+
+        try:
+            wait_until(lambda: job.done() or any(op['state'] == 'delivered' for op in self.operator()['command_ops']))
+            if job.done():
+                self.fail(f'command settled before the runner reported: {job.result()}')
+            notice = output.getvalue()
+            ticket = json.loads(notice)['params']['meta']['ticket']
+            tool('command_take')
+            tool('command_step', index=0, command='effort', args='low')
+            checked = channel.call_command('command_check', dict(key=keys['guard'], command='effort', args='low'))
+            self.assertEqual(checked['ticket'], ticket)
+            tool('command_step_done', 'guard', index=0, outcome='finished', session_after=A)
+            self.assertTrue(self.operator(OperatorOp.UNENROLL, session_id=A)['changed'])
+            self.assertEqual(self.operator()['command_unsettled']['count'], 1)
+            self.assertEqual(tool('command_result', outcome='done')['status'], 'ran')
+            self.assertEqual(job.result(8)[1]['state'], 'ran')
+            wait_until(lambda: tool('command_result', outcome='done')['receipt'] == 'ok-unknown')
+        finally:
+            if not job.done():
+                self.clock_offset += 120  # Release the test's HTTP waiter on assertion failure.
+
+        fence = CommandFence(self.hub.command_fence.path).read()
+        self.assertTrue(fence.exists)
+        self.assertEqual(fence.entries, ())
+        status = self.operator()
+        self.assertEqual(status['command_unsettled']['count'], 0)
+        self.assertNotIn(A, status['enrolled'])
+        self.assertEqual(self.hub.state.registrations(), [])
+        self.assertEqual(self.post(hub_fixture.TICKET, {'epoch': self.hub.epoch, 'session_id': A,
+                                                       'generation': generation})[0], 409)
+        self.assertEqual(output.getvalue(), notice)
 
 
 class NoticeOutput(io.BytesIO):

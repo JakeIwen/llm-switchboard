@@ -1174,10 +1174,9 @@ pre-run evidence refusals have distinct fixed reasons.
 ### Channel protocol and fence
 
 The existing `hello` and `managed_hello` shapes do not change. A Pi hub's
-`welcome` with `commands: 1` enables the additional frames; a channel sends
-no command frames to a hub that did not advertise it on that link. The Mac
-relay does not advertise the capability. Ordinary prompt framing stays the
-same.
+`welcome` with `commands: 1` enables the additional frames on a registered
+link. The Mac relay does not advertise the capability. Ordinary prompt
+framing stays the same.
 
 | Direction | Frame | Fields and use (besides `v` and `type`) |
 | --- | --- | --- |
@@ -1186,7 +1185,7 @@ same.
 | Channel → hub | `command_delivered` / `command_undeliverable` | `op_id`; the latter adds `reason` and proves no notice was written. The channel keeps that evidence and replays it, like a result, until `command_ack`; the hub publishes the refusal only after durably removing the entry. |
 | Channel → hub | `command_result` | `op_id`, `outcome`, `required`, `steps`; optional `reason`, `diagnostic`, `session_after`, `transition`, `not_taken`, `proof`. |
 | Hub → channel | `command_ack` | `op_id`, `known`; either value retires the channel's unacknowledged copy. |
-| Channel → hub, separate connection | `command_report` | `parent_pid`, `parent_start`, and exactly one of `result` or `undeliverable`; with the same peer and parent checks, no registration. On reconnect, used for unwritten notices and to settle old-conversation results after `/clear`, only after a command-capable welcome on the previous link. |
+| Channel → hub, separate connection | `command_report` | `parent_pid`, `parent_start`, and exactly one of `result` or `undeliverable`; with the same peer and parent checks, no registration. Requires a command-capable welcome on the last registered link. |
 
 A launch expecting plugins is unroutable until its first `command_state`;
 if it never arrives the hub drops the registration after 25 s. `ready` means
@@ -1251,8 +1250,10 @@ only on confirmed non-delivery, a validated channel proof of non-execution,
 a validated final execution result from that parent (with observed transition
 for `/clear`), or verified parent exit. The removal is synced before the
 hub acknowledges the settlement or publishes the final result it proves.
-On reconnect, the channel can replay an unwritten notice's non-delivery over
-its verified report-only exchange, even after the same session is unenrolled.
+On reconnect, the channel can replay unwritten notices' non-delivery and
+old-conversation results after `/clear` over its verified report-only
+exchange. If registration fails, it can also replay results from the same
+session this way, even after that session is unenrolled.
 This exchange grants no routing authority. An expired in-memory claim,
 timeout, lost connection or a replacement reporting `ready` does not remove
 the durable entry. A result from an earlier
@@ -1294,7 +1295,8 @@ caller then rejected stays `finished` with the fixed reason `command caller
 failed` (no exception text), and the runner stops the rest of the plan; a
 readable but incomplete status reply makes the runner read again, never
 rerun the built-in. The panel says that the built-in finished and its
-caller failed; it also shows a confirmed `/clear` transition in that case.
+caller failed even when only the finished step carries the reason. It also
+shows a confirmed `/clear` transition in that case.
 That result is not safe to repeat blindly. Without direct text, look at the terminal.
 The result panel belongs to the originating op, not the current selection;
 `ran` can clear its draft, but a partial result is not safe to repeat blindly.

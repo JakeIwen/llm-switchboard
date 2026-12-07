@@ -114,7 +114,9 @@ class CommandResultTest(unittest.TestCase):
         reason = "command caller failed"
         done = step("clear", "", "finished", reason=reason)
         context = dict(command=parse_command("/clear"), expected_session=A)
-        proof = dict(session_after=B, transition="observed", reason=reason)
+        transition = dict(session_after=B, transition="observed")
+        self.assertTrue(validate_command_result(result("failed", 1, done, **transition), **context))
+        proof = dict(transition, reason=reason)
         self.assertTrue(validate_command_result(result("failed", 1, done, **proof), **context))
         self.assertTrue(validate_command_result(result("unknown", 1, done), **context))
         for status in ("ran", "refused", "declined"):

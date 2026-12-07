@@ -98,6 +98,15 @@ test("a caller failure preserves the finished built-in and confirmed clear, with
   assert.equal(T.describe(partial).steps, "/model finished (its caller failed); /effort did not run");
 });
 
+test("a finished clear step alone can establish caller failure and preserve the confirmed transition", () => {
+  const v = T.describe(settled(op({text: "/clear"}), reply({state: "failed", required: 1,
+    note: "conversation changed", steps: [{command: "clear", args: "", status: "finished", reason: "command caller failed"}]})));
+  assert.equal(v.headline, "The built-in finished. Its caller failed. Look at the terminal.");
+  assert.equal(v.steps, "/clear finished (its caller failed)");
+  assert.equal(v.note, "The conversation in this terminal changed");
+  assert.deepEqual(v.link, {kind: "after_clear", text: "After /clear"});
+});
+
 test("the After /clear link and changed-conversation line require a confirmed transition", () => {
   const ran = settled(op(), reply({ state: "ran", note: "conversation changed" }));
   const v = T.describe(ran);

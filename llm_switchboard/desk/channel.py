@@ -262,6 +262,8 @@ class HubLink:
                 waiter["reason"] = "connection to the desk hub dropped; delivery unconfirmed"
                 waiter["done"].set()
             sock.close()
+            if not welcomed:
+                self._report_without_registration(hello, after_failed_hello=True)
         return welcomed
 
     def _command_snapshot(self):
@@ -286,22 +288,21 @@ class HubLink:
                 self._send(sock, kind, **result.payload)
                 frames.results[op_id] = time.monotonic() + COMMAND_RESULT_RETRY_SECONDS
 
-    def _report_without_registration(self, hello: ChannelHello | None) -> None:
+    def _report_without_registration(self, hello: ChannelHello | None, *, after_failed_hello: bool = False) -> None:
         if (not self._last_command_welcome
                 or not valid_channel_identity(self._parent.pid, self._parent.start)):
             return
         _, pending = self._command_snapshot()
         for result in pending:
-            if result.notice_written:
-                if hello is None or hello.launch_id is None or result.session == hello.session_id:
-                    continue
-                evidence = {"result": result.payload}
-            else:
-                # Enrollment can disappear without a session change. An unwritten
-                # notice's evidence doesn't need a routable registration.
-                evidence = {"undeliverable": result.payload}
-            # This socket never publishes a registration. Older hubs may close
-            # it without a response; the normal hello below must still be tried.
+            # Prefer the registered path for a written notice in the same session.
+            # If hello fails, the verified report socket can still settle it.
+            wait_for_hello = (result.notice_written and hello is not None
+                              and (hello.launch_id is None or result.session == hello.session_id))
+            if wait_for_hello != after_failed_hello:
+                continue  # Try each piece of evidence only once per connection attempt.
+            evidence = {"result" if result.notice_written else "undeliverable": result.payload}
+            # This socket never publishes a registration. An older hub may close
+            # it without a response; retain the evidence for a later retry.
             try:
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                     sock.settimeout(WELCOME_WAIT_SECONDS)

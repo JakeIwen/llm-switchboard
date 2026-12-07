@@ -226,10 +226,14 @@
 
   // ---- Words ----------------------------------------------------------------
 
+  function finishedWithCallerFailure(step) {
+    return step.status === "finished" && step.reason === CALLER_FAILED;
+  }
+
   function stepLine(step) {
     var name = "/" + step.command + (step.args ? " " + step.args : "");
     var line = name + " " + step.status;
-    if (step.status === "finished" && step.reason === CALLER_FAILED) return line + " (its caller failed)";
+    if (finishedWithCallerFailure(step)) return line + " (its caller failed)";
     return step.reason ? line + " (" + step.reason + ")" : line;
   }
 
@@ -248,6 +252,7 @@
     if (output) view.pre.push(output);
     if (typeof a.diagnostic === "string" && a.diagnostic) view.diagnostic = a.diagnostic;
     var reason = typeof a.reason === "string" ? a.reason : "";
+    var callerFailed = reason === CALLER_FAILED || steps.some(finishedWithCallerFailure);
     var state = op.final ? (op.outcome ? op.outcome.state : op.state) : op.state;
     if (!op.final) {
       view.headline = TEXT.RUNNING;
@@ -268,14 +273,14 @@
       view.headline = reason === CLAUDE_WORKING ? TEXT.BUSY : "Not run" + (reason ? ": " + reason : "") + ".";
     } else if (state === STATE.FAILED) {
       view.tone = "bad";
-      view.headline = reason === CALLER_FAILED ? "The built-in finished. Its caller failed. Look at the terminal." :
+      view.headline = callerFailed ? "The built-in finished. Its caller failed. Look at the terminal." :
         "A step failed. Look at the terminal.";
     } else {
       view.tone = "warn";
       view.headline = TEXT.UNKNOWN;
     }
     if (op.final && a.note === CONVERSATION_CHANGED && (state === STATE.RAN ||
-        (state === STATE.FAILED && reason === CALLER_FAILED))) {
+        (state === STATE.FAILED && callerFailed))) {
       view.note = TEXT.CONVERSATION_CHANGED;
       view.link = { kind: LINK.AFTER_CLEAR, text: TEXT.AFTER_CLEAR };
     }
