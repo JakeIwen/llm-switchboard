@@ -56,11 +56,10 @@ def run_commands(args, config) -> int:
         result = run_qualification(config, install_check=enrolled_probe)
         if result:
             return result
-        if _started_off(config) != epoch:
-            raise HubUnavailable("the installed desk hub changed during qualification")
-        result = operator_request(config.operator_socket, OperatorOp.COMMANDS, enabled=True)
+        # Omit `enabled` so a hub that predates the guarded form refuses it.
+        result = operator_request(config.operator_socket, OperatorOp.COMMANDS, enable_if_off_epoch=epoch)
         if result["ok"] is not True or result.get(COMMANDS_KEY) is not True:
-            raise HubUnavailable("desk commands on was not confirmed")
+            raise HubUnavailable(result.get("error", "desk commands on was not confirmed"))
     except HubUnavailable as exc:
         print(f"desk install-commands: stopped: {exc}", file=sys.stderr)
         return 1

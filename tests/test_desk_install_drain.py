@@ -9,17 +9,21 @@ from unittest.mock import patch
 from contextlib import redirect_stderr
 from io import StringIO
 
-from desk_fixtures import SESSION_A, desk_config, make_home, wait_until
+from desk_fixtures import SESSION_A, desk_config, install_cert, make_home, wait_until
 from llm_switchboard.desk import cli, durable_write, install_cli
 from llm_switchboard.desk.command_fence import CommandFence, FenceEntry, FILE_NAME
 from llm_switchboard.desk.command_rule import CommandName
 from llm_switchboard.desk.enrollment import DeskSettings
 from llm_switchboard.desk.install_drain import DrainRefused, drain
 from llm_switchboard.desk.hub import Hub
-from llm_switchboard.desk.operator import OperatorServer
+from llm_switchboard.desk.operator import OperatorOp, OperatorServer, operator_request
 from llm_switchboard.desk.run_lock import RunLockHeld, probe
 
 ENTRY = FenceEntry(12, "34", SESSION_A, "a" * 32, CommandName.COMPACT, SESSION_A, 5)
+
+
+def _operator_status(config):
+    return operator_request(config.operator_socket, OperatorOp.STATUS)
 
 
 class InstallDrainTest(unittest.TestCase):
@@ -141,6 +145,53 @@ class InstallDrainTest(unittest.TestCase):
             self.assertIn("command-capable install", drain(self.config, sleep=lambda _: None))
         self.assertEqual([r["op"] for r in self.requests], ["status", "commands", "status", "status", "status"])
 
+    def test_stalled_ledger_reader_polls_instead_of_trusting_cached_empty(self):
+        install_cert(self.config)
+        hub = Hub(self.config, recheck_seconds=3600)
+        self.addCleanup(hub.close)
+        entered, release, polled = threading.Event(), threading.Event(), threading.Event()
+        original = hub.command_fence.read
+
+        def unreadable():
+            entered.set()
+            self.assertTrue(release.wait(4))
+            return original()
+
+        def poll(_):
+            polled.set()
+            self.fence.write_text("{")
+            release.set()
+            reader.join(4)
+
+        with probe(self.config.hub_run_lock):
+            hub.start()
+            with patch.object(hub.command_fence, "read", side_effect=unreadable):
+                reader = threading.Thread(target=hub.recheck_now, daemon=True)
+                reader.start()
+                try:
+                    self.assertTrue(entered.wait(4))
+                    self.assertEqual(_operator_status(self.config)["command_unsettled"],
+                                     {"state": "check in progress", "count": None})
+                    with self.assertRaisesRegex(DrainRefused, "unreadable"):
+                        drain(self.config, sleep=poll)
+                    self.assertTrue(polled.is_set())
+                finally:
+                    release.set()
+                    reader.join(4)
+
+    def test_upgrade_drains_real_hub_with_zero_prior_dispatches(self):
+        install_cert(self.config)
+        hub = Hub(self.config, recheck_seconds=3600)
+        self.addCleanup(hub.close)
+        self.assertFalse(self.fence.exists())
+        with probe(self.config.hub_run_lock):
+            with patch.object(durable_write, "_fsync_dir", wraps=durable_write._fsync_dir) as fsync:
+                hub.start()
+                fsync.assert_called_with(self.config.config_dir)
+            self.assertEqual(self.fence.read_text(), "[]")
+            self.assertIn("command-capable install", drain(self.config))
+            self.assertFalse(self.settings.commands_enabled())
+
     def test_unfinished_ops_and_unresolved_entries_time_out(self):
         for status, reason in ((self.status(ops=[{}]), "unfinished command ops"),
                                (self.status(count=1), "unresolved command fence entries")):
@@ -185,44 +236,58 @@ class InstallDrainTest(unittest.TestCase):
         self.assertTrue(status["ok"])
         self.assertIs(status["commands_enabled"], False)
 
-    def test_install_commands_requires_checks_and_same_off_hub_before_enabling(self):
-        for qualification, epoch, expected in ((1, "first", 1), (0, "second", 1), (0, "first", 0)):
-            with self.subTest(qualification=qualification, epoch=epoch):
+    def test_install_commands_enables_only_the_checked_hub_while_off(self):
+        for mode, expected in (("failed", 1), ("replaced", 1), ("already on", 1), ("off", 0)):
+            with self.subTest(mode=mode):
                 self.settings.set_commands_enabled(False)
                 hub = Hub(self.config)
                 hub.refresh_files()
                 self.addCleanup(hub.close)
+                replacement = Hub(self.config)
+                replacement.refresh_files()
+                self.addCleanup(replacement.close)
                 events = []
 
                 def handle(request):
-                    answer = hub.handle_operator(request)
-                    events.append(request["op"])
-                    if request["op"] == "status":
-                        answer["epoch"] = epoch if "checked" in events else "first"
-                    return answer
+                    events.append(request)
+                    if request["op"] == "commands" and mode == "replaced":
+                        return replacement.handle_operator(request)
+                    return hub.handle_operator(request)
 
                 def check(config, *, install_check):
                     self.assertTrue(callable(install_check))
                     self.assertFalse(self.settings.commands_enabled())
-                    events.append("checked")
-                    return qualification
+                    if mode == "already on":
+                        self.assertTrue(hub.handle_operator({"op": "commands", "enabled": True})["ok"])
+                    return int(mode == "failed")
 
                 server = OperatorServer(self.config.operator_socket, handle)
                 server.start()
                 try:
                     with (patch.object(install_cli.sys, "platform", "linux"),
                           patch("llm_switchboard.desk.qualify_cli.run_qualification", side_effect=check),
-                          redirect_stderr(StringIO()), patch("sys.stdout")):
+                          redirect_stderr(StringIO()) as err, patch("sys.stdout")):
                         self.assertEqual(install_cli.run_commands(None, self.config), expected)
-                    sequence = ["status", "checked"]
-                    if qualification == 0:
-                        sequence.append("status")
-                    if expected == 0:
-                        sequence.append("commands")
+                    sequence = [{"op": "status"}]
+                    if mode != "failed":
+                        sequence.append({"op": "commands", "enable_if_off_epoch": hub.epoch})
                     self.assertEqual(events, sequence)
-                    self.assertEqual(self.settings.commands_enabled(), expected == 0)
+                    if mode == "already on":
+                        self.assertIn("not confirmed off", err.getvalue())
+                    if mode == "replaced":
+                        self.assertIn("hub changed", err.getvalue())
+                    self.assertEqual(self.settings.commands_enabled(), mode in ("off", "already on"))
                 finally:
                     server.close()
+
+    def test_legacy_hub_rejects_guarded_enable_that_omits_boolean(self):
+        self.answer({"ok": True, "epoch": "old", "commands_enabled": False},
+                    {"ok": False, "error": "bad enabled"})
+        with (patch.object(install_cli.sys, "platform", "linux"),
+              patch("llm_switchboard.desk.qualify_cli.run_qualification", return_value=0),
+              redirect_stderr(StringIO())):
+            self.assertEqual(install_cli.run_commands(None, self.config), 1)
+        self.assertEqual(self.requests[-1], {"op": "commands", "enable_if_off_epoch": "old"})
 
     def test_cli_failure_is_nonzero(self):
         self.fence.write_text("null")

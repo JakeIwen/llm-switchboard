@@ -230,6 +230,7 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged, HubCommand):
             self._peer = peer
         for directory in (self.config.config_dir, self.config.state_dir, self.config.runtime_dir):
             ensure_private_dir(directory)
+        self._initialize_command_fence()
         self.refresh_files()
         self.refresh_labels()
         self._channel_listener = bind_private_socket(self.config.channel_socket)
@@ -746,8 +747,7 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged, HubCommand):
             return {"ok": False, "error": exc.reason, **exc.fields}
 
     def _op_status(self, message: dict) -> dict:
-        self._refresh_fence_for_status()
-        return {**self.state.status(), "enrolled": sorted(self.enrollment.sessions()),
+        return {**self._command_operator_status(), "enrolled": sorted(self.enrollment.sessions()),
                 "enrolled_hosts": {host: sorted(ids) for host, ids in sorted(self.host_enrollment.hosts().items())}}
 
     def _op_clear(self, message: dict) -> dict:

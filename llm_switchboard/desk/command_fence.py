@@ -1,6 +1,7 @@
 """The hub's durable unresolved-command ledger; neither arguments nor output enter it."""
 
 from dataclasses import asdict, dataclass, replace
+from enum import StrEnum
 import json
 from pathlib import Path
 
@@ -16,6 +17,13 @@ from .shallow_json import loads_shallow
 FILE_NAME = "command-unsettled.json"
 MAX_ENTRIES = 64
 _MAX_BYTES = 32 * 1024
+
+
+class FenceStatus(StrEnum):
+    CHECKING = "check in progress"
+    MISSING = "missing"
+    UNREADABLE = "unreadable"
+    VALID = "valid"
 
 
 class CommandFenceError(OSError):
@@ -67,6 +75,19 @@ class CommandFence:
         # A rename may have happened even when the directory fsync failed.
         # Keep those entries in the logical view until a retry confirms durability.
         self._unconfirmed: dict[str, FenceEntry] = {}
+
+    def initialize(self) -> None:
+        """Create the empty ledger before this hub accepts any handoffs.
+
+        Only absence is safe to initialize; never replace an existing file,
+        even if unreadable. The caller holds the hub's exclusive run lock
+        (or owns an isolated disposable hub).
+        """
+        with self.lock.held():
+            try:
+                self.path.lstat()
+            except FileNotFoundError:
+                write_durably(self.path, b"[]")
 
     def read(self) -> FenceView:
         """Missing is empty, but is not proof of an existing empty fence."""

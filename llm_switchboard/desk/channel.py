@@ -40,6 +40,7 @@ BACKOFF_MAX_SECONDS = 30
 WELCOME_WAIT_SECONDS = 5
 # Socket read granularity: bounds how late a heartbeat or idle check can run.
 POLL_SECONDS = 0.5
+COMMAND_RESULT_RETRY_SECONDS = 2
 # Concurrent tools/call handlers (each can wait REPLY_WAIT_SECONDS); more are refused.
 MAX_CONCURRENT_CALLS = 8
 # Claude's JSON-RPC messages (initialize's capabilities, a tool call's
@@ -276,12 +277,13 @@ class HubLink:
         if state != frames.state:
             self._send(sock, MessageType.COMMAND_STATE, **state)
             frames.state = state
-        frames.results.intersection_update(result.payload["op_id"] for result in pending)
+        frames.results = {item.payload["op_id"]: frames.results.get(item.payload["op_id"], 0)
+                          for item in pending}
         for result in pending:
             op_id = result.payload["op_id"]
-            if op_id not in frames.results:
+            if time.monotonic() >= frames.results[op_id]:
                 self._send(sock, MessageType.COMMAND_RESULT, **result.payload)
-                frames.results.add(op_id)
+                frames.results[op_id] = time.monotonic() + COMMAND_RESULT_RETRY_SECONDS
 
     def _report_after_clear(self, hello: ChannelHello) -> None:
         if (not self._last_command_welcome or hello.launch_id is None
@@ -338,7 +340,7 @@ class HubLink:
             return self._deliver_command(sock, message, hello)
         elif kind is MessageType.COMMAND_ACK and frames is not None and message["op_id"] in frames.results:
             self._commands.acknowledge(message["op_id"])
-            frames.results.discard(message["op_id"])
+            del frames.results[message["op_id"]]
         elif kind is MessageType.REPLY_RESULT:
             with self._lock:
                 waiter = self._pending.get(message.get("request_id"))
@@ -406,11 +408,11 @@ class HubLink:
 
 
 class _CommandFrames:
-    """What this particular registered socket has already seen."""
+    """Last state sent on this socket and the next retry for unacked results."""
 
     def __init__(self):
         self.state: dict | None = None
-        self.results: set[str] = set()
+        self.results: dict[str, float] = {}
 
 
 def _is_linux(platform: str | None) -> bool:

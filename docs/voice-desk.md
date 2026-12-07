@@ -283,8 +283,8 @@ retention.
     tokens for this. The result carries two facts apart: `settled` (the
     wait finished, so no Enter can follow on those tokens) and `stored`
     (the file was written). When the wait runs out the operator answer is
-    `{"ok": false, "error": "revoked for new requests; an acknowledgement
-    is still in progress", "revoked": <n>, "settled": false, "stored":
+    `{"ok": false, "error": "revoked for new requests; a startup acknowledgement or
+    terminal command write is still in progress", "revoked": <n>, "settled": false, "stored":
     <bool>, "in_progress": true}`; when the write failed the error is
     `revoked for this run; the token file could not be written, so a
     revoked token may return at the next hub restart` (see "Operator
@@ -514,10 +514,13 @@ being current is answered 401 or 412 at once):
   `required`, `steps`, `diagnostic`, `output` (for `/status`), `note` or
   `reason`. See [Terminal commands](#terminal-commands) for state meanings.
 - `POST /desk/api/command/op {op_id}`: same result shape, available only to
-  the initiating token's current activation. A missing op answers `{state:
-  "no record", run_id}`. An unseen id also gets a tombstone for at least a
-  ticket lifetime; a subsequent submission with that id returns 409. If the
-  table is full, an unseen lookup returns 503 `busy, retry` instead.
+  the initiating token's current activation. Only an ID this run never admitted can answer
+  `{state: "no record", run_id}`. That lookup tombstones the ID for at least
+  a ticket lifetime; its reuse returns 409. If there is no room to tombstone
+  it, the lookup answers 503 `busy, retry`. Admitted IDs stay seen for this
+  run: once a result expires, or if it belongs to another token, the lookup
+  returns `unknown` without details. Reusing a seen ID returns 409. At the
+  65,536-ID seen cap, the hub refuses new admissions.
 - `GET /desk/api/state?after=<version>`: returns at once when the state
   version differs from `after` (or `after` is absent), else holds up to 25 s
   and returns the unchanged state. Body:
@@ -710,9 +713,9 @@ the tablet is lent, lost or replaced.
     revoke from reaching the start, and the line then exits with that
     failure's status. Exit 1, and the command never edits the file behind a
     running hub.
-  - *Not settled* (`in_progress: true`; an acknowledgement is still
-    running): stderr `desk: revoked for new requests; an acknowledgement is
-    still in progress; run `<command>` again to wait for it`, repeated
+  - *Not settled* (`in_progress: true`; an acknowledgement or terminal command
+    write is still running): stderr `desk: revoked for new requests; a startup
+    acknowledgement or terminal command write is still in progress; run `<command>` again to wait for it`, repeated
     until it no longer appears. Exit 4, which outranks exit 1. When
     storage was not confirmed as well, the not-stored or not-confirmed text
     follows the wait line, so the wait comes first.
@@ -1348,14 +1351,17 @@ For rollback and checkout or plugin changes, use the install drain below.
 `desk commands off` stops new command admissions and durably saves the
 switch; it does not cancel an admitted write or queued work. `desk status`
 reports `commands_enabled`, unfinished ops or active writers in `command_ops`,
-and `command_unsettled` (file state and count). A failed settings sync is
+and `command_unsettled` (file state, count, and the session, launch and
+command name for each unresolved entry, without arguments). “Check in
+progress” is not evidence of an empty fence. A failed settings sync is
 not confirmation, even if the file appears to contain the requested value.
 Missing or invalid settings do not turn commands on.
 
 Before changing the live checkout, run `python3 -B -m llm_switchboard desk
 install-drain` from the incoming command-capable checkout against the live
-desk's configuration; `install.sh` repeats it before `uv sync` and before
-writing any installed file or unit (exit 0 proved, 1 refused). It uses `hub.lock`, `desk status` and the command fence, not
+desk's configuration; `install.sh` takes a per-user install lock and repeats
+it before `uv sync` and before writing any installed file or unit (exit 0
+proved, 1 refused). Run only one checkout update or downgrade at a time. It uses `hub.lock`, `desk status` and the command fence, not
 the installed unit file or TLS. It decides in this order:
 
 1. **Fresh install:** hold a free `hub.lock` probe, get no status answer
@@ -1367,7 +1373,10 @@ the installed unit file or TLS. It decides in this order:
    off under the probe. A missing-file default is not an existing empty file.
 4. **Command-capable install:** for a reachable hub not proved pre-command,
    turn commands off through the hub and wait up to 15 minutes for status
-   to confirm no unfinished command or writer and an empty fence.
+   to confirm no unfinished command or writer and an existing empty fence.
+   The installer polls again while a fence check is in progress. A command-capable
+   hub creates the empty fence durably at startup if the file is absent, before
+   accepting any handoff; it never overwrites an existing unreadable fence.
 
 If none of these decisions is confirmed, stop before the update. Do not
 infer a drain from an unanswered status call, a held probe, a nonempty or
@@ -1378,14 +1387,21 @@ the desk and run `desk install-commands` (`install.sh` passes
 both): in a disposable qualification scope, launch an enrolled session
 against a private hub with the shipped channel, check its argv carries the
 mod flags and that both plugins said hello, qualify the installed version,
-then ask the running hub to enable commands only after the checks pass. Exit
+then enable commands only if the checked hub epoch still matches and commands
+are still off when the hub takes its policy lock. Exit
 0 enabled, 1 failed or unconfirmed, 2 off Linux, 3 qualification already
 running. Without TLS, run the picker only; commands stay off
 and the post-install command checks do not run.
 
 Before downgrading to code without commands, require the live
-command-capable drain, keep admissions off through the checkout, plugin and
-unit changes, and leave them off after restart. Also follow the managed
+command-capable drain. In the command-capable checkout, before replacing it, run
+`scripts/desk-units.sh "$PWD" "$PWD/local.env" --remove-qualification` even
+when keeping TLS. This disables and stops the timer first, stops the
+qualification service, checks both are inactive and no disposable
+qualification scope remains, removes both installed unit files and reloads
+the user manager. Stop the downgrade if that fails;
+the older installer cannot remove those units. Keep admissions off through
+the checkout, plugin and unit changes and after restart. Also follow the managed
 recovery downgrade checks if crossing that boundary. An older hub refuses
 slash drafts, does not advertise commands in `welcome`, and drops a stray
 result-only first frame. Already launched sessions may retain idle plugins;
