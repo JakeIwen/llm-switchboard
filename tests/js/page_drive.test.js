@@ -109,7 +109,7 @@ test("Drive cannot strand Desk drafts or Settings; current playback survives a v
   h.document.visibilityState = "visible";
   play.click();
   assert.equal(h.utt().text, "label s1: new reply");
-  assert.match(tile(h).textContent, /Playing\. Tap to stop/);
+  assert.equal(tile(h).querySelectorAll("[data-status]")[0].textContent, L.PHRASES[L.EV.STOP_REPLY]);
   tile(h).click();
   await settle();
   assert.doesNotMatch(tile(h).textContent, /Reply waiting|Tap to talk/);
@@ -441,4 +441,17 @@ test("opening and cancelling a Mac candidate confirmation updates the Drive swit
   cancel().click();
   assert.equal(toggle(h).disabled, false);
   assert.equal(h.$("drive-why").hidden, true);
+});
+
+test("Drive conversation controls display the phrases the reducer recognizes", async () => {
+  const h = await paired(undefined, { hash: "#drive" });
+  await start(h);
+  for (const cmd of [L.COMMAND.SEND, L.COMMAND.READBACK, L.COMMAND.SCRATCH]) {
+    const text = command(h, cmd).textContent;
+    assert.equal(text, L.PHRASES[cmd]);
+    assert.equal(L.command(text), cmd);
+  }
+  const end = h.$("conv-end").textContent;
+  assert.equal(end, L.PHRASES[L.COMMAND.STOP]);
+  assert.equal(L.command(end), L.COMMAND.STOP);
 });

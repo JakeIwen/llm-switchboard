@@ -210,7 +210,9 @@ test("a reply that arrives during a conversation is spoken once, by the controll
   await h.answer(POLL, 200, snap({ targets: [target("s1", { lock })], requests: [voiceRq("r1", "handed_off")] }));
   await h.answer(POLL, 200, snap({ requests: [voiceRq("r1", "answered", "All good.")] }));
   assert.equal(h.utt().text, "All good.");
-  assert.equal(h.state(), "Reading the reply. Tap Stop to interrupt.");
+  const stop = h.$("conv-stop-control").firstChild;
+  assert.equal(stop.textContent, L.PHRASES[L.EV.STOP_REPLY]);
+  assert.equal(h.state(), `Reading the reply. Tap '${stop.textContent}' to interrupt.`);
   h.$("conv-end").click();
   await settle();
   h.utt().fire("end");
@@ -722,4 +724,24 @@ test("a render fault during the page's own speech is shown and the speech still 
   await settle();
   assert.equal(h.utt().text, "Earlier reply.");
   assert.equal(h.$("conn").getAttribute("data-state"), "fault");
+});
+
+test("Desk's End button names its spoken command only while listening", async () => {
+  const h = await paired();
+  await converse(h);
+  const end = h.$("conv-end");
+  assert.equal(end.textContent, L.PHRASES[L.COMMAND.STOP]);
+  assert.equal(L.command(end.textContent), L.COMMAND.STOP);
+  h.rec().hear("Scratch that.");
+  assert.equal(end.textContent, "End conversation");
+  end.click();
+  assert.equal(end.textContent, "Close");
+});
+
+test("one-shot Dictate has no spoken commands and keeps their words for review", async () => {
+  const h = await paired();
+  h.$("dictate").click();
+  h.rec().hear("Scratch that.");
+  assert.equal(h.$("draft").value, "Scratch that.");
+  assert.equal(h.$("dictate").textContent, "Stop");
 });

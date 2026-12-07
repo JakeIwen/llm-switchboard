@@ -93,11 +93,17 @@
     HUB_STATUS: "hub_status"
   });
 
-  // The phrases the reducer recognizes as commands (conversation_logic.js).
-  var STOP_WORDS = "stop it";
   var SPEECH_TERMINAL = Object.freeze({ END: "end", ERROR: "error", WATCHDOG: "watchdog" });
   var SPEECH_ERROR = Object.freeze({ INTERRUPTED: "interrupted", CANCELED: "canceled", NOT_ALLOWED: "not-allowed" });
   var COMMAND = Object.freeze({ SEND: "send", SCRATCH: "scratch", READBACK: "readback", STOP: "stop" });
+
+  // Both the recognizers and the controls take their phrases from here.
+  var PHRASES = Object.freeze({
+    [COMMAND.SEND]: "Send it", [COMMAND.SCRATCH]: "Scratch that",
+    [COMMAND.READBACK]: "Read it back", [COMMAND.STOP]: "Stop listening",
+    [EV.STOP_REPLY]: "Stop it"
+  });
+  var STOP_WORDS = PHRASES[EV.STOP_REPLY].toLowerCase();
 
   var CUE = Object.freeze({
     SENT: "Sent.",
@@ -179,7 +185,7 @@
   var api = {
     PHASE: PHASE, CONFIRM: CONFIRM, REQUEST_STATE: REQUEST_STATE, REGISTRATION: REGISTRATION,
     LIMITS: LIMITS, GRANT_ID: GRANT_ID, SPEECH_DEADLINE_FACTOR: SPEECH_DEADLINE_FACTOR, TIMER: TIMER,
-    SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, STOP_WORDS: STOP_WORDS, SPEECH_TERMINAL: SPEECH_TERMINAL, SPEECH_ERROR: SPEECH_ERROR, CUE: CUE, REASON: REASON, BLOCKER: BLOCKER, withDetail: withDetail
+    SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, PHRASES: PHRASES, STOP_WORDS: STOP_WORDS, SPEECH_TERMINAL: SPEECH_TERMINAL, SPEECH_ERROR: SPEECH_ERROR, CUE: CUE, REASON: REASON, BLOCKER: BLOCKER, withDetail: withDetail
   };
   root.DeskConversationVocabulary = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

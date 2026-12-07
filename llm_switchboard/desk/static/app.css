@@ -174,6 +174,7 @@ body[data-view="drive"] #page { height: 100vh; display: flex; flex-direction: co
 #drive .note, .drive-evidence, body[data-view="drive"] :is(#stop-listener-warning, #conv-stop-listener-warning) { color: var(--drive-note); }
 #page-playback, #stop-listener-warning { margin-inline: var(--drive-gap); }
 #page-playback:empty { display: none; }
+#page-playback .note { margin-inline-start: var(--drive-gap); overflow-wrap: anywhere; }
 .drive-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(min-content, 1fr); gap: var(--drive-gap); }
 .drive-tile { display: flex; flex-direction: column; align-items: start; gap: .35rem; text-align: start;
   padding: var(--drive-gap); min-height: var(--drive-touch-size); overflow-wrap: anywhere; color: var(--drive-ink);
@@ -209,5 +210,6 @@ body[data-view="drive"] :is(.conv-actions, #drive-commands) { display: flex; fle
 body[data-view="drive"] :is(.conv-actions .btn, .drive-notice .btn, #page-playback .btn, #drive-allow-reading) { min-height: var(--drive-touch-size); width: auto; padding: var(--drive-gap); }
 body[data-view="drive"] .conv-actions, body[data-view="drive"] #drive-commands { flex-wrap: nowrap; }
 body[data-view="drive"] .conv-actions > .btn { min-height: var(--drive-command-size); }
+body[data-view="drive"] .conv-actions .btn { min-width: max-content; white-space: nowrap; }
 @media (max-width: 50rem) { body[data-view="drive"] .conv-actions, body[data-view="drive"] #drive-commands { flex-wrap: wrap; } }
 @media (max-width: 34rem) { .drive-grid { grid-template-columns: minmax(0, 1fr); } }

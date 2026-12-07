@@ -42,7 +42,7 @@ for (const terminal of ["end", "interrupted", "canceled"]) {
     const u = h.utt();
     u.fire("start");
     const rec = h.rec();
-    assert.match(h.state(), /Say 'stop it'/);
+    assert.equal(h.state(), `Reading the reply. Say or tap '${L.PHRASES[EV.STOP_REPLY]}'.`);
     rec.hear("Please STOP IT! now", false);
     assert.equal(rec.aborts, 1);
     assert.equal(h.state(), "Stopping.");
@@ -379,10 +379,10 @@ test("the reply listener waits for the sending recognizer's end", async () => {
   h.utt().fire("start");
   assert.equal(mic.aborts, 1);
   assert.equal(h.recs.length, 1);
-  assert.match(h.state(), /Tap Stop to interrupt/);
+  assert.equal(h.state(), `Reading the reply. Tap '${L.PHRASES[EV.STOP_REPLY]}' to interrupt.`);
   mic.end();
   assert.equal(h.recs.length, 2);
-  assert.match(h.state(), /Say 'stop it'/);
+  assert.equal(h.state(), `Reading the reply. Say or tap '${L.PHRASES[EV.STOP_REPLY]}'.`);
 });
 
 test("a conversation starts dictating even when an earlier Dictate never ends", async () => {
