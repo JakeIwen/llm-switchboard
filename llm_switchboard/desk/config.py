@@ -105,6 +105,12 @@ class DeskConfig:
         return self.config_dir / "desk-settings.json"
 
     @property
+    def qualified_claude_file(self) -> Path:
+        """Pi: the Claude Code versions that passed `desk qualify-claude`
+        (qualification.py); the hub admits terminal commands only for those."""
+        return self.config_dir / "qualified-claude.json"
+
+    @property
     def token_file(self) -> Path:
         """Pi: the paired tablets' token hashes (token_store.py), beside
         `run/hub.lock` so an offline revoke edits the file its lock guards."""

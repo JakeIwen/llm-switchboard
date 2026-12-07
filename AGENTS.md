@@ -61,6 +61,7 @@ Sharing the socket would let its supervisor close the real windows.
 | `llm_switchboard/desk/command_rule.py` | Terminal command allow-list, argument rules and expanded step matching (pure) |
 | `llm_switchboard/desk/command_protocol.py` | Command frames on the channel socket, including bounded result and proof validation (pure) |
 | `llm_switchboard/desk/terminal_status.py` | Read-only `/status` footer extraction from a plain pane capture (pure) |
+| `llm_switchboard/desk/qualification.py` | The qualification record `config_dir/qualified-claude.json`: which Claude Code versions passed `desk qualify-claude` for commands and for `model`; exact-version lookup, last 10 kept, fails closed |
 | `llm_switchboard/trash.py` | Deleted transcripts, kept 30 days for restore |
 | `llm_switchboard/folders.py` | Folders a new session may use (existing, trusted per `~/.claude.json`, never `~`); `existing_folder` for typed paths |
 | `llm_switchboard/notify.py` | Push notifications via `~/scripts/ntfy_send.sh` (`LLM_SWITCHBOARD_NOTIFY` overrides; empty disables) |
