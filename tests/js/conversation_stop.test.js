@@ -338,7 +338,7 @@ for (const control of ["dictate", "conv-start"]) {
   });
 }
 
-for (const code of ["audio-capture", "service-not-allowed"]) {
+for (const code of ["audio-capture", "service-not-allowed", "not-allowed"]) {
   for (const event of ["end", "error"]) {
     test(`${code} preserves evidence for the reply's suspect ${event}`, async () => {
       const h = await replying("Words ".repeat(40)), u = h.utt();
@@ -348,12 +348,29 @@ for (const code of ["audio-capture", "service-not-allowed"]) {
       rec.hear("stop it", false);
       rec.end();
       u.fire(event, { error: "synthesis-failed" });
-      assert.match(h.$("conv-stop-listener-warning").textContent, /cut short/);
       assert.equal(h.state(), ended(REASON.SPEECH));
+      assert.match(h.$("conv-stop-listener-warning").textContent, /cut short/);
       await h.advance(LIMITS.GUARD_MS);
       assert.equal(h.recs.length, 2);
     });
   }
+  test(`${code} does not fault a reply whose end arrives after normal playback`, async () => {
+    const h = await replying("Words ".repeat(6)), u = h.utt();
+    u.fire("start");
+    const rec = h.rec();
+    rec.error(code);
+    rec.end();
+    await h.advance(L.estimateMs(u.text));
+    u.fire("end");
+    await h.advance(LIMITS.GUARD_MS - 1);
+    assert.equal(h.recs.length, 2);
+    await h.advance(1);
+    assert.equal(h.state(), "Listening.");
+    assert.equal(h.recs.length, 3);
+    const warning = h.$("conv-stop-listener-warning");
+    if (code === "not-allowed") assert.match(warning.textContent, /permission was denied/);
+    else assert.equal(warning.hidden, true);
+  });
 }
 
 test("the reply listener waits for the sending recognizer's end", async () => {

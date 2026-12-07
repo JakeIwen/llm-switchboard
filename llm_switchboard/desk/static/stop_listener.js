@@ -84,12 +84,13 @@
     function error(rec, code) {
       if (session !== rec) return;
       rec.errored = true;
-      if (code === L.SPEECH_ERROR.NOT_ALLOWED) {
+      var denied = code === L.SPEECH_ERROR.NOT_ALLOWED;
+      if (denied) {
         suspended = true;
         warning = PERMISSION;
-        invalidate();
-      } else if (code === "service-not-allowed" || code === "audio-capture") {
-        // Stop accepting words, but the reply's acoustic evidence still matters.
+      }
+      if (denied || code === "service-not-allowed" || code === "audio-capture") {
+        // A recognizer error revokes its results, not the reply's acoustic evidence.
         attachment.gaveUp = true;
         attachment.onStop = null;
         abortSession();

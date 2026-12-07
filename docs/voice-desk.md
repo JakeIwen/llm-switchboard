@@ -1411,10 +1411,11 @@ Each session uses `en-US`, `continuous=false`, `interimResults=true` and
 second give up for that utterance. `not-allowed`, `service-not-allowed` and `audio-capture` stop
 listening for the utterance; `not-allowed` suspends it for the page load and
 shows "Listening for 'stop it' was turned off: microphone permission was denied. Reload to try again."
-A failed recognizer start gives up for that utterance. After `audio-capture`
-or `service-not-allowed`, results and restarts stop immediately, but the
-reply retains its acoustic evidence until its first terminal event or a
-page-owned cancel.
+A failed recognizer start gives up for that utterance. All three errors
+revoke results and restarts immediately without cutting the reply. Its
+acoustic evidence still applies at the first terminal event unless the
+page cancels first. A suspect termination reports the speech fault, even
+after permission denial.
 
 The listener invalidates its attachment and aborts on the utterance's first
 terminal event, a page-owned cancel, hide, page exit, purge, retirement or
