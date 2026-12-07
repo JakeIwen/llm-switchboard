@@ -178,8 +178,8 @@ function page(opts) {
         };
       };
       if (init.signal) init.signal.addEventListener("abort", () => {
-        if (!h.honorAbort) return;
         call.aborted = true;
+        if (!h.honorAbort) return;
         if (!call.done) { call.done = true; reject(new Error("abort")); } else if (call.loseBody) call.loseBody();
       });
       h.calls.push(call);

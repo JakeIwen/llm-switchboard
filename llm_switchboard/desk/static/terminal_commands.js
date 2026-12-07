@@ -51,6 +51,7 @@
     function answered(op, r, kind) {
       op.call = null;
       if (op.final || op.session !== o.session() || ops.indexOf(op) === -1) return;
+      if (kind === "lookup" && expire(op, remaining(op))) return;
       var judgment = Logic.judge(op, r, kind);
       if (judgment.step === "hold") { stopTimer(op); op.posting = false; return o.changed(); }
       Logic.apply(op, judgment);
@@ -59,35 +60,54 @@
       schedule(op, L.LOOKUP_EVERY_MS);
     }
 
+    function remaining(op) { return op.sent_at_ms + L.GIVE_UP_MS - now(); }
+
+    function expire(op, left) {
+      if (left > 0) return false;
+      Logic.giveUp(op);
+      finish(op);
+      return true;
+    }
+
     function schedule(op, delay) {
       stopTimer(op);
       if (op.final || o.retired()) return;
-      if (Logic.giveUpDue(op.sent_at_ms, now())) { Logic.giveUp(op); return finish(op); }
-      op.timer = o.setTimer(function () { op.timer = null; lookup(op); }, delay);
+      var left = remaining(op);
+      if (expire(op, left)) return;
+      op.timer = o.setTimer(function () { op.timer = null; lookup(op); }, Math.min(delay, left));
     }
 
     function lookup(op) {
       if (op.final || op.call || o.retired() || op.session !== o.session()) return;
-      if (Logic.giveUpDue(op.sent_at_ms, now())) { Logic.giveUp(op); return finish(op); }
-      send(op, "lookup", PATH.OP, { op_id: op.op_id }, L.LOOKUP_TIMEOUT_MS);
+      var left = remaining(op);
+      if (expire(op, left)) return;
+      send(op, "lookup", PATH.OP, { op_id: op.op_id }, Math.min(L.LOOKUP_TIMEOUT_MS, left));
     }
 
     // One bounded call; the answer, or its absence, goes to `answered`.
     function send(op, kind, path, body, bound) {
       var ctl = new AbortController();
-      var timer = o.setTimer(function () { ctl.abort(); }, bound);
-      op.call = { kind: kind };
-      function end(r) { o.clearTimer(timer); answered(op, r, kind); }
+      var call = op.call = {};
+      var timer = o.setTimer(function () {
+        ctl.abort();
+        // Apply the lookup deadline even if fetch still delivers an answer.
+        if (kind === "lookup") end(null);
+      }, bound);
+      function end(r) {
+        if (op.call !== call) return;
+        o.clearTimer(timer);
+        answered(op, r, kind);
+      }
       o.api("POST", path, body, { signal: ctl.signal }).then(end, function () { end(null); });
     }
 
     // Records the op as unresolved, then posts it. {refused: words} when it
-    // may not start, otherwise {op}. `f`: {ticket, text, key, label, generation}.
+    // may not start, otherwise {op}. The draft revision is live-page only.
     function run(f) {
       var blocker = Logic.runBlocker(ops, f.key);
       if (blocker) return { refused: blocker };
       var op = Logic.newOp({ opId: o.randomHex(16), runId: o.runId(), label: f.label, generation: f.generation,
-        key: f.key, text: f.text, now: now(), session: o.session() });
+        key: f.key, text: f.text, draftRevision: f.draftRevision, now: now(), session: o.session() });
       ops.push(op);
       trimPanels();
       persist(); // before the POST: a lost answer, or a reload, can still find it

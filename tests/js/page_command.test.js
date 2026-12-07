@@ -6,6 +6,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const { settle, page, snap, target, paired } = require("./page_harness.js");
 const T = require("../../llm_switchboard/desk/static/terminal_logic.js");
 const R = require("../../llm_switchboard/desk/static/page_retire.js");
@@ -14,7 +15,8 @@ const TICKET = "/desk/api/ticket";
 const CMD = "/desk/api/command";
 const OP = "/desk/api/command/op";
 const POLL = "/desk/api/state?after=";
-const KEY = "desk-command-ops";
+const keyFor = (token) => "desk-command-ops:" + createHash("sha256").update(token).digest("hex");
+const KEY = keyFor("tok");
 const STALE = { error: "stale page" };
 const HEX = /^[0-9a-f]{32}$/;
 const OPTS = { randomIds: true, fakeClock: true };
@@ -151,6 +153,61 @@ test("ran: the panel settles, the record goes, the draft clears; the POST was ne
   assert.equal(h.all(OP).length, 0, "a final state needs no lookups");
 });
 
+test("a late ran does not clear the same text typed again or a new Review of it", async () => {
+  for (const interaction of ["edit", "review"]) {
+    const h = await pairedOn();
+    const post = await run(h, "/compact original notes");
+    if (interaction === "edit") {
+      h.$("draft").value += "!";
+      h.$("draft").dispatch("input");
+      h.$("draft").value = post.body.text;
+      h.$("draft").dispatch("input");
+    } else {
+      h.$("review-btn").click(); // Same draft, but a new Review and ticket.
+      await h.answer(TICKET, 200, { ticket: "new-review" });
+      assert.equal(h.$("review").hidden, false);
+    }
+    await h.answer(CMD, 200, { op_id: post.body.op_id, state: "ran" });
+    assert.equal(headline(h), "Finished running.");
+    assert.equal(h.$("draft").value, post.body.text, interaction);
+    assert.equal(h.$("review").hidden, interaction !== "review");
+  }
+});
+
+async function expectLookupAfterPost(status, error) {
+  const h = await pairedOn();
+  const post = await run(h, "/clear");
+  const id = post.body.op_id;
+  await h.answer(CMD, status, { error });
+  assert.equal(headline(h), "Running…");
+  assert.equal(stored(h)[0].op_id, id);
+  await h.advance(2000);
+  assert.deepEqual(h.pending(OP)[0].body, { op_id: id });
+  await h.answer(OP, 200, { op_id: id, run_id: "run1", state: "ran" });
+  assert.equal(headline(h), "Finished running.");
+  assert.equal(h.all(CMD).length, 1);
+}
+
+test("503 try again after submission follows the original op without reposting", async () => {
+  await expectLookupAfterPost(503, "try again");
+});
+
+test("409 command already seen follows the original op without reposting", async () => {
+  await expectLookupAfterPost(409, "command already seen");
+});
+
+test("409 duplicate rename title remains a readable refusal", async () => {
+  const h = await pairedOn();
+  await run(h, "/rename Taken");
+  const reason = "/repo already has a session named “Taken”; pick another name.";
+  await h.answer(CMD, 409, { error: reason });
+  assert.ok(headline(h).startsWith("Not run: " + reason));
+  assert.equal(h.$("draft").value, "/rename Taken");
+  await h.advance(2000);
+  assert.equal(h.all(OP).length, 0);
+  assert.deepEqual(stored(h), []);
+});
+
 test("a non-final state is followed by lookups every 2 s, each bounded at 5 s, until final", async () => {
   const h = await pairedOn();
   await run(h, "/clear");
@@ -234,6 +291,37 @@ test("15 minutes after sending, an op the hub can't settle reads unknown and its
   assert.equal(h.all(OP).length, lookups, "no lookup after the give-up");
 });
 
+test("the last lookup is aborted at the deadline even if the fetch ignores abort", async () => {
+  const h = await pairedOn();
+  const post = await run(h, "/clear");
+  await h.answer(CMD, 200, { state: "sent" });
+  await h.advance(T.LIMITS.GIVE_UP_MS - 2000);
+  const last = h.pending(OP)[0];
+  assert.equal(last.at, post.at + T.LIMITS.GIVE_UP_MS - 2000);
+  h.honorAbort = false;
+  await h.advance(1999);
+  assert.ok(!last.aborted);
+  await h.advance(1);
+  assert.equal(last.aborted, true);
+  assert.equal(headline(h), T.TEXT.UNKNOWN);
+  last.answer(200, { state: "ran", op_id: post.body.op_id });
+  await settle();
+  assert.equal(headline(h), T.TEXT.UNKNOWN);
+  assert.equal(h.$("draft").value, "/clear");
+});
+
+test("a lookup answer arriving after expiry cannot settle before delayed timers fire", async () => {
+  const h = await pairedOn();
+  const post = await run(h, "/clear");
+  await h.answer(CMD, 200, { state: "sent" });
+  await h.advance(2000);
+  h.jump(T.LIMITS.GIVE_UP_MS - 2000);
+  await h.answer(OP, 200, { state: "ran", op_id: post.body.op_id });
+  assert.equal(headline(h), T.TEXT.UNKNOWN);
+  assert.deepEqual(stored(h), []);
+  assert.equal(h.$("draft").value, "/clear");
+});
+
 test("a partial result says what finished and offers no repeat", async () => {
   const h = await pairedOn();
   await run(h, "/m hl");
@@ -277,6 +365,18 @@ test("ran without the observed transition has no After /clear link", async () =>
   assert.equal(headline(h), "Finished running.");
   assert.equal(testid(h, "command-after-clear").length, 0);
   assert.equal(h.$("draft").value, "", "ran clears the draft");
+});
+
+test("/status shows the unavailable-line note with metadata and no After /clear link", async () => {
+  const h = await pairedOn();
+  await run(h, "/status");
+  const output = ["abcd0001", "label s1", "/repo"];
+  const note = "status line not visible right now";
+  await h.answer(CMD, 200, { state: "ran", output, note });
+  assert.equal(headline(h), "Finished running.");
+  assert.equal(testid(h, "command-note")[0].textContent, note);
+  assert.equal(testid(h, "command-pre")[0].textContent, output.join("\n"));
+  assert.equal(testid(h, "command-after-clear").length, 0);
 });
 
 test("a second command for the same target waits for the first", async () => {
@@ -328,6 +428,50 @@ test("after a reload the stored op is looked up again by the re-activated token,
   await second.answer(OP, 200, { op_id: id, run_id: "run1", state: "ran", steps: [] });
   assert.equal(headline(second), "Finished running.");
   assert.equal(second.store[KEY], undefined);
+});
+
+test("without Web Locks, working storage cannot recover or overwrite another pairing's ops", async () => {
+  const previous = JSON.stringify([{ op_id: "c".repeat(32), run_id: "run1", target_label: "old pairing",
+    generation: 3, sent_at_ms: 0 }]);
+  const original = { "desk.token": "tok", [KEY]: previous, "desk-command-ops": previous };
+  const h = page(Object.assign({}, OPTS, { noLocks: true, stored: original }));
+  h.claimToken = "memory-only";
+  await settle();
+  await h.advance(2000);
+  await h.answer("/desk/api/state", 200, snap({ run_id: "run1" }));
+  assert.equal(h.all(OP).length, 0);
+  assert.equal(panels(h).length, 0);
+  const post = await run(h, "/status");
+  await h.answer(CMD, 503, { error: "try again" });
+  assert.deepEqual(h.store, original);
+  await h.advance(2000);
+  await h.answer(OP, 200, { state: "ran", op_id: post.body.op_id });
+  assert.equal(headline(h), "Finished running.");
+  assert.deepEqual(h.store, original);
+});
+
+test("a different persisted pairing only recovers and changes its own records", async () => {
+  const first = await pairedOn();
+  await run(first, "/clear");
+  const h = await pairedOn(null, { stored: Object.assign({}, first.store, { "desk.token": "different" }) });
+  assert.equal(h.all(OP).length, 0);
+  assert.equal(panels(h).length, 0);
+  const post = await run(h, "/status");
+  assert.equal(stored(h)[0].op_id, stored(first)[0].op_id);
+  assert.equal(JSON.parse(h.store[keyFor("different")])[0].op_id, post.body.op_id);
+  await h.answer(CMD, 401, { error: "unauthorized" });
+  assert.equal(h.store[KEY], first.store[KEY]);
+  assert.equal(h.store[keyFor("different")], undefined);
+});
+
+test("without a persisted token, a page holding the Web Lock only uses memory for its ops", async () => {
+  const h = await pairedOn();
+  delete h.store["desk.token"];
+  const post = await run(h, "/status");
+  assert.deepEqual(h.store, {});
+  await h.answer(CMD, 412, STALE);
+  warned(h);
+  assert.deepEqual(h.store, {});
 });
 
 test("a stored op already 15 minutes old is shown unknown once and dropped without a lookup", async () => {

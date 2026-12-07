@@ -134,7 +134,7 @@ test("a POST refused before the hub reserved anything is final; an answer that c
   const refused = T.judge(op(), reply({ error: "a terminal command is still running" }, 409), "post");
   assert.equal(refused.step, "final");
   assert.equal(T.describe(T.apply(op(), refused)).headline, "Not run: a terminal command is still running.");
-  assert.equal(T.judge(op(), reply({ error: "try again" }, 503), "post").step, "final");
+  assert.equal(T.judge(op(), reply({ error: "try again" }, 503), "post").step, "continue");
   assert.equal(T.judge(op(), reply({ error: "boom" }, 500), "post").step, "continue");
   assert.equal(T.judge(op(), reply({ error: "token store unreadable" }, 503), "post").step, "continue");
   assert.equal(T.judge(op(), reply(null, 200), "post").step, "continue");

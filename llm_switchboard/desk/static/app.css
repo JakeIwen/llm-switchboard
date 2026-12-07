@@ -90,6 +90,7 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 #command-ops li + li { margin-top: .8rem; padding-top: .8rem; border-top: 1px solid var(--line); }
 #command-ops .name { font-weight: 600; margin: 0 0 .3rem; overflow-wrap: anywhere; }
 #command-ops .result { margin: .3rem 0; }
+#command-ops .note { overflow-wrap: anywhere; }
 /* The host a target or a link line belongs to: outlined, so it never reads as a state. */
 .badge.host { background: transparent; border: 1px solid var(--line); color: var(--text); margin-right: .3rem; }
 .links { margin: 0 0 .8rem; }

@@ -27,6 +27,7 @@
   var sentAckSeq = null; // pollSeq when the send was acknowledged
   var sentAckVersion = null; // version of the fresh snapshot fetched after the send ack
   var compose = freshCompose();
+  var draftRevision = 0; // edits and new tickets invalidate the command that could clear this draft
   // The opts of each tapped send POST not yet settled, kept apart from
   // `compose`, which a target change replaces while the POST is still out:
   // Start waits for them, and a 412 on another call keeps the page for them.
@@ -110,10 +111,10 @@
 
   function dropToken(reason) {
     activity.clear();
-    pairing.drop();
     state = null;
     batch(function () {
-      commands.forget(); // its token's ops can't be looked up by another token
+      commands.forget(); // clear the old pairing's records before dropping its storage scope
+      pairing.drop();
       conv.unpaired();
       voidCompose(null);
       audio.stopSpeaking();
@@ -364,6 +365,7 @@
     // Invalidate the interaction, not the unresolved delivery ledger.
     var wasSelected = !!selected;
     selected = key;
+    draftRevision++;
     $("draft").value = "";
     $("interim").textContent = "";
     $("review-text").textContent = "";
@@ -475,6 +477,7 @@
     var t = findTarget(selected);
     if (!Logic.canCompose(t) || !state) return false;
     var dest = Logic.destinationOf(t, state.epoch);
+    draftRevision++;
     compose.dest = dest;
     compose.ticketPending = true;
     var seq = compose.seq;
@@ -502,6 +505,7 @@
     // Dictation after this point would change the draft but not the review.
     audio.stopDictation();
     if (!freezeDestination()) return;
+    draftRevision++;
     compose.phase = "review";
     compose.text = Rule.normalizeText(text);
     hideResult();
@@ -547,7 +551,7 @@
     var review = Terminal.reviewOf(compose.text, compose.dest), dest = compose.dest;
     if (!review.runnable) return;
     var started = commands.run({ ticket: compose.ticket, text: compose.text, key: Logic.keyOf(dest), label: dest.label,
-      generation: dest.generation });
+      generation: dest.generation, draftRevision: draftRevision });
     if (started.refused) { setNote(started.refused); return render(); }
     voidCompose(null);
     hideResult();
@@ -556,7 +560,7 @@
 
   // A command that ran empties the draft it came from, if that draft is still on screen.
   function commandRan(op) {
-    if (selected && op.key && Logic.sameTarget(selected, op.key) && Rule.normalizeText($("draft").value) === op.text) {
+    if (op.draftRevision === draftRevision && Rule.normalizeText($("draft").value) === op.text) {
       $("draft").value = "";
     }
     render();
@@ -643,6 +647,7 @@
     resetAfterResult();
     if (compose.phase === "review") { compose.phase = "edit"; $("review").hidden = true; }
     if (!freezeDestination()) { setNote("This target is not available for sends."); return; }
+    draftRevision++;
     audio.startDictation();
   }
 
@@ -769,7 +774,8 @@
       // The startup view lists the Pi's supervisor panes only.
       labelFor: function (id) { var t = findTarget({ host: Logic.PI, session_id: id }); return t ? t.label : null; }
     });
-    commands = window.DeskTerminalCommands.create({ api: api, store: window.DeskCommandStore.create(window),
+    commands = window.DeskTerminalCommands.create({ api: api,
+      store: window.DeskCommandStore.create(window, function () { return pairing.persistedPairing(); }),
       session: function () { return pairing.session(); }, retired: function () { return retirement.retired(); },
       runId: function () { return state && typeof state.run_id === "string" ? state.run_id : ""; },
       changed: renderForController, onRan: commandRan, now: function () { return Date.now(); },
@@ -801,6 +807,7 @@
       setSettings($("settings").hidden);
     });
     $("draft").addEventListener("input", function () {
+      draftRevision++;
       resetAfterResult();
       if (compose.phase === "review") { compose.phase = "edit"; $("review").hidden = true; }
       freezeDestination();
