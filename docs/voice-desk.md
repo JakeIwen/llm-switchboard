@@ -429,9 +429,11 @@ Unauthenticated:
   `/desk/conversation_admission.js`, `/desk/conversation_logic.js`, `/desk/sound_tracker.js`,
   `/desk/conversation_answers.js`, `/desk/conversation_timers.js`,
   `/desk/conversation_fetches.js`, `/desk/conversation_recognition.js`,
-  `/desk/conversation_browser.js`, `/desk/conversation.js`, `/desk/conversation_view.js`,
+  `/desk/conversation_browser.js`, `/desk/conversation_wake.js`,
+  `/desk/stop_listener_logic.js`, `/desk/stop_listener.js`,
+  `/desk/conversation.js`, `/desk/conversation_view.js`,
   `/desk/page_audio.js`, `/desk/startup.js`, `/desk/hub_api.js`,
-  `/desk/drive_logic.js`, `/desk/drive_view.js`, `/desk/drive.js`,
+  `/desk/drive_logic.js`, `/desk/drive_view.js`, `/desk/end_tone.js`, `/desk/drive.js`,
   `/desk/desk_hosts.js`, `/desk/link_view.js`, `/desk/enroll_view.js`,
   `/desk/page_session.js`, `/desk/page_retire.js`, `/desk/activity_view.js`, `/desk/stable_dom.js`,
   `/desk/text_rule_cases.json`:
@@ -1182,7 +1184,8 @@ error and no retirement. Boot, pairing and error banners remain visible. A
 conversation's modal overlay prevents a view switch, including a hash change.
 
 The Drive button is disabled with "Drive is unavailable: <reason>." when
-switching would hide work or carry sound into Drive. The first applicable
+switching would hide work or leave sound in an uncertain state. Current reply
+playback can continue across the switch. The first applicable
 reason is:
 
 | Reason | What to finish or wait for |
@@ -1197,7 +1200,7 @@ reason is:
 | "a startup acknowledgement is in progress" | Its POST has not settled |
 | "the Clear result is unknown" | The Desk outcome is still shown |
 | "the startup acknowledgement result is unknown" | The Desk outcome is still shown |
-| "the desk may still be speaking; wait until it is quiet" | Page speech is queued or playing, or sound is not clear |
+| "the desk may still be speaking; wait until it is quiet" | Sound is not clear and no page reply playback is current |
 
 A Clear whose answer cannot be confirmed by its 20 s deadline shows
 "Clear result unknown: the hub could not be reached." in Desk. It is
@@ -1236,24 +1239,50 @@ off, lock-store failure, no recognizer or voice, a tapped send in progress,
 a conversation or unanswered earlier grant, or sound not yet clear. Activity
 never authorizes a send. A tap does what the tile said or nothing: a
 press on a replaced control cannot activate its replacement. The tile’s
-action, target, generation, epoch and reply are rechecked against current
+action, target, generation, epoch and reply or playback id are rechecked against current
 state; a stale Play is never reinterpreted as Start. Keyboard activation
 uses the focused control and the same live checks. Play also needs a visible,
 paired, unretired page, a voice and no conversation or dictation holding it.
 
 The first snapshot after pairing or activation is history, not unheard.
 Later arriving replies are unheard until submitted to speech by Desk auto-speech,
-Play, a tile tap or the conversation itself; the bounded request history prunes
-them, and a new pairing forgets them. Drive never speaks an arriving reply by
-itself: Jacob's 2026-11-23 decision keeps hub-brought conversation ends silent.
-A tile tap can play an unheard reply, including one to a voice send after its
+Play, a tile tap, Drive automatic reading or the conversation itself; the
+bounded request history prunes them, and a new pairing forgets them. A tile
+tap can play an unheard reply, including one to a voice send after its
 conversation ends; a conversation's own submitted reply is marked heard.
+
+Drive queues replies first recorded unheard while Drive is showing, including
+while hidden or an overlay is open. History and replies first seen in Desk do
+not join. The queue follows recording order across hosts and a snapshot's
+request order. A claimed or pruned reply leaves it; purge and a new pairing
+clear it. A stop of page playback while Drive is showing clears the queue:
+those replies remain unheard for a tap, while later arrivals can join. Stopping
+a conversation reply does not clear it.
+
+A scheduled pass reads the first queued reply whose target and reply remain
+in the snapshot, skipping missing targets without dropping them. It waits for
+Drive, a visible and activated page, no retirement, open overlay, active
+conversation or held closing utterance, no Dictate or unreleased stop-only
+recognizer, clear sound and a voice. Closing the overlay, sound clearing,
+visibility returning and entering Drive can wake the pass. Nothing is read
+under an open Drive overlay; after Close or an ordinary automatic close,
+queued reading can resume. If a current automatic attempt is refused because
+speech is not allowed, its claim returns to the queue and reading pauses:
+"Drive can't read replies aloud yet." and **Allow reading** appear above the
+grid. The button or a manual playback that starts clears the pause.
+
+A page-level **Stop reading <label>** control is available in either view
+while page reply playback is current. It and the tile Stop are bound to the
+playback id, so a stale control cannot stop a later reply; the page-level
+control remains reachable if the tile or row disappears or the view changes.
+Neither page playback nor automatic reading starts while Dictate is listening.
 
 ### Drive conversation and end
 
-The same modal overlay displays STARTING, LISTENING, SPEAKING (reading or
-speaking), SENDING, WAITING or ENDED, with the ordinary state sentence, draft,
-interim words, reply and end reason. **Send**, **Read back** and **Scratch**
+The same modal overlay displays STARTING, LISTENING, SPEAKING (reading,
+speaking or stopping), SENDING, WAITING or ENDED, with the ordinary state sentence, draft,
+interim words, reply and end reason. **Stop** interrupts the current reply;
+**Send**, **Read back** and **Scratch**
 are enabled only while listening; **End** ends the conversation. Send is
 disabled for an empty draft or interim words and confirms only the draft
 shown when the press began: a changed draft, interim or a different
@@ -1281,7 +1310,8 @@ loses that lock. A current pairing's 401 purges Drive tiles, labels, reply
 states, notices and last-end line and cancels speech before returning to
 pairing; the conversation overlay retains the end reason and any delivery
 status, not its private text. A late 401 from an earlier pairing cannot
-purge the current one, but it still ends a running conversation silently.
+purge the current one, but it still ends a running conversation without a
+spoken closing cue.
 A 412 makes the grid
 inert and cancels speech, retaining the snapshot and the accessible Reload
 warning when work is unresolved (The page's pairing).
@@ -1292,7 +1322,8 @@ A second way to send, for use without touching the tablet each turn. One tap
 on **Start conversation** on the selected session starts a conversation with
 that one session; it then runs hands-free until it ends. Jacob dictates a
 prompt and says "send it"; the session's `spoken` reply is read aloud; the
-mic opens again for the next turn. Nothing listens before the tap. Drive's
+mic opens again for the next turn. Reply playback can also open the stop-only
+listener without a conversation tap, as described below. Drive's
 overlay also offers a Send tap. The reviewed tap flow (Review, then Send)
 remains available in Desk; the page can restore the Drive view. The hub offers
 conversations only while the voice gate is on (`desk voice on`, off by
@@ -1301,6 +1332,14 @@ default).
 Jacob decided on 2026-12-05 that he is responsible for when and how to
 interact while driving, initially expecting to use the controls during
 breaks at stoplights and similar stops.
+
+On 2026-12-07 Jacob decided that Drive ends without a spoken closing cue get
+a short tone, Drive reads replies arriving outside a conversation without a
+tap, and "stop it" stops reply speech in either view, with a stop-only
+listener permitted to open the mic while a reply is read. The building agent
+also decided for him, reversibly, that a stopped reply continues a conversation
+when its cut settles under the rule below, and that the tone covers every Drive
+end whose closing cue was not spoken.
 
 ### What a conversation gives up
 
@@ -1322,8 +1361,9 @@ the residual risk Jacob accepts by using one is:
   desk prevents such an action. A session's question followed by a misheard
   "yes" is the same risk one turn later.
 - **A misheard command is draft text.** A spoken command counts only when the whole
-  recognition result is the phrase; anything else ("sent it", "scratch
-  dat") lands in the draft as words. A repeated "send it" then sends the
+  recognition result is the phrase; other words ("sent it", "scratch
+  dat") land in the draft. An isolated final "stop it" is dropped instead.
+  A repeated "send it" then sends the
   draft with those stray words in it. "Read it back" before "send it" is the
   check: it speaks the exact text that would be sent.
 
@@ -1334,12 +1374,71 @@ at most 1,024 bytes; the target is frozen at the tap and any change ends the
 conversation; every way a conversation becomes uncertain ends it with the
 mic closed, and nothing re-arms it.
 
-The desk must not hear itself: a reply's `spoken` text comes from a model
-that may have read hostile content, so reply audio reaching an open mic
-would be a draft the agent wrote for its own session. The one control is
-the completion rule: after any desk sound the mic opens only on the `end`
-event of that exact utterance, plus a 500 ms guard. No estimate, timeout or
-flag opens it, and spoken text is never rewritten to make up for a leak.
+The desk must not dictate its own reply: its `spoken` text can include hostile
+content. Ordinarily the dictation mic opens only after the exact utterance's
+`end` and a 500 ms guard, never on an estimate or timeout. The stop-only
+listener can listen during reply speech, but never contributes to a draft.
+There is one exception for a reply the controller was asked to stop: before
+`LIMITS.STOP_SETTLE_MS` (3,000 ms), that same utterance's first terminal
+`end`, or `error` with code `interrupted` or `canceled`, settles the cut.
+After `LIMITS.STOP_GUARD_MS` (1,500 ms), other sound uncertainties, listener
+release and a fresh admission check, dictation can resume. Another error or
+expiry ends the conversation; another utterance's terminal event cannot settle
+the cut. The tablet's cancel event and this guard for cancel while listening
+have not been verified on the tablet. No spoken text is rewritten to hide a
+leak.
+
+### Stop-only listener
+
+The single page-level stop-only listener attaches to a conversation reply or
+page reply playback in either view, and starts only when the utterance starts
+and the page is visible, paired and activated, the setting is on, and neither
+Dictate nor the conversation recognizer owns the mic. It never listens to a
+cue, draft read-back, "Sent." or a closing cue. Every interim or final result
+is normalized like a conversation command and matched for the whole words
+"stop it" anywhere in the result. The first match invalidates the listener
+and stops that reply once. Its heard words are compared and dropped: they
+never become a draft, send, ticket, hub message, log or stored text. A reply
+that itself says "stop it" can stop itself through speaker echo; its text
+remains available to read or play again.
+
+Each session uses `en-US`, `continuous=false`, `interimResults=true` and
+`maxAlternatives=1`. A natural end schedules one restart after
+`LIMITS.STOP_RESTART_MS` (250 ms); three sessions each ending in under one
+second give up for that utterance. `not-allowed`, `service-not-allowed` and `audio-capture` stop
+listening for the utterance; `not-allowed` suspends it for the page load and
+shows "Listening for 'stop it' was turned off: microphone permission was denied. Reload to try again."
+A failed recognizer start gives up for that utterance.
+
+The listener invalidates its attachment and aborts on the utterance's first
+terminal event, a page-owned cancel, hide, page exit, purge, retirement or
+turning the setting off. Switching views does not stop the same page playback.
+An abort is not release: only that recognizer's own `end` releases the mic.
+Until then no new stop listener starts, Start and Dictate report "the mic is
+still closing", and a conversation waits before opening dictation. If release
+has not arrived `LIMITS.STOP_RELEASE_MS` (2,000 ms) after abort, the listener
+is suspended and switched off, a running conversation ends, and Start and
+Dictate stay refused with "The mic did not close. Reload the page." until that
+recognizer's `end`; a late release starts nothing.
+
+The listener suspends for the page load if an attached reply with a listener
+session errors unexpectedly while listening or within `LIMITS.STOP_BLAME_MS`
+(1,500 ms) of the session start, or ends before a quarter of its estimated
+duration when the estimate is at least `LIMITS.STOP_MIN_ESTIMATE_MS` (3,000
+ms). It shows "Listening for 'stop it' was turned off: speech was cut short while it listened. Reload to try again."
+A speech watchdog on such a reply instead shows "Listening for 'stop it' was turned off: speech stalled while it listened. Reload to try again."
+Page-caused cancels do not trigger that classification. A suspect early end
+fails a conversation rather than reopening dictation; the heuristic cannot
+detect speech muted without a terminal event.
+
+Settings offers **Listen for 'stop it' while a reply is read**, on by default,
+stored as `desk.stopit` in `localStorage`. Off immediately invalidates the
+listener; the Stop controls remain. With storage unavailable the choice is
+memory-only. On a release timeout it still fails closed for that page, but a
+reload defaults to on; the warning adds "Turn off 'Listen for stop it' in Settings after reloading."
+Chrome can send cabin sound, including the reply audio, to Google's speech
+service without a tap while a reply is read. The page cannot control what the
+service retains.
 
 ### Operating conditions the page can't check
 
@@ -1376,12 +1475,13 @@ lowercased, with punctuation removed and spaces collapsed, is one of these:
 | "read it back" | The whole draft is spoken, unaltered, with the mic closed ("The draft is empty." when it is), then the mic reopens with the draft intact |
 | "stop listening" | The conversation ends |
 
-Anything else is appended to the draft word for word, and nothing is ever
-removed from it: "…and summarize them send it" in one breath stays in the
+Anything else is appended to the draft word for word except an isolated final
+"stop it", which is dropped and counts as activity: "…and summarize them send it" in one breath stays in the
 draft as spoken and sends nothing. Commands are heard only while the mic is
-open; Drive also offers tapped commands while listening. During a cue, a
-read-back, a send, the wait or the reply, the stop is the full-screen
-**End conversation** control (or **End** in Drive) and the limits below.
+open; Drive also offers tapped commands while listening. During a reply,
+"stop it" or **Stop** interrupts only that reply; during a cue, read-back,
+send or wait, use the full-screen **End conversation** control (or **End**
+in Drive).
 
 ### States
 
@@ -1408,24 +1508,26 @@ reload.
 | State | Overlay | What happens |
 | --- | --- | --- |
 | `starting` | Starting. The mic is closed. | Fetches a fresh snapshot, takes the screen wake lock, asks for the grant, then checks again that the frozen target is still selected and available with no request outstanding and no lock, that sends and voice confirm are on, that the page is visible and the tablet has a voice. Requests the snapshot already holds for the target are history; any other request on the target, in any state, or a lock not tied to this conversation's request is *foreign activity* from then on |
-| `listening` | Listening. | The only state with an open mic. Recognition restarts on each `end`; `no-speech` restarts it |
+| `listening` | Listening. | The only dictation state. Recognition restarts on each `end`; `no-speech` restarts it |
 | `reading` | Speaking. The mic is closed. | A read-back or a cue inside a turn |
-| `sending` | Sending. The mic is closed. | A ticket for the frozen identity, then `POST /desk/api/send {ticket, text, confirm: "voice", grant}`. No retry: a refusal ends the conversation silently, its reason on screen only ("not sent: <reason>" when the refusal proves nothing was handed off), and a send with no usable answer is unknown |
+| `sending` | Sending. The mic is closed. | A ticket for the frozen identity, then `POST /desk/api/send {ticket, text, confirm: "voice", grant}`. No retry: a refusal ends the conversation without a spoken closing cue, its reason on screen ("not sent: <reason>" when the refusal proves nothing was handed off), and a send with no usable answer is unknown |
 | `waiting` | Sent. Waiting for the reply. The mic is closed. | After the "Sent." cue; follows the exact request id the send returned |
-| `speaking` | Reading the reply. The mic is closed. | The reply's `spoken` text exactly as received ("No spoken summary." when it is empty; the full text is in the overlay). On its `end` and the guard, `listening` with an empty draft and a new turn |
+| `speaking` | Reading the reply. Say 'stop it' or tap Stop. / Reading the reply. Tap Stop to interrupt. | The reply's `spoken` text is read ("No spoken summary." when empty; full text is in the overlay); the first line appears while its stop-only listener is open. After its `end`, listener release and the guard, `listening` begins a new turn. After the reply ends but before the mic opens the line is "Reply finished. Waiting for the mic." |
+| `stopping` | Stopping. | The stopped reply waits for its own settlement event, then its longer guard and listener release, or ends on failure |
 | `ended` | Conversation ended: <reason>. | Mic and speech stopped, draft discarded, wake lock released. The overlay stays with **Close** until tapped, except for ordinary Drive ends (Drive view); only a new tap starts another conversation |
 
 While a conversation runs or its closing cue plays, Dictate, Review, Send,
 Test and Play are disabled and the page doesn't speak new replies itself: a
 reply is spoken once by the conversation. After it ends, Play or an unheard
-Drive tile can be tapped to speak a reply. Nothing in a conversation clears a
+Drive tile can be tapped; Drive can also read its queued replies after Close.
+Nothing in a conversation clears a
 lock, retries a request, acknowledges a startup warning, changes the target
 or enrolls anything; those stay touch-only, as does starting one.
 
 One-shot **Dictate** opens a mic too, so it follows the same completion
 rule: it starts only when no utterance of this page is queued or playing,
 the 500 ms guard after the last one's end, error or cancel has passed, sound
-isn't uncertain, and no conversation holds the voice. Otherwise it is
+isn't uncertain, no stop-only recognizer is awaiting release, and no conversation holds the voice. Otherwise it is
 disabled with "Dictate is unavailable: <reason>." (the desk may still be
 speaking; wait until it is quiet, or a conversation is in progress), and it
 comes back on its own when that passes. A dictation already running keeps
@@ -1443,7 +1545,8 @@ progress, no grant request a past conversation gave up on, or that failed
 with no response (a transport failure doesn't prove the hub never read it),
 is still unanswered (nor the release of a grant it brought; only its answer
 or a snapshot from a new hub epoch lets it go), no utterance of this
-page is queued or playing, and sound isn't uncertain (below). Otherwise it
+page is queued or playing, sound isn't uncertain (below), and the stop-only
+recognizer is released. Otherwise it
 is disabled and the reason is written under it: "Start conversation is
 unavailable: <reason>." with one of: the hub has not answered yet; sends
 are off; voice confirm is off; the hub's lock store failed; the session is
@@ -1455,14 +1558,17 @@ may still be speaking; wait until it is quiet.
 
 ### Limits
 
-- The guard: 500 ms after any desk sound ends before a mic opens.
+- The ordinary guard: 500 ms after desk sound ends before a dictation mic
+  opens; a settled reply stop also requires the 1,500 ms stop guard and
+  release of the stop-only recognizer.
 - An utterance gets twice its estimated duration (1 s plus 0.4 s a word) to
   report `end`; past that, or on an error, the page cancels speech and the
   conversation ends with the voice failed. That deadline belongs to the
   utterance playing: one the page replaced or cancelled (a Play tapped
   again) loses it at once, and its late `end` or `error` counts toward the
-  guard but never cancels newer speech. The first `error` of the Play or
-  reply speech playing cancels speech too, and makes sound uncertain. Every cancel the page issues goes
+  guard but never cancels newer speech. Apart from a settling stopped reply,
+  the first `error` of the Play or reply speech playing cancels speech too,
+  and makes sound uncertain. Every cancel the page issues goes
   through the one tracker (`sound_tracker.js`), which marks what it stopped.
 - A recognizer that hasn't reported audio 5 s after `start()`, any
   recognition error but `no-speech`, a failed `start()`, or three restarts
@@ -1531,10 +1637,10 @@ may still be speaking; wait until it is quiet.
 - The grant is beaten every 5 s, one beat at a time, each abandoned after
   4 s. A grant request succeeds only with a 200 naming a grant in the hub's
   shape (32 lowercase hex digits); any other answer fails Start like a
-  refused grant, silently. A beat succeeds only with a 200 naming the very
+  refused grant, without a spoken closing cue. A beat succeeds only with a 200 naming the very
   grant it beat; any other answer (a refusal, a 5xx, any other 200, a body
   that never arrived) means the grant is gone and ends the conversation
-  silently, as "the hub ended the conversation". A beat with no answer at
+  without a spoken closing cue, as "the hub ended the conversation". A beat with no answer at
   all is left to the freshness deadline.
   The page treats it as good until 10 s after the *start* of the last
   beat that succeeded (the grant request counts as the first), on a
@@ -1549,12 +1655,12 @@ Spoken cues: "Sent.", "Nothing to send.", "Cleared.", "The draft is
 empty.", "Too long. The draft was cleared.", "Can't send that: <reason>.",
 "No spoken summary." and "Conversation ended: <reason>.". What can be told
 without looking: the start tone marks the mic opening; "Sent." and the
-reply are spoken; waiting is the silence after "Sent."; an end the page
-decided itself is spoken (below). After "send it" on a sendable draft he
-hears "Sent." or nothing, unless he taps End: nothing means the send was
+reply are spoken; waiting is the silence after "Sent."; an eligible end the
+page decided itself may have a spoken cue (below). After "send it" on a sendable draft he
+hears "Sent." or no spoken cue, unless he taps End: no spoken cue means the send was
 refused, its answer was unusable or delivery is unknown, and the screen
-says which, so look at it once parked. When the voice itself fails there
-is no sound: the mic is closed and the screen says why.
+says which, so look at it once parked. When the voice itself fails the screen
+says why; in Drive a short end tone may sound instead of a spoken closing cue.
 
 **The closing cue.** "Conversation ended: <reason>." is spoken only for an
 end the page decides itself, `SPOKEN_ENDS` in `conversation_logic.js`: you
@@ -1564,12 +1670,12 @@ recognition failed (the recognizer's error, a `start()` that threw, or a
 mic that would have opened inside the guard); speech recognition did not
 start (the 5 s watchdog); speech recognition keeps stopping. Even then it
 is spoken only while the page is visible and not being closed or frozen,
-has a voice, still holds a fresh grant and cut no utterance off on the
+has a voice, still holds a fresh grant and has no unsettled cut on the
 way, and the grant is released when it ends. A reason added to the
 vocabulary is silent until it is added to that list.
 
-Every other end is silent: the page shows the reason, speaks nothing and
-releases any grant it holds at once. That includes every end the hub
+Every other end has no spoken closing cue: the page shows the reason and
+releases any grant it holds at once; in Drive the tone below may sound. That includes every end the hub
 brings, since once the hub has answered against this page another page
 may own the sound slot and nothing the hub says can prove otherwise: any
 refusal of the ticket, the send, the grant request or a beat, whatever its
@@ -1581,9 +1687,20 @@ or voice confirm off, a lock-store error, the target gone, at another
 generation, unenrolled or unregistered); another request on the session;
 a request that ended without a reply; and the ends the hub's silence
 brings (a lapsed grant, a ticket or send with no answer, the token gone).
-The page's own ends outside the list are silent too: hidden, closed or
+The page's own ends outside the list have no spoken closing cue too: hidden, closed or
 frozen, another session selected, the wake lock released or refused, no
 voice, the voice failed, and the desk may have heard its own speech.
+
+**The Drive end tone.** When Drive is showing and visible at an end whose
+closing cue was not submitted, the page attempts one short descending tone
+for that conversation serial. The audio context is unlocked by the tile Start
+tap; if it has not resumed by the end, no tone is played later. A changed or
+amended reason never plays another tone. The tone reserves the sound tracker
+until its notes end, or a two-second fallback stops and disconnects them;
+Start, Dictate and automatic reading wait for that reservation and the 500 ms
+guard. Leaving Drive, hiding, page exit, purge and retirement stop its nodes
+and release the reservation. A hidden end gets no later tone. Failures are
+silent; the reason remains on screen.
 
 **The gate.** Every call the page makes goes through one function,
 `hub_api.js`'s `api`, and every status line the hub sends reaches the
@@ -1597,8 +1714,8 @@ call's caller still wants the answer: abandoned, superseded or made for
 an earlier conversation or pairing. Only a 200 can be a call's success. Any other
 status cuts a closing cue that is playing (sound uncertain) and releases
 its grant, with nothing spoken in its place, and ends a running
-conversation, in any phase, silently and at once: the recognizer stopped,
-no cue, the grant released. So a hub hiccup on any call ends the
+conversation, in any phase, without a spoken closing cue and at once: the recognizer stopped,
+no cue, the grant released. Drive may play the end tone. So a hub hiccup on any call ends the
 conversation, and Start is tapped again. The status is applied before any
 timer already overdue (`heard`, under Limits), so an overdue guard, idle
 or turn limit never opens the mic or speaks first, and an overdue
@@ -1621,7 +1738,7 @@ same way, before any overdue timer (`heard`), whether the call is current
 or abandoned, and whether a conversation is running or only its closing
 cue plays (the page still beats the grant and reads every poll while the
 cue plays). The one function, `silence` in `conversation.js`, cuts a
-playing cue and ends a running conversation silently, in any phase: a
+playing cue and ends a running conversation without a spoken closing cue, in any phase: a
 ticket answer with no ticket, a send answer that is neither handed off nor
 answered, a beat that does not renew the grant it named, any 200 to a
 grant request an earlier conversation gave up on (a grant in it replaced
@@ -1670,7 +1787,7 @@ proves anything, at its deadline as unknown. So a late body of the ending
 call cannot turn "handed off" or "not sent" back into "delivery is
 unknown", and the send's deadline cannot either. A status that arrives
 after freshness has lapsed is still recorded as the cause, and refined by
-its body, without renewing anything; the end stays silent.
+its body, without renewing anything; the amended reason does not replay a tone.
 
 **The page trusts a 200 from its own hub.** The link is TLS to a leaf of
 the desk's own CA, and the page build is checked at pairing, so a 200
@@ -1694,16 +1811,20 @@ classified.
 
 **Uncertain sound.** An utterance stopped before its own `end`, by anything
 (End, hiding, a timeout, an error, the end of the conversation, the page's
-own Play cancelled), marks sound uncertain: no cue is spoken to probe for
-silence, and Start stays disabled for twice that text's estimated duration.
-The next conversation takes a tap made when it is audibly quiet; an empty
-synthesis queue is not evidence of quiet.
+own Play cancelled), marks sound uncertain. A cut reply settled by the
+specific stop evidence above removes only that cut's uncertainty, not another
+utterance's, and no longer suppresses a later closing cue. An unsettled cut
+suppresses the cue; Start stays disabled for twice that text's estimated
+duration. The next conversation takes a tap made when it is audibly quiet; an
+empty synthesis queue is not evidence of quiet.
 
-**Late sound.** A real `end` or `error` that arrives after the page wrote
+**Late sound.** The first qualifying terminal event for a reply being settled
+is handled as the cut's settlement, not as late echo evidence. A later real
+`end` or `error` that arrives after the page wrote
 its utterance off (it timed out, was cancelled or had already ended) shows
 it may have sounded until then, so whatever a mic heard since is suspect.
 If a conversation has its mic open, or a draft holding words recognized
-since that utterance was written off, it ends silently with "the desk may
+since that utterance was written off, it ends without a spoken closing cue with "the desk may
 have heard its own speech" and the draft discarded. While the turn's ticket
 is still being fetched, the draft is never sent; once its send POST is out,
 the end says delivery is unknown and that POST's own answer, if it comes,
@@ -1724,7 +1845,7 @@ voice; nothing was heard for three minutes; the turn took over five
 minutes; the hub stopped answering; the hub ended the conversation; the
 hub refused the conversation: <reason>; the hub could not be reached; a
 hub call failed: HTTP <status> (see What the end says); a hub answer
-could not be used (silent); speech recognition failed (with the recognizer's error); speech
+could not be used (no spoken closing cue); speech recognition failed (with the recognizer's error); speech
 recognition did not start; speech recognition keeps stopping; the desk may
 have heard its own speech (see Late sound); the voice failed; the hub
 restarted; the session changed or went away; sends are off; voice confirm
@@ -1838,6 +1959,17 @@ follow the write) among them, leave delivery unknown.
   paths, code, ids or lists, and when you need a decision from him, end
   spoken with the question.]` The `reply` tool's description of `spoken`
   (at most 1,024 bytes) says the same.
+
+### Not verified on the tablet
+
+The phase 2 build has not verified simultaneous recognition and synthesis,
+the terminal event produced by cancel, recognizer `end` after abort, the
+recognizer's start beep during playback, speaker echo triggering or masking
+"stop it", touch activation of **Allow reading**, or WebAudio output on the
+tablet. After installation, let Drive read a reply and say "stop it", then
+say it during a conversation reply and continue talking. Watch for beeps,
+cut-off replies, a conversation ending on the stop, or a listener-turned-off
+warning. The 1,500 ms guard was not measured for cancel while listening.
 
 ### Voice readiness check
 
