@@ -93,6 +93,7 @@
   var F = root.DeskConversationFetches || require("./conversation_fetches.js");
   var TM = root.DeskConversationTimers || require("./conversation_timers.js");
   var R = root.DeskConversationRecognition || require("./conversation_recognition.js");
+  var W = root.DeskConversationWake || require("./conversation_wake.js");
   var browserEnv = root.DeskConversationBrowser || require("./conversation_browser.js");
   var PHASE = L.PHASE, FX = L.FX, EV = L.EV, TIMER = L.TIMER, SAY = L.SAY;
   var REASON = L.REASON, CUE = L.CUE, LIMITS = L.LIMITS;
@@ -122,7 +123,8 @@
     var clock = TM.create(env); // every timer below; each limit is the time it is due (heard)
     var fetches = F.create(nextId, env.AbortController, clock, bodyLost); // FETCH kind -> the one in flight
     var settle = fetches.settle, abandon = fetches.abandon;
-    var wake = null;         // {id, sentinel}
+    var wake = W.create({ env: env, clock: clock, fetches: fetches, nextId: nextId, dispatch: dispatch,
+      setTimer: setTimer, clearTimer: clearTimer, logic: L, FETCH: FETCH, SPEC: SPEC });
     var grant = null;        // the grant id this conversation holds
     // {freshUntil} while the closing cue plays: the grant is still held, and
     // beaten and checked like a conversation's, until the cue ends or fails.
@@ -176,7 +178,7 @@
     RUN[FX.TIMER] = function (fx) { setTimer(fx.name, fx.ms); };
     RUN[FX.CLEAR_TIMER] = function (fx) { clearTimer(fx.name); };
     RUN[FX.SNAPSHOT] = fetchStartSnapshot;
-    RUN[FX.WAKE_LOCK] = takeWakeLock;
+    RUN[FX.WAKE_LOCK] = wake.take;
     RUN[FX.GRANT] = requestGrant;
     RUN[FX.TICKET] = requestTicket;
     RUN[FX.SEND] = function (fx) { postSend(fx.ticket, fx.text); };
@@ -341,51 +343,6 @@
         clearTimer(TIMER.STEP);
         dispatch(ev);
       }
-    }
-
-    function takeWakeLock() {
-      if (!env.wakeLock) return dispatch({ type: EV.FAIL, reason: REASON.NO_WAKE });
-      var id = fetches.begin(FETCH.WAKE, SPEC[FETCH.WAKE]);
-      setTimer(TIMER.STEP, LIMITS.STEP_MS);
-      Promise.resolve().then(function () { return env.wakeLock.request("screen"); }).then(function (sentinel) {
-        clock.heard(false, function () { woke(id, sentinel); });
-      }, function () {
-        clock.heard(true, function () {
-          if (!settle(FETCH.WAKE, id)) return;
-          clearTimer(TIMER.STEP);
-          dispatch({ type: EV.FAIL, reason: REASON.NO_WAKE });
-        });
-      });
-    }
-
-    function woke(id, sentinel) {
-      if (!settle(FETCH.WAKE, id)) {
-        releaseSentinel(sentinel);
-        return;
-      }
-      clearTimer(TIMER.STEP);
-      var wid = nextId();
-      wake = { id: wid, sentinel: sentinel };
-      sentinel.addEventListener("release", function () {
-        if (!wake || wake.id !== wid) return;
-        wake = null;
-        dispatch({ type: EV.END, reason: REASON.WAKE });
-      });
-      dispatch({ type: EV.WAKE_OK });
-    }
-
-    function releaseSentinel(sentinel) {
-      try {
-        var p = sentinel.release();
-        if (p && p.catch) p.catch(function () { /* already released */ });
-      } catch (e) { /* already released */ }
-    }
-
-    function releaseWake() {
-      if (!wake) return;
-      var s = wake.sentinel;
-      wake = null;
-      releaseSentinel(s);
     }
 
     function requestGrant() {
@@ -650,7 +607,7 @@
         if (kind === FETCH.GRANT) abandonGrant();
         else if (!(cue && kind === FETCH.BEAT)) abandon(kind, kind !== FETCH.SEND);
       });
-      releaseWake();
+      wake.release();
       interim = "";
       if (!held) return;
       if (!cue) {

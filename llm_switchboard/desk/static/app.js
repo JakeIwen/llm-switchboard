@@ -53,18 +53,7 @@
     return { dest: null, ticket: null, ticketPending: false, phase: "edit", seq: (compose ? compose.seq : 0) + 1 };
   }
 
-  function el(tag, props, kids) {
-    var node = document.createElement(tag);
-    Object.keys(props || {}).forEach(function (k) {
-      if (k === "text") node.textContent = props[k];
-      else if (k === "class") node.className = props[k];
-      else node.setAttribute(k, props[k]);
-    });
-    (kids || []).forEach(function (kid) { node.appendChild(kid); });
-    return node;
-  }
-
-  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  var el = Stable.element.bind(null, document), clear = Stable.clear;
 
   // ---- HTTP ---------------------------------------------------------------
 
