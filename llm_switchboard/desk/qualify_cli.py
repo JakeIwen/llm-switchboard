@@ -1,5 +1,6 @@
 """Desk qualification CLI flags and interruption handling; no runtime on import."""
 
+import os
 import signal
 import sys
 
@@ -34,3 +35,24 @@ def run_qualification(config, *, keep=False, if_unqualified=False, install_check
     finally:
         for signum, handler in before.items():
             signal.signal(signum, handler)
+
+
+def qualification_lock(config):
+    return config.runtime_dir / "qualify.lock"
+
+
+def run_downgrade(argv) -> int:
+    """Hold the same lock as manual qualification across the checkout change."""
+    from .config import DeskConfig
+    from .run_lock import RunLockHeld, hold_for_process
+
+    try:
+        lock = hold_for_process(qualification_lock(DeskConfig.from_env()))
+        os.set_inheritable(lock.fd, True)
+        os.execv("/bin/bash", ("bash", "-eu", "-o", "pipefail", "-c",
+                               'remove_qualification && "$@"', "desk-units", *argv))
+    except RunLockHeld:
+        print("desk-units: qualification is running; no checkout change made", file=sys.stderr)
+    except OSError:
+        print("desk-units: could not hold the qualification lock for the downgrade", file=sys.stderr)
+    return 1

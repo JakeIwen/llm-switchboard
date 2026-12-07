@@ -199,8 +199,8 @@ A Pi desk session after a terminal `/clear` is a new destination, not an alias. 
 | `llm_switchboard/desk/qualify.py` | Pi qualification controller: home preparation, launch, the run under the lock and the record, after teardown |
 | `llm_switchboard/desk/qualify_runtime.py` | Qualification's edges: the systemd/tmux/cgroup `Runtime` adapter, `Budget`, `Scope`/`Scopes` ownership and cleanup, `Launch` |
 | `llm_switchboard/desk/qualify_checks.py` | Qualification's probes: the `Terminal` driver, screen predicates and each fact's check |
-| `llm_switchboard/desk/qualify_channel.py` | The private qualification MCP channel and probe evidence, separate from the production hub |
-| `llm_switchboard/desk/qualify_cli.py` | Light `desk qualify-claude` entry: flags and interruption handling |
+| `llm_switchboard/desk/qualify_channel.py` | The private qualification MCP channel and disposable observer, caller and guard instrumentation, separate from the production hub |
+| `llm_switchboard/desk/qualify_cli.py` | Light `desk qualify-claude` entry: flags and interruption handling; the shared run lock held across downgrade checkout changes |
 | `llm_switchboard/desk/install_drain.py` | Pre-install proof: classify from `hub.lock`, operator status and the command fence (fresh, pre-command, offline empty fence, command-capable); persist commands off under the free probe or confirm the running hub drained |
 | `llm_switchboard/desk/install_cli.py`, `desk/install_probe.py` | `desk install-drain` and `desk install-commands`; after TLS, a disposable enrolled session's argv and both plugin hellos (reusing qualification's scope and teardown), then qualification and enabling commands through the running hub |
 | `desk-mod/runner/` | Claude plugin that takes a desk ticket, expands its command, declares each step and runs the built-ins |
@@ -262,7 +262,7 @@ A Pi desk session after a terminal `/clear` is a new destination, not an alias. 
 | `config_dir/command-unsettled.json` | Hub and install drain; at most 64 unresolved parent/op entries, no arguments or output. Synced before dispatch and before confirming settlement | `llm_switchboard/desk/command_fence.py` |
 | `config_dir/command-unsettled.lock` | Exclusive file lock for durable fence changes | `llm_switchboard/desk/command_fence.py` |
 | `config_dir/qualified-claude.json` | One result per exact native version, last 10; hub reads, qualification writes only after cleanup | `llm_switchboard/desk/qualification.py` |
-| `config_dir/run/qualify.lock` | Serializes manual and daily Pi qualification across cleanup, launch and record update | `llm_switchboard/desk/qualify.py` |
+| `config_dir/run/qualify.lock` | Excludes manual and daily Pi qualification across cleanup, launch and record update, and downgrade across the checkout change | `llm_switchboard/desk/qualify_cli.py` |
 | `systemd/llm-switchboard-desk-qualify.service`, `systemd/llm-switchboard-desk-qualify.timer` | `scripts/desk-units.sh` templates and reconciles the user oneshot and its daily timer with desk TLS; the service runs `desk qualify-claude --if-unqualified` | `scripts/desk-units.sh` |
 | `llm-switchboard desk qualify-claude` | Pi operator and timer; exercise the installed runtime in a disposable scope | `llm_switchboard/desk/qualify_cli.py` |
 | `llm-switchboard desk commands off\|on` | Hub-only switch for admission; persisted in `desk-settings.json`, reported by `desk status`; off does not cancel outstanding work | `llm_switchboard/desk/hub_command.py` |

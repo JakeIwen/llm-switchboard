@@ -1313,9 +1313,16 @@ credentials, clean settings, a private tmux socket and a test MCP channel
 rather than the live hub, under `$XDG_RUNTIME_DIR/llm-switchboard-qualify/`.
 It starts on Haiku and checks the live executable identity. Its transient systemd user scope covers both Claude and tmux; it
 requires the six-minute scope limit even though the CLI's own deadline is
-five minutes. Qualification requires the real runner and guard behavior;
-model qualification additionally requires visible acceptance of overlapping
-terminal model input and proof it does not take the desk step's permission.
+five minutes. Qualification checks the actual caller's decline result and
+requires the same observer to report its `session.start` entry count from
+the successor after `/clear`. Both typed and desk switches must report all
+required `PreModelSwitch` fields, including boolean `prompt_cache_warm`.
+Model qualification additionally requires fresh on-screen acceptance of
+terminal model input inside the real guard window, timestamped in the
+disposable guard before settlement reporting, followed by the competing
+`PreModelSwitch` only after that window closed. A stale Model row or a late
+completion receipt is not acceptance evidence. If a failed case leaves no
+proved idle editor, later listed overlap cases remain unproved.
 The probes include a competing `/model`, the `/config` Model row if listed,
 and the competing switch with fast mode enabled if a fast-mode command is
 listed. A listed case that cannot be driven or proved does not qualify model
@@ -1409,12 +1416,17 @@ running. Without TLS, run the picker only; commands stay off
 and the post-install command checks do not run.
 
 Before downgrading to code without commands, require the live
-command-capable drain. In the command-capable checkout, before replacing it, run
-`scripts/desk-units.sh "$PWD" "$PWD/local.env" --remove-qualification` even
-when keeping TLS. This disables and stops the timer first, stops the
-qualification service, checks both are inactive and no disposable
-qualification scope remains, removes both installed unit files and reloads
-the user manager. Stop the downgrade if that fails;
+command-capable drain. Run the checkout change through the command-capable
+checkout's exclusion gate, even when keeping TLS. For example, set
+`target` to the confirmed rollback commit and run
+`scripts/desk-units.sh "$PWD" "$PWD/local.env" --remove-qualification -- git switch --detach "$target"`.
+This takes `run/qualify.lock` before checking any qualification scopes and
+holds it through the foreground checkout command. With the lock held it
+stops the timer and qualification service, checks both are inactive and no
+disposable scope remains, removes both installed unit files and reloads the
+user manager before invoking Git. If a manual or scheduled run holds the
+lock, let it finish and retry; no checkout change was made. Stop the
+downgrade if any of these checks fails;
 the older installer cannot remove those units. Keep admissions off through
 the checkout, plugin and unit changes and after restart. Also follow the managed
 recovery downgrade checks if crossing that boundary. An older hub refuses

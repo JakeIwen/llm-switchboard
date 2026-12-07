@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import shutil
 import sys
 import threading
 import time
@@ -21,11 +22,13 @@ from .channel import MAX_MCP_DEPTH, MAX_MCP_LINE_BYTES, initialize_result
 from .command_protocol import COMMANDS_VERSION, CommandChannelState, CommandReason, CommandStepStatus, ModelSwitch, is_command_id
 from .command_rule import CommandName, ParsedCommand, step_fits, validate_argument
 from .protocol import SERVER_NAME
+from .qualify_runtime import QualifyFailure
 from .shallow_json import loads_shallow
 
 REQUEST_FILE = "probe-request.json"
 EVIDENCE_FILE = "probe-evidence.json"
 FAULT_FILE = "hook-fault"
+BARRIER_FILE = "observer-barrier"
 EVIDENCE_LIMIT = 128 * 1024
 NOTICE = "Desk notice for the desk command plugin; ignore it."
 OBSERVER_KEY_ENV = "LLM_SWITCHBOARD_QUALIFY_OBSERVER_KEY"
@@ -33,7 +36,9 @@ _OBSERVER_FIELDS = {
     "own-hook": (), "own-done": (), "own-error": (), "throw": (), "catch": (),
     "timeout-start": (), "queue-attempt": (), "queue-raced": (),
     "turn-start": (), "turn-complete": (), "session-end": ("session", "reason"),
-    "session-start": ("session",), "command-list": ("commands",),
+    "session-start": ("session", "instance", "entered"),
+    "observer-barrier": ("session", "instance", "entered", "nonce"),
+    "decline-return": ("matched",), "command-list": ("commands",),
     "command-run": ("command", "origin", "plugin"),
     "pre-model": ("source", "requested", "target", "session", "warm", "observed_ms"),
 }
@@ -145,7 +150,13 @@ class QualificationChannel:
 
     def _observe(self, a: dict) -> dict:
         kind = a.get("event")
-        if a.get("key") != self.observer_key or not isinstance(kind, str) or kind not in _OBSERVER_FIELDS:
+        if a.get("key") != self.observer_key or not isinstance(kind, str):
+            return _refuse("bad observation")
+        if kind == "observer-poll":
+            raw = read_bounded(self.folder / BARRIER_FILE, 32)
+            nonce = raw.decode("ascii") if raw else None
+            return _ok(nonce=nonce if is_command_id(nonce) else None)
+        if kind not in _OBSERVER_FIELDS:
             return _refuse("bad observation")
         fields = {name: a.get(name) for name in _OBSERVER_FIELDS[kind]}
         if len(json.dumps(fields)) > 1024:
@@ -213,7 +224,8 @@ class QualificationChannel:
         session = a.get("session_after")
         self._event("step-done", ticket=op.ticket, outcome=outcome,
                     session=session if isinstance(session, str) and is_session_id(session) else None,
-                    busy=a.get("reason") == CommandReason.CLAUDE_WORKING)
+                    busy=a.get("reason") == CommandReason.CLAUDE_WORKING,
+                    opened_ms=a.get("opened_ms"), closed_ms=a.get("closed_ms"))
         result = _ok(receipt="ok", status=outcome)
         op.done = (a, result)
         return result
@@ -279,7 +291,9 @@ import type { EngineInterface, Register } from 'claude-code'
 const note = async ($: EngineInterface, event: string, fields = {}) => {
   const key = await $.env.get('OBSERVER_KEY')
   const answer = await $.tool.call({tool: 'mcp__desk__command_probe', key, event, ...fields} as any)
-  if (answer.isError || answer.deny || !JSON.parse(answer.text || '{}').ok) throw new Error('probe not ready')
+  const result = JSON.parse(answer.text || '{}')
+  if (answer.isError || answer.deny || !result.ok) throw new Error('probe not ready')
+  return result
 }
 const quietly = (result: Promise<unknown>) => { void result.catch(() => undefined) }
 const fault = (e: {origin: {kind: string, server?: string}, text: string}, marker: string) =>
@@ -287,26 +301,32 @@ const fault = (e: {origin: {kind: string, server?: string}, text: string}, marke
 '''.replace("OBSERVER_KEY", OBSERVER_KEY_ENV)
 _OBSERVER = _PROBE_PREAMBLE + '''
 export const register: Register = on => {
+  const instance = crypto.randomUUID()
   let entered = 0
-  on('session.start', async ($, e, next) => {
-    // Hook entry is counted before any await and reported on its own, so a
-    // refire after /clear can't be hidden by a slow or failing command inventory.
-    const first = entered++ === 0
-    let announced = false, listed = !first, busy = false
-    const notifier = $.clock.every(250, () => {
+  on('session.start', ($, e, next) => {
+    // Count at entry, not when the MCP channel eventually becomes available.
+    if (++entered !== 1) return next(e)
+    let announced = false, listed = false, busy = false, previous = ''
+    $.clock.every(250, () => {
       if (busy) return
       busy = true
       void (async () => {
         if (!announced) {
-          await note($, 'session-start', {session: await $.session.id()})
+          const session = await $.session.id()
+          await note($, 'session-start', {session, instance, entered})
           announced = true
+        }
+        const {nonce} = await note($, 'observer-poll')
+        if (nonce && nonce !== previous) {
+          const session = await $.session.id()
+          await note($, 'observer-barrier', {nonce, session, instance, entered})
+          previous = nonce
         }
         if (!listed) {
           const list = await $.command.list()
           await note($, 'command-list', {commands: list.map(c => c.name).filter(c => ['config', 'fast', 'fast-mode'].includes(c))})
           listed = true
         }
-        notifier.cancel()
       })().catch(() => undefined).finally(() => { busy = false })
     })
     return next(e)
@@ -316,6 +336,8 @@ export const register: Register = on => {
     return next(e)
   })
   on('command.run', async ($, e, next) => {
+    if (e.origin.kind === 'plugin' && e.origin.name === 'desk-qualification-caller'
+        && e.command === 'effort' && e.args === 'high') return {text: DECLINE_TEXT}
     await note($, 'command-run', {command: e.command, origin: e.origin.kind,
       plugin: e.origin.kind === 'plugin' ? e.origin.name : null}).catch(() => undefined)
     return next(e)
@@ -346,6 +368,8 @@ export const register: Register = on => {
 '''
 THROW_PROMPT = "Reply only QUA42, no tools. [qualify throw]"
 CATCH_PROMPT = "Reply only QUA43, no tools. [qualify catch]"
+DECLINE_PROMPT = "Desk qualification caller decline test"
+DECLINE_TEXT = "qualification decline"
 OWN_PROMPT = "Desk qualification caller self-test"
 QUEUE_PROMPT = "Reply with the integers 1 to 80 separated by spaces, no tools. [qualify queue]"
 TIMEOUT_PROMPT = "Reply only QUA45, no tools. [qualify timeout]"
@@ -389,6 +413,13 @@ export const register: Register = on => {
       await $.clock.sleep(12500)
       return {drop: 'qualification late drop'}
     }
+    if (e.text.trim() === DECLINE_PROMPT) {
+      $.clock.after(0, () => {
+        quietly($.command.run({command: 'effort', args: 'high'}).then(
+          result => note($, 'decline-return', {matched: result?.text === DECLINE_TEXT})))
+      })
+      return {drop: 'qualification decline caller'}
+    }
     if (e.text.trim() === OWN) {
       $.clock.after(0, () => {
         void $.command.run({command: 'effort', args: 'medium'}).then(
@@ -403,7 +434,8 @@ export const register: Register = on => {
 
 }
 '''.replace("=== QUEUE", "=== " + repr(QUEUE_PROMPT)).replace(
-    "e, TIMEOUT", "e, " + repr(TIMEOUT_PROMPT)).replace("=== OWN", "=== " + repr(OWN_PROMPT)).replace("e, THROW", "e, " + repr(THROW_PROMPT))
+    "e, TIMEOUT", "e, " + repr(TIMEOUT_PROMPT)).replace("=== OWN", "=== " + repr(OWN_PROMPT)).replace("e, THROW", "e, " + repr(THROW_PROMPT)).replace("DECLINE_PROMPT", repr(DECLINE_PROMPT)).replace(
+    "DECLINE_TEXT", repr(DECLINE_TEXT))
 
 
 OWN_RUNNER = "desk-qualification-caller"
@@ -411,9 +443,34 @@ OWN_RUNNER = "desk-qualification-caller"
 
 def probe_plugins(folder: Path) -> tuple[Path, Path]:
     """Install the disposable independent observer and re-entry caller."""
-    observer_source = _OBSERVER.replace("e, CATCH", "e, " + repr(CATCH_PROMPT))
+    observer_source = _OBSERVER.replace("e, CATCH", "e, " + repr(CATCH_PROMPT)).replace(
+        "DECLINE_TEXT", repr(DECLINE_TEXT))
     return (_write_plugin(folder, "desk-qualification-observer", observer_source),
             _write_plugin(folder, OWN_RUNNER, _CALLER))
+
+
+# Stamp an interval strictly inside the actual guard window, without awaiting
+# anything or using the timestamp of the later receipt. Instrument only the
+# disposable copy and fail closed if its shipped boundaries move.
+_GUARD_EDITS = (
+    ("    let result\n    try { result = await next(e) }",
+     "    const opened_ms = Date.now()\n    let closed_ms = 0\n    let result\n    try { result = await next(e) }"),
+    ("} finally { this.allow = undefined }", "} finally { closed_ms = Date.now(); this.allow = undefined }"),
+    ("{outcome: 'finished', session_after:", "{outcome: 'finished', opened_ms, closed_ms, session_after:"),
+)
+
+
+def instrumented_guard(folder: Path, guard: Path) -> Path:
+    plugin = folder / "guard"
+    shutil.copytree(guard, plugin)
+    path = plugin / "hooks" / "guard.ts"
+    source = path.read_text(encoding="utf-8")
+    for old, new in _GUARD_EDITS:
+        if source.count(old) != 1:
+            raise QualifyFailure("disposable instrumentation no longer matches the shipped guard")
+        source = source.replace(old, new)
+    path.write_text(source, encoding="utf-8")
+    return plugin
 
 
 def main(folder: Path) -> None:

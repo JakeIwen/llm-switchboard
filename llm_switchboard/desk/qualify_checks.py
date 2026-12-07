@@ -8,7 +8,7 @@ from .bounded_read import read_bounded
 from .command_protocol import CommandStepStatus, ModelSwitch
 from .command_rule import CommandName
 from .durable_write import write_durably
-from .qualify_channel import EVIDENCE_FILE, EVIDENCE_LIMIT, FAULT_FILE, REQUEST_FILE, OWN_RUNNER, OWN_PROMPT, QUEUE_PROMPT, write_probe_json
+from .qualify_channel import BARRIER_FILE, DECLINE_PROMPT, EVIDENCE_FILE, EVIDENCE_LIMIT, FAULT_FILE, REQUEST_FILE, OWN_RUNNER, OWN_PROMPT, QUEUE_PROMPT, write_probe_json
 from .shallow_json import loads_shallow
 from .terminal_status import status_rows
 from .qualify_runtime import Budget, POLL_SECONDS, DeadlineReached, HAIKU, Launch, PANE, QualifyFailure, SONNET, Scope, WIDTH
@@ -22,7 +22,6 @@ WARM_HAIKU = "Reply only QUA44, no tools."
 APPLIED_HOLD_SECONDS = 0.4
 # The final pinned-binary recheck and the scope cleanup (CLEANUP_SECONDS) follow.
 OPTIONAL_RESERVE_SECONDS = 45
-CLEAR_BARRIER_SECONDS = 1.5
 SUBMIT_RETRIES = 3
 SUBMIT_SETTLE_SECONDS = 0.5
 _FAST = frozenset({"fast", "fast-mode"})
@@ -115,11 +114,16 @@ class Terminal:
         return ticket
 
 
+class OverlapUnsettled(QualifyFailure):
+    """A failed optional case did not leave a proved idle editor."""
+
+
 @dataclass
 class Checks:
     report: object
     failed: bool = False
     optional_failures: bool = False
+    overlap_unsettled: bool = False
     labels: list[str] = field(default_factory=list)
 
     def check(self, label, test, *, optional=False):
@@ -132,6 +136,7 @@ class Checks:
             self.report(f"FAIL {label}: {exc}")
             if optional:
                 self.optional_failures = True
+                self.overlap_unsettled |= isinstance(exc, OverlapUnsettled)
             else:
                 self.failed = True
             return None
@@ -143,7 +148,8 @@ class Checks:
 
 
 def _idle(screen: str) -> bool:
-    return bool(re.search(r"^❯\s*$", screen, re.MULTILINE)) and status_rows(screen, WIDTH) is not None
+    prompts = re.findall(r"^❯([^\n]*)$", screen, re.MULTILINE)
+    return bool(prompts) and not prompts[-1].strip() and status_rows(screen, WIDTH) is not None
 
 
 def _composer_holds(screen: str, text: str) -> bool:
@@ -221,10 +227,20 @@ def _decline(term: Terminal) -> str:
     if not _finished(term, ticket, CommandStepStatus.DECLINED)["busy"]:
         raise QualifyFailure("guard did not decline the stale declaration")
     if not term.find("result", ticket=ticket, outcome="declined"):
-        raise QualifyFailure("the caller was not told the command was declined")
+        raise QualifyFailure("the runner did not report the stale declaration as declined")
     # This is the live built-in's setting, not the tool receipt.
     if _saved_effort(term) != "low":
         raise QualifyFailure("declined effort changed or could not verify the setting")
+    mark = len(term.events())
+    term.type(DECLINE_PROMPT)
+    observed = term.wait(lambda: term.find("decline-return", mark), "the real command.run caller did not return")
+    if observed.get("matched") is not True:
+        raise QualifyFailure("the real command.run caller did not receive the decline text")
+    term.screen(lambda s: "Prompt dropped by a hook: qualification decline caller" in s,
+                "the disposable decline caller did not drop its prompt", 6)
+    term.clear_composer()
+    if _saved_effort(term) != "low":
+        raise QualifyFailure("the disposable caller's declined effort changed the setting")
     mark = len(term.events())
     term.type(QUEUE_PROMPT, resend=True)
     term.wait(lambda: term.find("own-done", mark), "no queued call completed after a live turn", 30)
@@ -234,7 +250,8 @@ def _decline(term: Terminal) -> str:
     if order != ["queue-attempt", "turn-complete", "command-run"] or term.find("queue-raced", mark):
         raise QualifyFailure("a run from an active turn did not queue to execution after turn completion")
     term.screen(_idle, "queued command did not return to the idle editor")
-    return ("an in-window effort change applied and a stale one was declined, reported and left it unchanged; "
+    return ("an in-window effort change applied and a stale one was declined and left it unchanged; "
+            "the disposable caller received the actual decline text; "
             "a mid-turn call reached its hook after turn completion")
 
 
@@ -275,23 +292,30 @@ def _fail_open(term: Terminal) -> str:
 
 def _clear(term: Terminal, pid: int) -> str:
     old = term.launch.session
+    start = term.find("session-start", session=old)
+    if (not start or not isinstance(start.get("instance"), str) or not start["instance"]
+            or type(start.get("entered")) is not int or start["entered"] != 1):
+        raise QualifyFailure("the original observer's single session.start entry was not proved")
     mark = len(term.events())
     done = _finished(term, term.step(old, CommandName.CLEAR))
     new = done["session"]
     if not new or new == old or not term.find("session-end", mark, session=old, reason="clear"):
         raise QualifyFailure("clear had no changed session id or matching session.end")
     term.wait(lambda: term.budget.runtime.session(term.scope.folder, pid) == new, "new session id not in registry")
-    # A negative claim needs the observer's reporting loop (every 250 ms) to have
-    # had its chances after the editor is idle again.
     term.screen(_idle, "the cleared session did not return to an idle editor", 10)
-    term.settle(CLEAR_BARRIER_SECONDS)
-    if term.find("session-start", mark):
-        raise QualifyFailure("clear fired a new session.start")
-    return "guard and registry agree on the successor; old session.end fired without session.start"
+    nonce = uuid.uuid4().hex
+    write_durably(term.scope.folder / BARRIER_FILE, nonce.encode("ascii"))
+    witness = term.wait(lambda: term.find("observer-barrier", mark, nonce=nonce),
+                        "no positive post-clear response from the original observer")
+    if witness.get("instance") != start["instance"] or witness.get("session") != new:
+        raise QualifyFailure("the post-clear observer instance or session did not match")
+    if type(witness.get("entered")) is not int or witness["entered"] != 1:
+        raise QualifyFailure("the post-clear entry count did not prove no new session.start")
+    return "guard and registry agree on the successor; the same observer counted one session.start across clear"
 
 
-def _confirm(term: Terminal) -> None:
-    capture = term.capture()
+def _confirm(term: Terminal, capture: str | None = None) -> None:
+    capture = term.capture() if capture is None else capture
     if "Switch model?" in capture:
         if not re.search(r"^\s*❯\s*1\.\s*Yes\b", capture, re.MULTILINE):
             raise QualifyFailure("unrecognized model confirmation selector")
@@ -340,7 +364,7 @@ def _pre_event(event, target: str, session: str) -> bool:
         return isinstance(value, str) and re.search(rf"(?:^|[- ]){target}(?:$|[- ])", value, re.IGNORECASE)
     return (event.get("event") == "pre-model" and event.get("source") == "command"
             and event.get("session") == session and bool(matches(event.get("target")))
-            and type(event.get("observed_ms")) is int)
+            and type(event.get("warm")) is bool and type(event.get("observed_ms")) is int)
 
 
 def _warm(term: Terminal, prompt: str) -> None:
@@ -363,7 +387,7 @@ def _terminal_model(term: Terminal) -> str:
     term.wait(lambda: term.find("checked", ticket=ticket), "guard did not check the model declaration")
     def observed():
         return next((e for e in term.events()[mark:] if _pre_event(e, SONNET, session)
-                     and e.get("requested") == SONNET and type(e.get("warm")) is bool), None)
+                     and e.get("requested") == SONNET), None)
     pre = term.wait(observed, "matching command PreModelSwitch without required fields")
     if pre["warm"]:
         term.screen(lambda s: "Switch model?" in s, "terminal evidence did not leave the warm dialog for the operator")
@@ -385,23 +409,38 @@ def _terminal_model(term: Terminal) -> str:
             "its open step; Haiku selected")
 
 
-def _queued_command(term: Terminal) -> None:
+_QUEUED_COMMAND = re.compile(rf"^\s*(?:[❯›⏵]\s*)?/model {HAIKU}\b[^\n]*\bqueued\b|"
+                             rf"\bqueued\b[^\n]*/model {HAIKU}\b", re.IGNORECASE | re.MULTILINE)
+_QUEUED_SELECTION = re.compile(r"\bHaiku\b[^\n]*\bqueued\b|\bqueued\b[^\n]*\bHaiku\b",
+                               re.IGNORECASE)
+
+
+def _acceptance(term: Terminal, queued, failure: str) -> tuple[int, int]:
+    if queued(term.capture()):
+        raise QualifyFailure("competitor acceptance was already visible before submission")
+    before = term.budget.runtime.wall_ms()
+    term.keys("Enter")
+    term.screen(queued, failure, 1)
+    return before, term.budget.runtime.wall_ms()
+
+
+def _queued_command(term: Terminal) -> tuple[int, int]:
     command = f"/model {HAIKU}"
     term.type(command, submit=False)
-    # Only the composer row counts: an earlier "/model haiku" echo in the
-    # history would match any pattern for the typed text.
+    # Only the composer row counts, not an earlier "/model haiku" echo.
     term.screen(lambda s: _composer_holds(s, command), "the composer never showed the typed competitor", 1)
-    term.keys("Enter")
-    term.screen(lambda s: bool(re.search(rf"^\s*(?:[❯›⏵]\s*)?/model {HAIKU}\b[^\n]*\bqueued\b|"
-                                         rf"\bqueued\b[^\n]*/model {HAIKU}\b", s, re.IGNORECASE | re.MULTILINE)),
-                "submitted competitor was not visibly queued", 1)
+    return _acceptance(term, _QUEUED_COMMAND.search, "submitted competitor was not visibly queued")
 
 
-def _config_model(term: Terminal) -> None:
+def _config_model(term: Terminal) -> tuple[int, int]:
+    def panel(screen):
+        return (re.search(r"^\s*❯?\s*Model\s{2,}", screen, re.MULTILINE)
+                and re.search(r"\b(?:Config|Settings)\b", screen))
+
+    if panel(term.capture()):
+        raise QualifyFailure("a /config Model row was already visible before the probe")
     term.type("/config")
-    match = lambda s: bool(re.search(r"^\s*❯?\s*Model\s{2,}", s, re.MULTILINE))
-    screen = term.screen(lambda s: match(s) and re.search(r"\b(?:Config|Settings)\b", s),
-                         "listed /config did not open with a visible Model row", 1)
+    screen = term.screen(panel, "listed /config did not open with a visible Model row", 1)
     for _ in range(16):
         if re.search(r"^\s*❯\s*Model\s{2,}", screen, re.MULTILINE):
             break
@@ -412,72 +451,101 @@ def _config_model(term: Terminal) -> None:
     term.keys("Enter")
     for _ in range(12):
         screen = term.capture()
-        if re.search(r"^\s*❯[^\n]*\bHaiku\b", screen, re.IGNORECASE | re.MULTILINE):
+        if re.search(r"^\s*❯(?!\s*Model\s{2,})[^\n]*\bHaiku\b", screen, re.IGNORECASE | re.MULTILINE):
             break
         term.keys("Down")
     else:
         raise QualifyFailure("listed /config Model row did not offer a selectable Haiku")
-    term.keys("Enter")
-    term.screen(lambda s: bool(re.search(r"\bHaiku\b[^\n]*\bqueued\b|"
-                                         r"^\s*(?:❯\s*)?Model\s{2,}[^\n]*\bHaiku\b", s,
-                                         re.IGNORECASE | re.MULTILINE)),
-                "listed /config Model row did not show the accepted selection", 1)
+    # A plain `Model  Haiku` row was already true before any input. Require
+    # fresh positive evidence of accepting this selection for later execution.
+    return _acceptance(term, _QUEUED_SELECTION.search,
+                       "listed /config Model row did not show a newly queued selection")
 
 
 def _overlap(term: Terminal, session: str, competitor, *, prepare=lambda: None) -> str:
-    # All turns stay on Haiku: one warms it, the desk step switches away to
-    # Sonnet and the competitor switches back. No prompt is sent after a competitor.
-    _typed_model(term, HAIKU)
-    _warm(term, WARM_HAIKU)
-    prepare()
-    mark = len(term.events())
-    ticket = term.step(session, CommandName.MODEL, SONNET, ModelSwitch.ALLOWED)
+    ticket = None
     try:
+        # Warm Haiku, switch away to Sonnet, then let the competitor switch
+        # back. No prompt is sent on the competing model.
+        _typed_model(term, HAIKU)
+        _warm(term, WARM_HAIKU)
+        prepare()
+        mark = len(term.events())
+        ticket = term.step(session, CommandName.MODEL, SONNET, ModelSwitch.ALLOWED)
         return _overlap_open(term, session, competitor, ticket, mark)
-    except QualifyFailure:
-        _settle(term, ticket)
+    except DeadlineReached:
+        raise
+    except QualifyFailure as original:
+        if not _settle(term, ticket) or ticket is None:
+            raise OverlapUnsettled(f"{original}; could not prove an idle editor after recovery") from original
         raise
 
 
-def _settle(term: Terminal, ticket: str) -> None:
-    """Leave an overlap that failed with its desk step closed and an idle editor,
-    so the next optional check starts from a known screen."""
-    try:
-        term.wait(lambda: term.find("step-done", ticket=ticket), "the desk step never closed", 8)
-        if "Switch model?" in term.capture():
-            _confirm(term)
-        if not _idle(term.capture()):
+def _settle(term: Terminal, ticket: str | None) -> bool:
+    """Poll the modal and settlement together; the modal can prevent completion."""
+    confirming = escaped = False
+
+    def settled():
+        nonlocal confirming, escaped
+        screen = term.capture()
+        if "Switch model?" in screen:
+            if not confirming:
+                _confirm(term, screen)
+                confirming = True
+            return False
+        confirming = False
+        if ticket and (not term.find("result", ticket=ticket) or
+                       (term.find("checked", ticket=ticket) and not term.find("step-done", ticket=ticket))):
+            return False
+        if _idle(screen) and not (_QUEUED_COMMAND.search(screen) or _QUEUED_SELECTION.search(screen)):
+            return True
+        if not escaped:
             term.keys("Escape")
-        term.clear_composer()
+            term.keys("C-u")
+            escaped = True
+        return False
+
+    try:
+        def stable():
+            if not settled():
+                return False
+            term.settle(APPLIED_HOLD_SECONDS)
+            return settled()
+        return bool(term.wait(stable, "recovery did not settle", 8))
     except DeadlineReached:
         raise
     except QualifyFailure:
-        pass
+        return False
 
 
 def _overlap_open(term: Terminal, session: str, competitor, ticket: str, mark: int) -> str:
     term.wait(lambda: term.find("checked", ticket=ticket), "the desk model step never opened")
     term.screen(lambda s: HOOKS_HELD in s, "the delayed desk model step was not held in its PreModelSwitch hooks", 2)
-    competitor(term)
-    if term.find("step-done", ticket=ticket):
-        raise QualifyFailure("terminal acceptance was not proved while the desk step was open")
+    submitted, seen = competitor(term)
+    # If confirmation prevents completion, don't confirm it as part of a
+    # passing test. Only recovery may intervene in the desk switch.
     done = _finished(term, ticket)
-    checked = term.find("checked", ticket=ticket)
+    opened, closed = done.get("opened_ms"), done.get("closed_ms")
+    if (type(opened) is not int or type(closed) is not int or
+            not opened < submitted <= seen < closed):
+        raise QualifyFailure("terminal acceptance was not proved while the desk step was open")
+
     def competitor_hook():
         events = term.events()[mark:]
         desk = [e for e in events if _pre_event(e, SONNET, session) and e.get("requested") == SONNET
-                and e.get("warm") is True and checked["ms"] <= e["observed_ms"] <= done["ms"]]
+                and e.get("warm") is True and opened <= e["observed_ms"] < closed]
         rivals = [e for e in events if _pre_event(e, HAIKU, session)]
-        if any(e["observed_ms"] <= done["ms"] for e in rivals):
+        if any(e["observed_ms"] <= closed for e in rivals):
             raise QualifyFailure("the competing PreModelSwitch overlapped the desk step")
         return desk and rivals
+
     term.wait(competitor_hook, "matching warm desk and later competitor hooks were not both observed", 5)
     _confirm(term)
     # /config can remain open after a queued Model selection finishes.
     if "Switch model?" not in term.capture() and not _idle(term.capture()):
         term.keys("Escape")
     _current_model(term, HAIKU)
-    return "accepted on screen before desk closure; competitor hook followed closure; Haiku selected"
+    return "accepted on screen inside the guard window; competitor hook followed closure; Haiku selected"
 
 
 def _switch_fast(term: Terminal, command: str) -> None:
@@ -512,6 +580,8 @@ def _optional_checks(term: Terminal, pid: int, checks: Checks) -> None:
     for label, names, drive in (("/config Model row", {"config"}, _config_model), ("fast mode", _FAST, _queued_command)):
         if isinstance(commands, list) and not names.intersection(commands):
             checks.skip(f"model overlap / {label}", "not listed by command.list()")
+        elif checks.overlap_unsettled:
+            checks.report(f"FAIL model overlap / {label}: unproved; previous probe did not return to a proved idle editor")
         elif not isinstance(commands, list):
             checks.optional_failures = True
             checks.report(f"FAIL model overlap / {label}: command inventory unproved")

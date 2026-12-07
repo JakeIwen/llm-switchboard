@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
+from threading import Event, Thread
 import unittest
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from llm_switchboard.desk.hub import Hub
 from llm_switchboard.desk.operator import HubAbsent, OperatorOp, OperatorServer, operator_request
 from llm_switchboard.desk.run_lock import probe
 from test_desk_install_drain import ENTRY
+from test_desk_qualify import FakeLinux, qualify
 
 REPO = Path(__file__).resolve().parents[1]
 INSTALL = REPO / "install.sh"
@@ -232,7 +234,7 @@ class DeskInstallTest(unittest.TestCase):
         unit_dir = self.home / ".config/systemd/user"
         (self.fake / "active" / QUALIFY_SERVICE).touch()
         self.clear_calls()
-        result = self.desk_units("--remove-qualification")
+        result = self.desk_units("--remove-qualification", "--", "true")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [f"--user disable --now {QUALIFY_TIMER}",
                                         f"--user stop {QUALIFY_SERVICE}",
@@ -245,13 +247,70 @@ class DeskInstallTest(unittest.TestCase):
             self.assertFalse((self.fake / "active" / unit).exists())
         self.assertTrue((self.fake / "active" / HUB).exists())
 
+    def test_downgrade_excludes_manual_qualification_before_scope_and_through_checkout(self):
+        self.assertEqual(self.desk_units().returncode, 0)
+        config = self.config
+        version = config.claude_versions_dir / "2.1.337"
+        version.parent.mkdir(parents=True)
+        version.write_text("fixture only")
+        version.chmod(0o700)
+        link = config.home / ".local/bin/claude"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(version)
+        entered, release = Event(), Event()
+        outcomes, reports = [], []
+
+        class BeforeScope(FakeLinux):
+            def command(self, *args):
+                entered.set()
+                if not release.wait(8):
+                    raise AssertionError("test did not release manual qualification")
+                return super().command(*args)
+
+        runtime = BeforeScope(behavior="no-manager")
+
+        def manual():
+            outcomes.append(qualify(config, runtime=runtime, env=self.env, report=reports.append))
+
+        thread = Thread(target=manual)
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(8))
+            self.assertFalse(runtime.scopes)
+            result = self.desk_units("--remove-qualification", "--", "touch", str(self.fake / "changed"))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("qualification is running", result.stderr)
+            self.assertFalse((self.fake / "changed").exists())
+        finally:
+            release.set()
+            thread.join(8)
+        self.assertEqual(outcomes, [1], reports)
+        self.add_fake_tool("fixture-checkout", '#!/bin/bash\ntouch "$FAKE_DIR/checkout-entered"\n'
+                           'while [ ! -e "$FAKE_DIR/checkout-release" ]; do sleep 0.02; done\n'
+                           'touch "$FAKE_DIR/changed"\n')
+        argv = [str(self.repo / "scripts/desk-units.sh"), str(self.repo), str(self.local_env),
+                "--remove-qualification", "--", "fixture-checkout"]
+        with subprocess.Popen(argv, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+            try:
+                wait_until((self.fake / "checkout-entered").exists)
+                rejected = FakeLinux()
+                self.assertEqual(qualify(config, runtime=rejected, env=self.env, report=reports.append), 3, reports)
+                self.assertFalse(rejected.calls or rejected.scopes)
+            finally:
+                (self.fake / "checkout-release").touch()
+            stdout, stderr = child.communicate(timeout=8)
+            self.assertEqual(child.returncode, 0, stdout + stderr)
+        self.assertTrue((self.fake / "changed").exists())
+        with probe(config.runtime_dir / "qualify.lock"):
+            pass
+
     def test_downgrade_leaves_units_if_qualifier_cannot_be_confirmed_stopped(self):
         self.assertEqual(self.desk_units().returncode, 0)
         (self.fake / "keep-active").mkdir()
         (self.fake / "keep-active" / QUALIFY_SERVICE).touch()
         (self.fake / "active" / QUALIFY_SERVICE).touch()
         self.clear_calls()
-        result = self.desk_units("--remove-qualification")
+        result = self.desk_units("--remove-qualification", "--", "true")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not confirmed inactive", result.stderr)
         self.assertNotIn("--user daemon-reload", self.calls())
@@ -262,7 +321,7 @@ class DeskInstallTest(unittest.TestCase):
     def test_downgrade_refuses_when_a_transient_qualification_scope_remains(self):
         self.assertEqual(self.desk_units().returncode, 0)
         (self.fake / "scopes").write_text("llm-switchboard-qualify-x0123456.scope loaded active running\n")
-        result = self.desk_units("--remove-qualification")
+        result = self.desk_units("--remove-qualification", "--", "true")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("scope teardown is not confirmed", result.stderr)
         self.assertTrue((self.home / ".config/systemd/user" / QUALIFY_SERVICE).exists())
