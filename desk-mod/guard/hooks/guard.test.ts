@@ -1,7 +1,7 @@
 import { expect, mock, test, type Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Fields } from './desk_link'
-import { busyAtExecution } from './guard'
+import { executionRefusal } from './guard'
 
 const ID = '11111111-2222-3333-4444-555555555555', NEXT = 'abcd1234-2222-3333-4444-555555555555', ticket = 'cd'.repeat(16)
 const runner = {kind:'plugin', name:'desk-commands-runner'} as const
@@ -45,12 +45,14 @@ for (const [label, opts] of Object.entries({unknown:{refuse:'no declared step'},
     if (label === 'openTurn') await $.turn.start(turn)
     await $.command.run(run); expect(f.hits).toEqual([])
     if (['delayed','negative','openTurn','wrongConversation'].includes(label)) {
-      expect(f.reports[0]).toEqual(expect.objectContaining({outcome:'declined', reason:label === 'wrongConversation' ? 'session changed' : 'Claude was working'}))
+      const reason = label === 'wrongConversation' ? 'session changed' : label === 'openTurn' ? 'Claude was working' : 'command execution outside timing window'
+      expect(f.reports[0]).toEqual(expect.objectContaining({outcome:'declined', reason}))
     } else expect(f.reports).toEqual([])
   })
 }
 test('exact two-second delay is inclusive; a completed intervening turn does not bar a timely run', async ($,on) => {
-  expect(busyAtExecution(false,1000,3000)).toBe(false); expect(busyAtExecution(false,1000,3001)).toBe(true)
+  expect(executionRefusal(false,1000,3000)).toBeUndefined()
+  expect(executionRefusal(false,1000,3001)).toBe('command execution outside timing window')
   const f = await setup($,on)
   await $.turn.start(turn); await $.turn.complete({...turn,answer:'',reason:'answer',isAborted:false,durationMs:0})
   await $.command.run(run); expect(f.hits).toEqual(['model']); expect(f.checks[0]).toEqual(expect.objectContaining({command:'model',args:'haiku'}))

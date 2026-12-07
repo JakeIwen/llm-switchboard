@@ -37,7 +37,10 @@ export async function setup($: Engine, on: On, opts: Options = {}) {
     let reply: Fields = {ok:true}
     if (n === 'mod_hello') { hellos.push(f); reply.key = 'runner-key' }
     else if (f.key !== 'runner-key') reply = {ok:false, reason:'no key'}
-    else if (n === 'command_take') Object.assign(reply, {name:opts.name ?? 'clear', arg:opts.arg ?? '', expected_session:ID})
+    else if (n === 'command_take') {
+      steps.length = 0
+      Object.assign(reply, {name:opts.name ?? 'clear', arg:opts.arg ?? '', expected_session:ID})
+    }
     else if (n === 'command_step') {
       const i = Number(f.index)
       reply.previous_status = i ? steps[i - 1]!.status : null

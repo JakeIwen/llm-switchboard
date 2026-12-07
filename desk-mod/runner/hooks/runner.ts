@@ -19,29 +19,51 @@ export function notice(e: PromptSubmitInput) {
   return attrs.get('source') === 'desk' && attrs.get('kind') === 'command' && id32(ticket) ? ticket : null
 }
 
+const takeRefused = 'command take refused'
+const providersChanged = 'built-in command unavailable'
+const declarationRefused = 'command declaration refused'
+const sessionUnavailable = 'command session unavailable'
+const preRunRefused = 'command pre-run check refused'
+
 type Job = { ticket: string, revision: number, busy: boolean, report?: Report }
 export class Runner {
   readonly turns = new MainTurns()
   private job?: Job
+  private following?: {job: Job, io: RunnerIO}
   readonly link = new DeskLink('runner', () => this.job?.ticket ?? '', io => this.retry(io))
 
   accept(io: RunnerIO, ticket: string, turnId?: string) {
     if (turnId !== undefined && typeof turnId !== 'string') throw new TypeError('invalid turn identity')
     const job = { ticket, revision: this.turns.revision, busy: turnId !== undefined || this.turns.busy }
     if (this.job) {
-      // A repeated notice cannot cancel our own take. Another ticket isn't
-      // ours to run; its independent take deadline also bounds this refusal.
-      if (this.job.ticket !== ticket) io.after(0, () => { void this.link.request(io, 'command_result', { ticket, ...decline('another command') }) })
+      if (this.job.ticket === ticket || this.following?.job.ticket === ticket) return
+      if (this.job.report && !this.following) {
+        // The channel can publish settlement before our result call's
+        // receipt reaches us. Preserve this notice's busy evidence, but do
+        // not take it until the old report is receipted (and never replay a run).
+        this.following = {job, io}
+        io.after(0, () => { void this.retry(io) })
+      } else {
+        io.after(0, () => { void this.link.request(io, 'command_result', { ticket, ...decline('another command') }) })
+      }
       return
     }
-    io.after(0, () => { void this.work(io, job) })
+    this.start(io, job)
+  }
+
+  private start(io: RunnerIO, job: Job) {
     this.job = job
+    io.after(0, () => { void this.work(io, job) })
   }
 
   private busy(job: Job) { return job.busy || this.turns.busy || this.turns.revision !== job.revision }
   private async retry(io: DeskIO) {
     const job = this.job
-    if (job?.report && await job.report.send(io, this.link) && this.job === job) this.job = undefined
+    if (!job?.report || !await job.report.send(io, this.link) || this.job !== job) return
+    this.job = undefined
+    const following = this.following
+    this.following = undefined
+    if (following) this.start(following.io, following.job)
   }
   private async work(io: RunnerIO, job: Job) {
     let result: Fields
@@ -54,7 +76,7 @@ export class Runner {
     const t = await this.link.request(io, 'command_take', { ticket: job.ticket })
     // A lost take response may be a successful take at the channel. Only
     // the channel can prove this runner never declared a step.
-    if (t.ok !== true) return decline(unavailable)
+    if (t.ok !== true) return decline(takeRefused)
     if (!sessionId(t.expected_session) || await io.session() !== t.expected_session) return decline(changed)
     if (this.busy(job)) return decline(working)
     const parsed = validateArgument(t.name, t.arg)
@@ -65,7 +87,7 @@ export class Runner {
     if (!steps.every(step => {
       const matches = providers.filter(p => p.name === step.command)
       return matches.length === 1 && matches[0]?.source === 'builtin'
-    })) return decline(unavailable)
+    })) return decline(providersChanged)
     return this.runSteps(io, job, t.expected_session, steps)
   }
   private async runSteps(io: RunnerIO, job: Job, expected: string, steps: Step[]) {
@@ -78,13 +100,13 @@ export class Runner {
       const declaration = { ticket, index, ...step }
       let d = await this.link.request(io, 'command_step', declaration)
       if (d === noAnswer && !this.busy(job)) d = await this.link.request(io, 'command_step', declaration)
-      if (d.ok !== true || (index ? d.previous_status !== 'finished' : ![null, ''].some(v => v === d.previous_status))) return cancel(unavailable)
+      if (d.ok !== true || (index ? d.previous_status !== 'finished' : ![null, ''].some(v => v === d.previous_status))) return cancel(declarationRefused)
       const requestedAt = performance.now()
       const s = await this.link.request(io, 'command_status', {ticket})
       const current = await io.session().catch(() => undefined)
-      if (current === undefined) return cancel(unavailable)
+      if (current === undefined) return cancel(sessionUnavailable)
       if (current !== expected) return cancel(changed)
-      if (stepStatus(s, steps, index, true, performance.now() - requestedAt) !== 'declared') return cancel(unavailable)
+      if (stepStatus(s, steps, index, true, performance.now() - requestedAt) !== 'declared') return cancel(preRunRefused)
       if (this.busy(job)) return cancel(working)
       let runError: string | undefined
       try { appendText(texts, index, (await io.run(step)).text) }

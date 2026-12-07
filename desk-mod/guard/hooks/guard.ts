@@ -14,9 +14,10 @@ export function guardIO($: EngineInterface) {
   }
 }
 type GuardIO = ReturnType<typeof guardIO>
-export function busyAtExecution(busy: boolean, declared: number, now: number) {
+export function executionRefusal(busy: boolean, declared: number, now: number) {
+  if (busy) return working
   const elapsed = now - declared
-  return busy || elapsed < 0 || elapsed > 2000
+  if (elapsed < 0 || elapsed > 2000) return 'command execution outside timing window'
 }
 export class Guard {
   readonly turns = new MainTurns()
@@ -55,7 +56,7 @@ export class Guard {
     let reason: string | undefined
     try {
       if (await io.session() !== expected_session) reason = changed
-      if (!reason && busyAtExecution(this.turns.busy, declared_at_ms, Date.now())) reason = working
+      if (!reason) reason = executionRefusal(this.turns.busy, declared_at_ms, Date.now())
     } catch { reason = unavailable }
     if (reason || next.signal.aborted) {
       await this.settle(io, h, { outcome: 'declined', reason: reason || unavailable })
