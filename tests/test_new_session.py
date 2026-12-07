@@ -121,7 +121,7 @@ class CreateTest(Fixture):
         # Bash's PWD may use the physical spelling on hosts where /tmp is a symlink.
         cwd, *argv = self.launched_arguments()
         self.assertEqual(Path(cwd).resolve(), self.trusted.resolve())
-        suffix = ["--remote-control", title, *config.launch_flags]
+        suffix = ["--remote-control", title, *config.launch_flags, *config.mod_flags]
         self.assertEqual(argv, ["--session-id", sid, "--name", title, *suffix])
 
         self.index.items[sid] = transcript(sid, title, str(self.trusted))

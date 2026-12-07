@@ -24,7 +24,7 @@ import os
 from pathlib import Path
 
 from .config import DeskConfig
-from .launch_options import option_names, session_choice
+from .launch_options import desk_mods, option_names, session_choice
 from .linux_process import ProcessRecord
 from .model import DeskError
 from .session_identity import installed_claude_path
@@ -137,6 +137,12 @@ def foreground_claude(pane: ProcessRecord, children: list[ProcessRecord],
 
 
 def check_launch_argv(argv: tuple[str, ...], session_id: str, config: DeskConfig) -> StartupRefusal | None:
+    result = launch_argv_mods(argv, session_id, config)
+    return result if isinstance(result, StartupRefusal) else None
+
+
+def launch_argv_mods(argv: tuple[str, ...], session_id: str,
+                     config: DeskConfig) -> bool | StartupRefusal:
     """Options end at `--` (what follows is a prompt). Before it, with every
     argument's option names normalized (`option_names`): each pinned flag
     set exactly once, in its bare form with its value as the next argument,
@@ -151,7 +157,8 @@ def check_launch_argv(argv: tuple[str, ...], session_id: str, config: DeskConfig
             return StartupRefusal.MISSING_FLAG
     if session_choice(argv) != session_id:
         return StartupRefusal.WRONG_SESSION
-    return None
+    mods = desk_mods(argv, flags, config.mod_flags)
+    return StartupRefusal.MISSING_FLAG if mods is None else mods
 
 
 def check_session_file(present: bool, entry: dict | None, session_id: str) -> StartupRefusal | None:

@@ -223,7 +223,11 @@ class ChannelServerTest(unittest.TestCase):
         self.assertNotIn("claude/channel/permission", json.dumps(result))
         channel.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         tools = channel.request(2, "tools/list")["result"]["tools"]
-        self.assertEqual([tool["name"] for tool in tools], ["reply"])
+        names = ["reply"]
+        if sys.platform.startswith("linux"):
+            names += ["mod_hello", "command_take", "command_step", "command_status", "command_check",
+                      "command_step_done", "command_result"]
+        self.assertEqual([tool["name"] for tool in tools], names)
         self.assertEqual(tools[0]["inputSchema"]["required"], ["request_id", "text", "spoken"])
 
     def test_initialize_without_version_falls_back(self):

@@ -8,9 +8,13 @@ import sys
 import tempfile
 import unittest
 
+from desk_fixtures import SESSION_A, SESSION_B
 from llm_switchboard.desk.config import DeskConfig
+from llm_switchboard.desk.startup_identity import StartupRefusal, check_launch_argv
+from llm_switchboard.paths import MANAGED_ENV_VAR
 from llm_switchboard.desk.peer import (
-    MAX_SESSION_FILE_BYTES, PeerIdentity, PeerRefused, read_session_file, recheck, socket_peer_pid, verify_peer,
+    MAX_SESSION_FILE_BYTES, ManagedIdentity, PeerIdentity, PeerRefused, corroborate_peer, read_session_file,
+    recheck, socket_peer_pid, verify_peer,
 )
 
 CHANNEL_PID, CLAUDE_PID, SESSION = 4001, 3001, "sess-aaa"
@@ -79,6 +83,36 @@ class VerifyPeerTest(unittest.TestCase):
         identity = self.system.verify()
         self.assertEqual(identity, PeerIdentity(CHANNEL_PID, CHANNEL_START, CLAUDE_PID, CLAUDE_START, SESSION))
         self.assertIsNone(self.system.recheck(identity))
+
+    def test_exact_desk_mod_pairs_are_kept_in_ordinary_and_successor_identity(self):
+        config = self.system.config
+        argv = ("claude", "--resume", SESSION_A, *config.launch_flags, *config.mod_flags)
+        self.system.add_process(CLAUDE_PID, 1, CLAUDE_START, argv, self.system.other_exe)
+        self.system.write_session(CLAUDE_PID, CLAUDE_START, SESSION_A)
+        self.system.enrolled.add(SESSION_A)
+        self.assertIsNone(check_launch_argv(argv, SESSION_A, config))
+        self.assertTrue(self.system.verify(SESSION_A).mods)
+        (config.proc_dir / str(CLAUDE_PID) / "environ").write_bytes(f"{MANAGED_ENV_VAR}={SESSION_A}\0".encode())
+        self.system.write_session(CLAUDE_PID, CLAUDE_START, SESSION_B)
+        identity = corroborate_peer(CHANNEL_PID, SESSION_B, config, launch_id=SESSION_A)
+        self.assertIsInstance(identity, ManagedIdentity)
+        self.assertTrue(identity.mods)
+
+    def test_mod_flags_cannot_be_partial_reordered_moved_or_duplicated(self):
+        config = self.system.config
+        base = ("claude", "--resume", SESSION, *config.launch_flags)
+        flag, runner, _, guard = config.mod_flags
+        for extra in ((flag, runner), (flag, guard, flag, runner), (flag, runner, "--other", flag, guard),
+                      (flag, runner, flag, guard, flag, runner), (f"{flag}={runner}", flag, guard),
+                      ("--other", *config.mod_flags)):
+            with self.subTest(extra=extra):
+                self.system.add_process(CLAUDE_PID, 1, CLAUDE_START, base + extra, self.system.other_exe)
+                self.assertIs(check_launch_argv(base + extra, SESSION, config), StartupRefusal.MISSING_FLAG)
+                self.assert_refused("pinned desk plugins")
+        for extra in (("--", *config.mod_flags), (flag, "/usr/local/an-unrelated-plugin")):
+            with self.subTest(extra=extra):
+                self.system.add_process(CLAUDE_PID, 1, CLAUDE_START, base + extra, self.system.other_exe)
+                self.assertFalse(self.system.verify().mods)
 
     def test_wrong_cmdline(self):
         argv = (*self.system.config.channel_argv[:3], "/somewhere/else/desk-channel")

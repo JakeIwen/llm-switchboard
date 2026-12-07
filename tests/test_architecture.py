@@ -32,7 +32,7 @@ DESK_SHARED = {
     "__init__", "bounded_read", "channel", "channel_parent", "child_process", "cli", "config", "enrollment",
     "launch_options", "linux_process", "link_proof", "link_protocol", "link_writer", "model",
     "peer_credentials", "private_socket",
-    "command_protocol", "command_rule", "protocol", "refusals", "run_lock", "session_identity", "shallow_json", "text_rule",
+    "channel_commands", "command_protocol", "command_rule", "protocol", "refusals", "run_lock", "session_identity", "shallow_json", "text_rule",
 }
 DESK_PREFIX = "llm_switchboard.desk."
 

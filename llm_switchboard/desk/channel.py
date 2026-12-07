@@ -18,9 +18,16 @@ import sys
 import threading
 import time
 
-from . import protocol
+from pathlib import Path
+
+from . import channel_commands, protocol
+from .command_protocol import COMMANDS_VERSION, CommandReason
 from .channel_parent import ChannelHello, ChannelParent
 from .config import DeskConfig
+from .launch_options import desk_mods
+from .linux_process import read_process
+from .model import valid_channel_identity
+from .session_identity import installed_claude_path
 from .protocol import MessageType
 from .shallow_json import loads_shallow
 
@@ -85,17 +92,27 @@ class StdoutWriter:
     def send_guarded(self, message: dict, guard) -> str | None:
         """Writes the line unless `guard()` (run under the write lock, right before the
         write) returns a refusal reason. None when written, else the reason."""
-        data = (json.dumps(message, separators=(",", ":")) + "\n").encode()
-        with self._lock:
+        def write_if_allowed(write):
             reason = guard() if guard is not None else None
             if reason is not None:
                 return reason
-            try:
-                self._stream.write(data)
-                self._stream.flush()
-            except (OSError, ValueError):
-                return UndeliverableReason.STDOUT_CLOSED
-        return None
+            return None if write() else UndeliverableReason.STDOUT_CLOSED
+
+        return self.transact(message, write_if_allowed)
+
+    def transact(self, message: dict, decide):
+        """Invoke a decision with a single write of the prepared line, under stdout's lock."""
+        data = (json.dumps(message, separators=(",", ":")) + "\n").encode()
+        with self._lock:
+            def write() -> bool:
+                try:
+                    count = self._stream.write(data)
+                    self._stream.flush()
+                    return count == len(data)
+                except (OSError, ValueError):
+                    return False
+
+            return decide(write)
 
 
 class HubLink:
@@ -103,7 +120,7 @@ class HubLink:
 
     def __init__(self, config: DeskConfig, session_id: str, writer: StdoutWriter,
                  heartbeat_seconds: float = protocol.HEARTBEAT_SECONDS,
-                 idle_timeout_seconds: float = protocol.IDLE_TIMEOUT_SECONDS):
+                 idle_timeout_seconds: float = protocol.IDLE_TIMEOUT_SECONDS, *, platform: str | None = None):
         self._socket_path = str(config.channel_socket)
         self._parent = ChannelParent(config, session_id)
         self._writer = writer
@@ -113,11 +130,30 @@ class HubLink:
         self._sock: socket.socket | None = None
         self._welcomed = False
         self._pending: dict[str, dict] = {}
+        self._commands = self._start_commands(config) if _is_linux(platform) else None
+        # Only the socket loop changes this, including across failed attempts.
+        self._last_command_welcome = False
+
+    def _start_commands(self, config: DeskConfig) -> channel_commands.ChannelCommands:
+        parent = read_process(config.proc_dir, self._parent.pid)
+        if parent is None or parent.start != self._parent.start:
+            return channel_commands.ChannelCommands(mods=False)
+        mods = desk_mods(parent.argv, config.launch_flags, config.mod_flags) is True
+        version = ""
+        if installed_claude_path(parent.exe, config.claude_versions_dir.resolve()):
+            name = Path(parent.exe).name
+            version = name if len(name) <= 64 else ""
+        return channel_commands.ChannelCommands(mods=mods, claude_version=version)
 
     # --- used by the MCP side ---
 
     def start(self) -> None:
         threading.Thread(target=self._run, name="hub-link", daemon=True).start()
+
+    def call_command(self, name: str, arguments: object) -> dict:
+        if self._commands is None:
+            return {"ok": False, "reason": CommandReason.COMMAND_UNAVAILABLE}
+        return self._commands.call(name, arguments)
 
     def send_reply(self, request_id: str, text: str, spoken: str) -> str | None:
         """None when the hub confirmed the delivery, else the reason it didn't."""
@@ -189,6 +225,7 @@ class HubLink:
         hello = self._parent.propose()
         if hello is None:
             return False
+        self._report_after_clear(hello)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         welcomed = False
         try:
@@ -204,11 +241,17 @@ class HubLink:
             if kind is not MessageType.WELCOME:
                 log("hub answered hello with something else")
                 return False
+            commands = self._commands is not None and message.get("commands") == COMMANDS_VERSION
+            self._last_command_welcome = commands
+            frames = _CommandFrames() if commands else None
+            if frames is not None:
+                # Publish neither replies nor pings before the first command state.
+                self._sync_commands(sock, frames)
             with self._lock:
                 self._sock, self._welcomed = sock, True
             welcomed = True
             log("connected to the desk hub")
-            self._serve(sock, reader, hello)
+            self._serve(sock, reader, hello, frames)
         finally:
             with self._lock:
                 self._sock, self._welcomed = None, False
@@ -220,13 +263,58 @@ class HubLink:
             sock.close()
         return welcomed
 
-    def _serve(self, sock: socket.socket, reader: "LineReader", hello: ChannelHello) -> None:
+    def _command_snapshot(self):
+        session = None
+        if self._commands.waiting_for_clear():
+            entry = self._parent.entry()
+            if entry and self._parent.matches_start(entry) and isinstance(entry.get("sessionId"), str):
+                session = entry["sessionId"]
+        return self._commands.snapshot(session)
+
+    def _sync_commands(self, sock: socket.socket, frames: "_CommandFrames") -> None:
+        state, pending = self._command_snapshot()
+        if state != frames.state:
+            self._send(sock, MessageType.COMMAND_STATE, **state)
+            frames.state = state
+        frames.results.intersection_update(result.payload["op_id"] for result in pending)
+        for result in pending:
+            op_id = result.payload["op_id"]
+            if op_id not in frames.results:
+                self._send(sock, MessageType.COMMAND_RESULT, **result.payload)
+                frames.results.add(op_id)
+
+    def _report_after_clear(self, hello: ChannelHello) -> None:
+        if (not self._last_command_welcome or hello.launch_id is None
+                or not valid_channel_identity(self._parent.pid, self._parent.start)):
+            return
+        _, pending = self._command_snapshot()
+        for result in pending:
+            if result.session == hello.session_id:
+                continue
+            # This socket never publishes a registration. Older hubs may close
+            # it without a response; the normal hello below must still be tried.
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(WELCOME_WAIT_SECONDS)
+                    sock.connect(self._socket_path)
+                    self._send(sock, MessageType.COMMAND_REPORT, parent_pid=self._parent.pid,
+                               parent_start=self._parent.start, result=result.payload)
+                    kind, message = protocol.decode(LineReader(sock).read_line(WELCOME_WAIT_SECONDS))
+                    if kind is MessageType.COMMAND_ACK and message["op_id"] == result.payload["op_id"]:
+                        self._commands.acknowledge(message["op_id"])
+            except (OSError, protocol.FrameError):
+                return
+
+    def _serve(self, sock: socket.socket, reader: "LineReader", hello: ChannelHello,
+               frames: "_CommandFrames | None") -> None:
         last_rx = last_tx = time.monotonic()
         while True:
             now = time.monotonic()
             if now - last_rx > self._idle_timeout:
                 log("hub link idle; reconnecting")
                 return
+            if frames is not None:
+                self._sync_commands(sock, frames)
             if now - last_tx >= self._heartbeat:
                 self._send(sock, MessageType.PING)
                 last_tx = now
@@ -236,15 +324,21 @@ class HubLink:
                 continue
             last_rx = time.monotonic()
             kind, message = protocol.decode(line)
-            if not self._handle(sock, kind, message, hello):
+            if not self._handle(sock, kind, message, hello, frames):
                 return
 
-    def _handle(self, sock: socket.socket, kind: MessageType, message: dict, hello: ChannelHello) -> bool:
+    def _handle(self, sock: socket.socket, kind: MessageType, message: dict, hello: ChannelHello,
+                frames: "_CommandFrames | None") -> bool:
         """False when the link must be dropped."""
         if kind is MessageType.PING:
             self._send(sock, MessageType.PONG)
         elif kind is MessageType.EVENT:
             return self._deliver_event(sock, message, hello)
+        elif kind is MessageType.COMMAND and frames is not None:
+            return self._deliver_command(sock, message, hello)
+        elif kind is MessageType.COMMAND_ACK and frames is not None and message["op_id"] in frames.results:
+            self._commands.acknowledge(message["op_id"])
+            frames.results.discard(message["op_id"])
         elif kind is MessageType.REPLY_RESULT:
             with self._lock:
                 waiter = self._pending.get(message.get("request_id"))
@@ -265,6 +359,33 @@ class HubLink:
             return UndeliverableReason.SESSION_CHANGED
         return None
 
+    def _deliver_command(self, sock: socket.socket, message: dict, hello: ChannelHello) -> bool:
+        ticket = channel_commands.new_ticket()
+
+        def reserve_then_write(write):
+            if message["expected_session"] != hello.session_id or self._session_still_ours(hello):
+                return False, CommandReason.SESSION_CHANGED
+            return self._commands.notice(message, ticket, write)
+
+        written, reason = self._writer.transact({
+            "jsonrpc": "2.0", "method": "notifications/claude/channel",
+            "params": {"content": channel_commands.NOTICE_CONTENT, "meta": {"kind": "command", "ticket": ticket}},
+        }, reserve_then_write)
+        op_id = message["op_id"]
+        if reason is not None:
+            self._send(sock, MessageType.COMMAND_UNDELIVERABLE, op_id=op_id, reason=reason)
+            return reason is not CommandReason.SESSION_CHANGED
+        if written:
+            self._send(sock, MessageType.COMMAND_DELIVERED, op_id=op_id)
+        # A write error does not prove non-delivery. Report the unsafe fence,
+        # not undeliverable; the hub keeps its durable unresolved record.
+        return True
+
+    def _event_guard(self, hello: ChannelHello) -> str | None:
+        if self._commands is not None and self._commands.event_refused():
+            return CommandReason.COMMAND_IN_PROGRESS
+        return self._session_still_ours(hello)
+
     def _deliver_event(self, sock: socket.socket, message: dict, hello: ChannelHello) -> bool:
         request_id, content = message.get("request_id"), message.get("content")
         if not isinstance(request_id, str) or not isinstance(content, str):
@@ -274,14 +395,26 @@ class HubLink:
             "jsonrpc": "2.0",
             "method": "notifications/claude/channel",
             "params": {"content": content, "meta": {"request_id": request_id}},
-        }, lambda: self._session_still_ours(hello))
+        }, lambda: self._event_guard(hello))
         if refusal is not None:
             log(f"event {request_id} not written: {refusal}")
             self._send(sock, MessageType.UNDELIVERABLE, request_id=request_id, reason=refusal)
-            # Our hello identity is stale; the next attempt needs a fresh hello.
-            return False
+            # A busy fence does not make this socket's destination stale.
+            return refusal is CommandReason.COMMAND_IN_PROGRESS
         self._send(sock, MessageType.DELIVERED, request_id=request_id)
         return True
+
+
+class _CommandFrames:
+    """What this particular registered socket has already seen."""
+
+    def __init__(self):
+        self.state: dict | None = None
+        self.results: set[str] = set()
+
+
+def _is_linux(platform: str | None) -> bool:
+    return (sys.platform if platform is None else platform).startswith("linux")
 
 
 class LineReader:
@@ -392,9 +525,10 @@ def _valid_initialize(message: dict) -> bool:
 
 
 class McpServer:
-    def __init__(self, link: HubLink, writer: StdoutWriter):
+    def __init__(self, link: HubLink, writer: StdoutWriter, *, platform: str | None = None):
         self._link = link
         self._writer = writer
+        self._has_commands = _is_linux(platform)
         self._slots = threading.BoundedSemaphore(MAX_CONCURRENT_CALLS)
         # Only the stdin reader advances this; hub reconnects don't restart MCP.
         self._handshake = _Handshake.WAIT_INITIALIZE
@@ -461,12 +595,17 @@ class McpServer:
         if method == "ping":
             result = {}
         elif method == "tools/list":
-            result = {"tools": [REPLY_TOOL_SCHEMA]}
+            result = {"tools": [REPLY_TOOL_SCHEMA, *(channel_commands.tool_schemas() if self._has_commands else [])]}
         elif method == "tools/call":
-            if params.get("name") != protocol.REPLY_TOOL:
+            name, arguments = params.get("name"), params.get("arguments")
+            if name == protocol.REPLY_TOOL:
+                result = call_reply(self._link, arguments)
+            elif self._has_commands and channel_commands.is_command_tool(name):
+                answer = self._link.call_command(name, arguments)
+                result = {"content": [{"type": "text", "text": json.dumps(answer, separators=(",", ":"))}]}
+            else:
                 self._error(request_id, -32602, "unknown tool")
                 return
-            result = call_reply(self._link, params.get("arguments"))
         else:
             self._error(request_id, -32601, "method not found")
             return
