@@ -29,6 +29,7 @@ from .enrollment import DeskSettings, ensure_private_dir
 from .model import HOST, DeskError
 from .operator import HubAbsent, HubResultUnknown, HubUnavailable, OperatorOp, operator_request
 from .protocol import SERVER_NAME
+from .qualify_cli import register as _register_qualification
 from .relay_cli import relay as _relay, relay_install as _relay_install
 from .refusals import Refusal
 from .remote_enrollment import ENROLL_NOW_NOTICE, check_mac_host, enroll_offline, unenroll_offline
@@ -91,6 +92,7 @@ def main(argv=None) -> int:
     relay_install = commands.add_parser("relay-install", help="Mac: write and load the desk relay's launchd job")
     relay_install.add_argument("--unload", action="store_true",
                                help="boot the job out, delete its plist and confirm no relay is left")
+    _register_qualification(commands, _COMMANDS)
     args = parser.parse_args(argv)
     config = DeskConfig.from_env()
     try:

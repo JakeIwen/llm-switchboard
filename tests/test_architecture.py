@@ -26,7 +26,8 @@ DESK_PI = {
     "managed_marker", "managed_pane", "managed_recovery",
     "link_fence", "link_hub", "link_pump", "link_session", "link_views", "locks", "operator", "page_build",
     "pairing_tokens", "peer", "remote_enrollment", "session_list", "startup_ack", "startup_identity", "startup_registry",
-    "qualification", "terminal_status", "token_revoke", "token_store",
+    "qualification", "qualify", "qualify_channel", "qualify_cli",
+    "terminal_status", "token_revoke", "token_store",
 }
 DESK_SHARED = {
     "__init__", "bounded_read", "channel", "channel_parent", "child_process", "cli", "config", "enrollment",

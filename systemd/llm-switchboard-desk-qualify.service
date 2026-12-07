@@ -1,0 +1,13 @@
+# Template: scripts/desk-units.sh substitutes @REPO@ for the checkout path.
+[Unit]
+Description=Qualify the installed Claude Code version for desk terminal commands
+
+[Service]
+Type=oneshot
+ExecStart=@REPO@/bin/llm-switchboard desk qualify-claude --if-unqualified
+# Leave the controller's own five-minute deadline and cleanup room to run.
+TimeoutStartSec=320
+TimeoutStopSec=15
+SuccessExitStatus=3
+Environment=LANG=C.UTF-8
+UMask=0077

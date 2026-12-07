@@ -1,0 +1,9 @@
+[Unit]
+Description=Check daily for an unqualified Claude Code version
+
+[Timer]
+OnCalendar=daily
+Unit=llm-switchboard-desk-qualify.service
+
+[Install]
+WantedBy=timers.target
