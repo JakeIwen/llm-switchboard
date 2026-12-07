@@ -41,8 +41,11 @@ from typing import Callable
 from ..session_id import is_session_id
 from ..tmux import Tmux
 from .activity import ActivityPoller, ActivitySources
+from .command_ops import COMMAND_WRITE_SECONDS
+from .command_protocol import COMMANDS_VERSION
 from .config import DeskConfig
 from .enrollment import DeskSettings, Enrollment, ensure_private_dir
+from .hub_command import HubCommand
 from .hub_enrollment import HubEnrollment
 from .hub_link_ops import HubLinkOps
 from .hub_managed import HubManaged
@@ -74,6 +77,8 @@ from .token_store import TokenStore
 log = logging.getLogger("llm_switchboard.desk")
 
 _ACCEPT_POLL_SECONDS = 0.5
+_CHANNEL_COMMAND_FRAMES = frozenset({MessageType.COMMAND_STATE, MessageType.COMMAND_DELIVERED,
+                                    MessageType.COMMAND_UNDELIVERABLE, MessageType.COMMAND_RESULT})
 _MAX_LOGGED_REASON = 80
 # A channel's own refusal reasons are short machine words; anything else is
 # logged as a marker in case it carries text.
@@ -109,6 +114,7 @@ class ChannelConnection:
         self.session_id = session_id
         self.last_sent = time.monotonic()
         self._write_lock = threading.Lock()
+        self.commands = False
 
     def send(self, kind: MessageType, **fields) -> bool:
         try:
@@ -119,6 +125,26 @@ class ChannelConnection:
             return True
         except (OSError, FrameError):
             return False
+
+    def send_command(self, **fields) -> bool:
+        end = time.monotonic() + COMMAND_WRITE_SECONDS
+        if not self.commands or not self._write_lock.acquire(timeout=COMMAND_WRITE_SECONDS):
+            return False
+        try:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                return False
+            # The duplicate has an independent Python timeout; the shared fd's
+            # non-blocking mode (set by the channel reader) is unchanged.
+            with self.sock.dup() as writer:
+                writer.settimeout(remaining)
+                writer.sendall(encode(MessageType.COMMAND, **fields))
+            self.last_sent = time.monotonic()
+            return True
+        except (OSError, FrameError):
+            return False
+        finally:
+            self._write_lock.release()
 
     def send_event(self, request_id: str, content: str) -> WriteOutcome:
         """A Pi channel's socket gives no byte counts back from `sendall`, so
@@ -134,7 +160,7 @@ class ChannelConnection:
             self.sock.close()
 
 
-class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
+class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged, HubCommand):
     def __init__(self, config: DeskConfig, *, peer=None, now: Callable[[], float] = time.time,
                  elapsed: Callable[[], float] = time.monotonic,
                  token_bytes: Callable[[int], bytes] = secrets.token_bytes, lock_store=None, token_store=None,
@@ -161,6 +187,7 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
         self.state = HubState(lock_store or LockStore(config.lock_file),
                               token_store=token_store or TokenStore(config.token_file), now=now, elapsed=elapsed,
                               token_bytes=token_bytes)
+        self._init_command_hub()
         self.activity = ActivityPoller(self.state, activity_sources or ActivitySources.production(), elapsed)
         self.labels = SessionLabels(config)
         self.startup = StartupAck(config, self.enrollment, tmux or Tmux(timeout=STARTUP_TMUX_TIMEOUT_SECONDS),
@@ -184,7 +211,7 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
             OperatorOp.PAIR: self._op_pair, OperatorOp.REVOKE: self._op_revoke,
             OperatorOp.STATUS: self._op_status, OperatorOp.CLEAR: self._op_clear,
             OperatorOp.SENDS: self._op_sends, OperatorOp.VOICE: self._op_voice, OperatorOp.ENROLL: self._op_enroll,
-            OperatorOp.UNENROLL: self._op_unenroll, OperatorOp.STARTUP_VIEW: self._op_startup_view,
+            OperatorOp.COMMANDS: self._op_commands, OperatorOp.UNENROLL: self._op_unenroll, OperatorOp.STARTUP_VIEW: self._op_startup_view,
             OperatorOp.STARTUP_ACK: self._op_startup_ack, OperatorOp.ENROLL_HOST: self._op_enroll_host,
             OperatorOp.UNENROLL_HOST: self._op_unenroll_host, OperatorOp.CLEAR_STOPPED: self._op_clear_stopped,
             OperatorOp.LINK_DROP: self._op_link_drop, OperatorOp.LINK_FENCE: self._op_link_fence,
@@ -226,6 +253,7 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
         if self._stopping.is_set():
             return
         self._stopping.set()
+        self._close_command_timers()
         self.state.close()
         self.http.close()
         self.operator.close()
@@ -263,11 +291,12 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
     # -- files and rechecks ----------------------------------------------------
 
     @contextlib.contextmanager
-    def _policy_files(self):
+    def _policy_files(self, *, deadline=None):
         """Hold both policy files' cross-process locks, the ones the CLI's
         offline edit takes, in the fixed order: enrolled.json, then
         desk-settings.json. Re-entrant in this process."""
-        with self.enrollment.locked(), self.settings.locked():
+        options = {} if deadline is None else {"deadline": deadline, "clock": self.state._elapsed}
+        with self.enrollment.locked(**options), self.settings.locked(**options):
             yield
 
     def refresh_files(self) -> None:
@@ -280,6 +309,7 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
             self.state.set_enrollment(enrollment, conflicts, owners_known=owners_known)
             self.state.set_sends_enabled(self.settings.sends_enabled())
             self.state.set_voice_enabled(self.settings.voice_confirm_enabled())
+            self.state.set_commands_enabled(not self._command_switch_uncertain and self.settings.commands_enabled())
 
     def refresh_labels(self) -> None:
         """Every target's label and folder, from bounded, cached transcript
@@ -312,8 +342,11 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
         identity rechecks, labels."""
         self.links.check_signers()
         self.refresh_files()
+        self._command_housekeeping()
         self.state.expire()
         for registration in self.state.registrations():
+            if self._command_state_overdue(registration.conn_id):
+                continue
             reason = self._recheck(registration.identity)
             if reason:
                 self._drop_connection(registration.conn_id, f"recheck: {reason}")
@@ -391,12 +424,16 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
         try:
             pid = self._peer.socket_peer_pid(sock)
             kind, message = decode(read_line(stream))
+            if kind is MessageType.COMMAND_REPORT:
+                self._command_report(pid, sock, message)
+                return None
             session_id = message.get("session_id")
             if kind not in (MessageType.HELLO, MessageType.MANAGED_HELLO) or not isinstance(session_id, str) or not is_session_id(session_id):
                 raise refused("bad hello")
             connection = ChannelConnection(conn_id, sock, session_id)
 
             def register(identity):
+                self._refresh_command_fence()
                 with self._connections_lock:
                     self._connections[conn_id] = connection
                 return self.state.register(conn_id, session_id, identity)
@@ -421,9 +458,12 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
                 self._connections.pop(conn_id, None)
             self.state.drop_registration(conn_id)
             return None
-        if not connection.send(MessageType.WELCOME, epoch=self.epoch, generation=generation):
+        connection.commands = True
+        if not connection.send(MessageType.WELCOME, epoch=self.epoch, generation=generation,
+                               commands=COMMANDS_VERSION):
             self._drop_connection(conn_id, "welcome write failed")
             return None
+        self._arm_command_state_timeout(conn_id)
         log.info("desk: channel registered: session %s generation %d", session_id[:8], generation)
         self.refresh_labels()
         return connection
@@ -453,6 +493,9 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
                 self._handle_undeliverable(connection, message)
             elif kind is MessageType.REPLY:
                 self._handle_reply(connection, message)
+            elif kind in _CHANNEL_COMMAND_FRAMES:
+                if not connection.commands or not self._process_command_frame(connection, kind, message):
+                    return "unexpected command frame"
             else:
                 return f"unexpected {kind.value}"
         return "hub stopping"
@@ -520,6 +563,7 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
         with self._connections_lock:
             connection = self._connections.pop(conn_id, None)
         lost = self.state.drop_registration(conn_id)
+        self._disarm_command_state_timeout(conn_id)
         if connection:
             log.info("desk: channel %d dropped: %s", conn_id, _loggable(reason))
             connection.close(reason)
@@ -702,6 +746,7 @@ class Hub(HubPairing, HubEnrollment, HubLinkOps, HubManaged):
             return {"ok": False, "error": exc.reason, **exc.fields}
 
     def _op_status(self, message: dict) -> dict:
+        self._refresh_fence_for_status()
         return {**self.state.status(), "enrolled": sorted(self.enrollment.sessions()),
                 "enrolled_hosts": {host: sorted(ids) for host, ids in sorted(self.host_enrollment.hosts().items())}}
 

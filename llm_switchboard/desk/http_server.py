@@ -23,9 +23,11 @@ import os
 from pathlib import Path
 import ssl
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
+from .command_ops import COMMAND_REQUEST_SECONDS, CommandRequestDeadline
 from .config import DeskConfig
 from .model import (
     HTTP_REQUEST_TIMEOUT_SECONDS, LONG_POLL_SECONDS, MAX_BODY_BYTES, MAX_HTTP_CONNECTIONS, DeskError,
@@ -102,6 +104,8 @@ POST_ROUTES = {
     "/desk/api/activate": ("activate", Credential.TOKEN),
     "/desk/api/ticket": ("ticket", Credential.BEARER),
     "/desk/api/send": ("send", Credential.BEARER),
+    "/desk/api/command": ("command", Credential.BEARER),
+    "/desk/api/command/op": ("command_op", Credential.BEARER),
     "/desk/api/clear": ("clear", Credential.BEARER),
     "/desk/api/enroll": ("enroll", Credential.BEARER),
     "/desk/api/unenroll": ("unenroll", Credential.BEARER),
@@ -250,6 +254,7 @@ class _DeskHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, route) -> None:
         self._body_read = False
+        self._command_end = None
         try:
             self._check_single("Host", self.desk.config.host_header, Refusal.WRONG_HOST)
             route(self.path.partition("?")[0])
@@ -257,8 +262,12 @@ class _DeskHandler(BaseHTTPRequestHandler):
             self._drain_unread_body()
             self._json(exc.status, {"error": exc.reason, **exc.fields},
                        [("WWW-Authenticate", "Bearer")] if exc.status == 401 else [])
-        except Exception:
-            log.exception("desk http: %s %s failed", self.command, self.path.partition("?")[0][:64])
+        except Exception as exc:
+            path = self.path.partition("?")[0]
+            if path in ("/desk/api/command", "/desk/api/command/op"):
+                log.error("desk http: terminal command request failed (%s)", type(exc).__name__)
+            else:
+                log.exception("desk http: %s %s failed", self.command, path[:64])
             self._json(500, {"error": Refusal.INTERNAL_ERROR})
 
     def _check_single(self, name: str, expected: str, refusal: Refusal) -> None:
@@ -271,7 +280,10 @@ class _DeskHandler(BaseHTTPRequestHandler):
         if len(values) != 1 or not values[0].startswith("Bearer "):
             raise DeskError(401, Refusal.UNAUTHORIZED)
         credential = values[0][len("Bearer "):]
-        getattr(self.desk.api, _CREDENTIAL_CHECKS[kind])(credential)
+        if self._command_end is not None:
+            self.desk.api.check_command_bearer(credential, self._command_end)
+        else:
+            getattr(self.desk.api, _CREDENTIAL_CHECKS[kind])(credential)
         return credential
 
     def _get(self, path: str) -> None:
@@ -302,9 +314,12 @@ class _DeskHandler(BaseHTTPRequestHandler):
         self._json(200, self.desk.api.state_view(bearer))
 
     def _post(self, path: str) -> None:
+        entered = time.monotonic()
         if path not in POST_ROUTES:
             raise DeskError(404, Refusal.NOT_FOUND)
         method, kind = POST_ROUTES[path]
+        if method == "command":
+            self._command_end = entered + COMMAND_REQUEST_SECONDS
         self._check_single("Origin", self.desk.config.origin, Refusal.WRONG_ORIGIN)
         if len(self.headers.get_all("Content-Type") or []) != 1 or \
                 self.headers.get_content_type() != "application/json":
@@ -318,8 +333,7 @@ class _DeskHandler(BaseHTTPRequestHandler):
         if length > MAX_BODY_BYTES:
             raise DeskError(413, Refusal.BODY_TOO_LARGE)
         credential = None if kind is Credential.NONE else self._credential(kind)
-        raw = self.rfile.read(length)
-        self._body_read = True
+        raw = self._read_post_body(length)
         if len(raw) != length:
             raise DeskError(400, Refusal.TRUNCATED_BODY)
         try:
@@ -329,7 +343,32 @@ class _DeskHandler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             raise DeskError(400, Refusal.BAD_JSON)
         handler = getattr(self.desk.api, method)
-        self._json(200, handler(body) if credential is None else handler(body, credential))
+        if method == "command":
+            self._json(200, handler(body, credential, entered=entered))
+        else:
+            self._json(200, handler(body) if credential is None else handler(body, credential))
+
+    def _read_post_body(self, length: int) -> bytes:
+        self._body_read = True
+        if self._command_end is None:
+            return self.rfile.read(length)
+        prior = self.connection.gettimeout()
+        body = bytearray()
+        try:
+            while len(body) < length:
+                remaining = self._command_end - time.monotonic()
+                if remaining <= 0:
+                    raise CommandRequestDeadline()
+                self.connection.settimeout(remaining)
+                data = self.rfile.read1(length - len(body))
+                if not data:
+                    break
+                body.extend(data)
+            return bytes(body)
+        except TimeoutError:
+            raise CommandRequestDeadline() from None
+        finally:
+            self.connection.settimeout(prior)
 
     def _drain_unread_body(self) -> None:
         """Read (and drop) a refused POST's body before answering: closing
@@ -339,8 +378,8 @@ class _DeskHandler(BaseHTTPRequestHandler):
             return
         lengths = self.headers.get_all("Content-Length") or []
         if len(lengths) == 1 and lengths[0].isdigit() and int(lengths[0]) <= _MAX_DRAIN_BYTES:
-            with contextlib.suppress(OSError):
-                self.rfile.read(int(lengths[0]))
+            with contextlib.suppress(OSError, CommandRequestDeadline):
+                self._read_post_body(int(lengths[0]))
         self._body_read = True
 
     def send_error(self, code, message=None, explain=None) -> None:

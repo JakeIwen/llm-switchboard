@@ -38,6 +38,8 @@ import dataclasses
 import threading
 from typing import Callable
 
+from .command_fence import FenceView
+from .command_ops import CommandOps
 from .model import (
     EPOCH_BYTES, HOST, LOCK_ID_BYTES, MAX_ENROLLED, MAX_LOCKS, MAX_REGISTRATIONS, MAX_REPLIES,
     MAX_REPLY_RING_BYTES, MAX_REQUEST_AGE_SECONDS, MAX_REQUESTS, MAX_TICKETS,
@@ -66,7 +68,7 @@ def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
+class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews, CommandOps):
     def __init__(self, lock_store, *, token_store, now: Callable[[], float], elapsed: Callable[[], float],
                  token_bytes: Callable[[int], bytes], epoch: str | None = None):
         # Re-entrant so `authorized()` can hold it around a method that takes it too.
@@ -76,6 +78,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
         self._elapsed = elapsed
         self._token_bytes = token_bytes
         self.epoch = epoch or token_bytes(EPOCH_BYTES).hex()
+        self._init_commands(FenceView(False, ()))
         self._lock_store = lock_store
         self._version = 1
         self._closed = False
@@ -135,11 +138,13 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
     def _blockers(self, keys, *, own=None) -> set[str]:
         """Busy destinations, never aliases. A pending send already reserves both
         keys; after handoff the persisted lock keeps them even if its socket goes."""
+        self._prune_commands(self._elapsed())
         return {lock.session_id for lock in self._locks.values() if not keys.isdisjoint(lock.busy_keys)} | {
             r.session_id for r in self._requests.values() if r.request_id != own and r.state in OUTSTANDING_STATES
             and not keys.isdisjoint(r.busy_keys)}
 
     def _check_idle(self, registration, *, own=None) -> None:
+        self._check_prompt_command_gate(registration)
         if self._blockers(registration.busy_keys, own=own):
             raise DeskError(409, Refusal.BUSY)
 
@@ -201,6 +206,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
                     r.host == host == HOST and r.session_id != session_id
                     and not registration.busy_keys.isdisjoint(r.busy_keys) for r in self._registrations.values()):
                 raise DeskError(409, Refusal.AMBIGUOUS)
+            self._register_command_state(registration)
             self._generation = registration.generation
             self._registrations[conn_id] = registration
             self._bump()
@@ -626,6 +632,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
             now = self._now()
             self._prune_tickets(now)
             self._prune_pairings(now)
+            self._prune_commands(self._elapsed())
             if self._prune_history(now):
                 self._bump()
             locked_requests = {lock.request_id for lock in self._locks.values()}
@@ -652,7 +659,8 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
             self._settle_activity()
             targets = [self._target(session_id) for session_id in sorted(self._target_ids())]
             requests = [self._request_view(r) for r in reversed(self._requests.values())]
-            return {"version": self._version, "epoch": self.epoch, "sends_enabled": self._sends_enabled,
+            return {"version": self._version, "epoch": self.epoch, "run_id": self.run_id,
+                    "sends_enabled": self._sends_enabled, "commands_enabled": self._commands_enabled,
                     "voice_confirm_enabled": self._voice_enabled, "pi_enrollment_cap": MAX_ENROLLED,
                     "lock_store_error": self._store_error(), "targets": targets, "requests": requests,
                     **self._link_fields(), **self._candidate_fields(folders=True)}
@@ -716,6 +724,7 @@ class HubState(PairingTokens, ConversationGrants, LinkViews, EnrollmentViews):
                     for r in sorted(self._registrations.values(), key=lambda r: r.generation)],
                 "locks": [self._lock_status(lock) for lock in sorted(self._locks.values(), key=lambda lock: lock.since)],
                 **self._token_status(),
+                **self._command_status(),
                 "pending_pairings": len(self._pairings),
                 **self._conversation_status(),
                 **self._link_fields(),

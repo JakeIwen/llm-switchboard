@@ -16,12 +16,9 @@ without a restart. Anything unreadable reads as "nothing enrolled" and
 Editing is stricter: an
 enroll or unenroll over an unreadable or malformed `enrolled.json` is
 refused (503) rather than overwriting the sessions it may still hold.
-`desk-settings.json` holds two switches, `sends_enabled` and
-`voice_confirm_enabled`, each written by `desk sends|voice` through one
-read-modify-write that keeps the other key (a broken file is replaced, and
-then the other switch reads as off). Anything else in the file is dropped,
-so it stays at most two boolean keys. An unreadable file means sends off and
-voice off at the handoff, whose refresh reads it just before the target lock.
+`desk-settings.json` has three switches: sends, voice confirmation and
+terminal commands. Their shared durable update keeps the other valid values.
+A missing or unreadable switch reads as off.
 
 Every edit, the CLI's offline one included, holds the file's cross-process
 lock (the `<name>.lock` flock `JsonFile.locked` takes) for its whole
@@ -34,6 +31,7 @@ policy lock, then the state's lock.
 """
 
 import contextlib
+import errno
 import fcntl
 import json
 import logging
@@ -41,11 +39,13 @@ import os
 from pathlib import Path
 import stat
 import threading
+import time
 import weakref
 
 from ..json_file import JsonFile
 from ..session_id import is_session_id
 from .bounded_read import read_bounded
+from .durable_write import write_durably
 from .model import MAX_DESK_FILE_BYTES, MAX_ENROLLED, DeskError
 from .shallow_json import loads_shallow
 
@@ -88,13 +88,20 @@ class FileLock:
         self._fd: int | None = None
 
     @contextlib.contextmanager
-    def held(self):
-        with self._mutex:
+    def held(self, *, deadline=None, clock=time.monotonic):
+        locked = (self._mutex.acquire() if deadline is None else
+                  self._mutex.acquire(timeout=max(0, deadline - clock())))
+        if not locked:
+            raise TimeoutError
+        try:
             if self._depth == 0:
                 ensure_private_dir(self.path.parent)
-                fd = os.open(self.path, os.O_WRONLY | os.O_CREAT, 0o600)
+                flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+                fd = os.open(self.path, flags, 0o600)
                 try:
-                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise OSError("policy lock is not a regular file")
+                    self._flock(fd, deadline, clock)
                 except BaseException:
                     os.close(fd)
                     raise
@@ -106,8 +113,27 @@ class FileLock:
                 self._depth -= 1
                 if self._depth == 0:
                     fd, self._fd = self._fd, None
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-                    os.close(fd)
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                    finally:
+                        os.close(fd)
+        finally:
+            self._mutex.release()
+
+    @staticmethod
+    def _flock(fd, deadline, clock):
+        if deadline is None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            return
+        while (remaining := deadline - clock()) > 0:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    raise
+                time.sleep(min(0.1, remaining))
+        raise TimeoutError
 
 
 class FailedReads:
@@ -231,9 +257,9 @@ class Enrollment:
     def __init__(self, path: Path):
         self._json = ValidatedJson(path, valid_enrollment)
 
-    def locked(self):
+    def locked(self, **options):
         """Hold `enrolled.json`'s cross-process lock (re-entrant here)."""
-        return self._json.lock.held()
+        return self._json.lock.held(**options)
 
     def sessions(self, *, strict: bool = False) -> dict[str, dict]:
         """The enrolled sessions, from the file opened and validated now (see
@@ -273,16 +299,17 @@ class Enrollment:
 
 SENDS_KEY = "sends_enabled"
 VOICE_KEY = "voice_confirm_enabled"
-SETTING_KEYS = (SENDS_KEY, VOICE_KEY)
+COMMANDS_KEY = "commands_enabled"
+SETTING_KEYS = (SENDS_KEY, VOICE_KEY, COMMANDS_KEY)
 
 
 class DeskSettings:
     def __init__(self, path: Path):
         self._json = ValidatedJson(path)
 
-    def locked(self):
+    def locked(self, **options):
         """Hold `desk-settings.json`'s cross-process lock (re-entrant here)."""
-        return self._json.lock.held()
+        return self._json.lock.held(**options)
 
     def sends_enabled(self) -> bool:
         """The master switch, from a read that succeeded now: a failed one
@@ -292,6 +319,11 @@ class DeskSettings:
     def voice_confirm_enabled(self) -> bool:
         """The voice gate, read the same way."""
         return self._switch(VOICE_KEY)
+
+    def commands_enabled(self) -> bool:
+        data, unreadable = self._json.read_fresh()
+        return (not unreadable and all(key in SETTING_KEYS and type(value) is bool for key, value in data.items())
+                and data.get(COMMANDS_KEY) is True)
 
     def _switch(self, key: str) -> bool:
         data, unreadable = self._json.read_fresh()
@@ -303,13 +335,17 @@ class DeskSettings:
     def set_voice_confirm_enabled(self, enabled: bool) -> None:
         self._set(VOICE_KEY, enabled)
 
+    def set_commands_enabled(self, enabled: bool) -> None:
+        self._set(COMMANDS_KEY, enabled)
+
     def _set(self, key: str, enabled: bool) -> None:
-        """One locked read-modify-write that keeps the other switch."""
-        with self._json.updating(replace_unreadable=True) as data:
-            kept = {k: data[k] for k in SETTING_KEYS if k != key and isinstance(data.get(k), bool)}
-            data.clear()
-            data.update(kept)
-            data[key] = bool(enabled)
+        """Preserve other valid values; even an unchanged command switch needs its own fsyncs."""
+        with self.locked():
+            data, _ = self._json.read_fresh()
+            kept = {k: data[k] for k in SETTING_KEYS if isinstance(data.get(k), bool)}
+            kept[key] = bool(enabled)
+            if key == COMMANDS_KEY or kept != data or any(type(value) is not bool for value in data.values()):
+                write_durably(self._json.file.path, json.dumps(kept, separators=(",", ":")).encode())
 
 
 def check_session_id(session_id) -> None:
