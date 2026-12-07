@@ -42,6 +42,7 @@
   var retirement = null; // page_retire.js: a 412's one-way retirement, created in wire()
   var startup = null; // startup.js's blocked-session view, created in wire()
   var linkView = null; // link_view.js: the Mac link's lines and host badges, created in wire()
+  var targetList = null; // target_list.js: the Desk view's target buttons, created in wire()
   var enrollView = null; // enroll_view.js: enrollment, candidates and Enroll now, created in wire()
   var conv = null, convView = null; // conversation.js's controller and conversation_view.js, created in wire()
   var drive = null, clearCalls = 0, clearUnknown = false;
@@ -322,33 +323,7 @@
     return activity.fresh() && !retirement.retired() && $("conn").getAttribute("data-state") === "online";
   }
 
-  function renderTargets() {
-    var list = $("targets");
-    var fresh = document.createElement("ul");
-    var targets = state ? state.targets : [];
-    $("targets-empty").hidden = targets.length > 0;
-    targets.forEach(function (t) {
-      var badge = Logic.badgeFor(t), chip = el("span", { "class": "activity" });
-      Activity.write(chip);
-      var btn = el("button", { type: "button", "class": "target", "data-testid": "target", "data-session": t.session_id,
-        "data-host": t.host }, [
-        el("span", { "class": "name", text: t.label || t.session_id }),
-        el("span", { "class": "folder", text: folderOf(t) }),
-        linkView.hostBadge(t.host),
-        el("span", { "class": "badge", "data-tone": badge.tone, text: badge.text }), chip
-      ]);
-      if (Logic.sameTarget(t, selected)) btn.setAttribute("aria-current", "true");
-      var kind = Logic.piTargetKind(t, state);
-      if (kind) btn.appendChild(el("span", { "class": "badge", text: kind }));
-      btn.addEventListener("click", function () { if (findTarget(t)) batch(function () { changeSelection(Logic.keyOf(t)); }); });
-      fresh.appendChild(el("li", {}, [btn]));
-    });
-    Stable.replaceIfChanged(list, fresh);
-    var show = activityFresh();
-    Array.prototype.forEach.call(list.querySelectorAll("[data-activity]"), function (chip, index) {
-      Activity.write(chip, targets[index], show);
-    });
-  }
+  function renderTargets() { targetList.render(state, selected, activityFresh()); }
 
   function changeSelection(key) {
     if (Logic.sameTarget(key, selected)) return;
@@ -755,6 +730,8 @@
     audio = window.DeskPageAudio.create({ win: window, $: $, conv: conv, el: el, note: setNote, changed: renderForController, listener: listener,
       stopped: function () { drive.playbackStopped(); }, manualStarted: function () { drive.allowReading(); }, allowed: function () { return pairing.active() && !retirement.retired() && drive.foreground(); }, epoch: function () { return pairing.session(); } });
     linkView = window.DeskLinkView.create(document);
+    targetList = window.DeskTargetList.create(document, { el: el, hostBadge: linkView.hostBadge,
+      select: function (t) { if (findTarget(t)) batch(function () { changeSelection(Logic.keyOf(t)); }); } });
     enrollView = window.DeskEnrollView.create({ doc: document, api: api, hostBadge: linkView.hostBadge,
       changed: function () { drive.render(); },
       paired: function () { return pairing.active() && !retirement.retired(); },
