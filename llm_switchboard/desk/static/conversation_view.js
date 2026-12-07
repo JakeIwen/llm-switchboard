@@ -36,10 +36,11 @@
     var open = false;     // whether the overlay is up
     var invoker = null;   // the control whose tap brought it up
 
-    $("conv-commands").textContent = "Pause for the start tone before each thought. Say each command on its own: " +
-      [COMMAND.SEND, COMMAND.READBACK, COMMAND.SCRATCH, COMMAND.STOP].map(function (cmd) {
+    $("conv-commands").textContent = "Pause for the start tone before each thought. Say " +
+      [COMMAND.SEND, COMMAND.READBACK, COMMAND.STOP].map(function (cmd) {
         return '"' + PHRASES[cmd] + '"';
-      }).join(", ") + ".";
+      }).join(", ") + ' on their own. Say "' + PHRASES[COMMAND.SCRATCH] +
+      '" alone or at the end of a thought to clear the whole draft.';
 
     $("conv-start").addEventListener("click", function () {
       // Saved before the tap's own render disables Start and makes the page

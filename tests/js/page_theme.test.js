@@ -1,11 +1,20 @@
 "use strict";
 const assert = require("node:assert/strict");
+const { readdirSync, readFileSync } = require("node:fs");
+const { join } = require("node:path");
 const test = require("node:test");
 const { page, paired } = require("./page_harness.js");
 
 const KEY = "desk-theme";
 const mode = (h) => h.document.documentElement.dataset.theme;
 const label = (h) => h.$("theme-label").textContent;
+
+test("desk styles do not use the unsupported light-dark() color function", () => {
+  const staticDir = join(__dirname, "..", "..", "llm_switchboard", "desk", "static");
+  for (const file of readdirSync(staticDir, { recursive: true }).filter((name) => name.endsWith(".css"))) {
+    assert.doesNotMatch(readFileSync(join(staticDir, file), "utf8"), /\blight-dark\(/i, `${file} must support Chrome 119`);
+  }
+});
 
 test("Settings cycles and remembers Auto, Light and Dark across loads", async () => {
   const h = await paired();

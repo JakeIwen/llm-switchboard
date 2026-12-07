@@ -1235,7 +1235,7 @@ first matching row:
 
 | Status | Condition | Tap |
 | --- | --- | --- |
-| "Playing. Tap to stop" | This tile's reply is playing | Stop page speech |
+| "Stop it" | This tile's reply is playing | Stop page speech |
 | "Reply waiting" | An unheard reply exists | Speak the oldest unheard reply, prefixed by its label; an empty summary says "<label>: no spoken summary." |
 | "Locked" | Lock or blocking-session evidence | None |
 | "Request outstanding" | A request on this target is outstanding | None |
@@ -1290,8 +1290,8 @@ Neither page playback nor automatic reading starts while Dictate is listening.
 
 ### Drive conversation and end
 
-The same modal overlay displays STARTING, LISTENING, SPEAKING (reading,
-speaking or stopping), SENDING, WAITING or ENDED, with the ordinary state sentence, draft,
+The same modal overlay displays STARTING, WAITING FOR MIC, LISTENING,
+SPEAKING (reading, speaking or stopping), SENDING, WAITING or ENDED, with the ordinary state sentence, draft,
 interim words, reply and end reason. **Stop it** interrupts the current reply
 and is emphasized in Drive's command row. **Send it**, **Read it back** and
 **Scratch that** are enabled only while listening. **Stop listening** ends
@@ -1482,8 +1482,9 @@ service retains.
   recognizer, not the desk page, plays the start tone. Its sound is not proof
   the first words will be recognized. If you can glance, wait for **Listening**
   too; the page waits for the recognizer's `audiostart` to show it. Leave a
-  pause between thoughts and say each command on its own. Recognition can
-  drop words that overlap startup, including on a restart between thoughts.
+  pause between thoughts. Say commands on their own, except "scratch that"
+  can also end a thought to clear the draft. Recognition can drop words
+  that overlap startup, including on a restart between thoughts.
 - **One page.** A browser runs one live desk page: a second tab waits
   behind the first and stays silent (The page's pairing). Moving to a new
   page in another browser or profile (Incognito included, which pairs for
@@ -1549,7 +1550,7 @@ reload.
 | `reading` | Speaking. The mic is closed. | A read-back or a cue inside a turn |
 | `sending` | Sending. The mic is closed. | A ticket for the frozen identity, then `POST /desk/api/send {ticket, text, confirm: "voice", grant}`. No retry: a refusal ends the conversation without a spoken closing cue, its reason on screen ("not sent: <reason>" when the refusal proves nothing was handed off), and a send with no usable answer is unknown |
 | `waiting` | Sent. Waiting for the reply. The mic is closed. | After the "Sent." cue; follows the exact request id the send returned |
-| `speaking` | Reading the reply. Say 'stop it' or tap Stop. / Reading the reply. Tap Stop to interrupt. | The reply's `spoken` text is read ("No spoken summary." when empty; full text is in the overlay); the first line appears while its stop-only listener is open. After its `end`, listener release and the guard, `listening` begins a new turn. After the reply ends but before the mic opens the line is "Reply finished. Waiting for the mic." |
+| `speaking` | Reading the reply. Say or tap 'Stop it'. / Reading the reply. Tap 'Stop it' to interrupt. | The reply's `spoken` text is read ("No spoken summary." when empty; full text is in the overlay); the first line appears while its stop-only listener is open. After its `end`, listener release and the guard, `listening` begins a new turn. After the reply ends but before the mic opens the line is "Reply finished. Waiting for the mic." |
 | `stopping` | Stopping. | The stopped reply waits for its own settlement event, then its longer guard and listener release, or ends on failure |
 | `ended` | Conversation ended: <reason>. | Mic and speech stopped, draft discarded, wake lock released. The overlay stays with **Close** until tapped, except for ordinary Drive ends (Drive view); only a new tap starts another conversation |
 
