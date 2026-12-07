@@ -6,6 +6,8 @@ if ! command -v uv >/dev/null 2>&1; then
   echo "uv is required; install it from https://docs.astral.sh/uv/getting-started/installation/ and rerun install.sh" >&2
   exit 1
 fi
+# Do not consult units or TLS before settling any earlier command handoff.
+(cd "$repo" && python3 -B -m llm_switchboard desk install-drain)
 (cd "$repo" && UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never uv sync --frozen)
 unit_dir="$HOME/.config/systemd/user"
 mkdir -p "$unit_dir" "$HOME/.local/bin"
@@ -16,7 +18,7 @@ systemctl --user enable --now llm-switchboard.service
 systemctl --user restart llm-switchboard.service
 # Voice desk: the pinned MCP config, then its units reconciled with the TLS leaf and DESK_ADB_SERIAL.
 "$repo/bin/llm-switchboard" desk install-config
-"$repo/scripts/desk-units.sh" "$repo" "$repo/local.env"
+"$repo/scripts/desk-units.sh" "$repo" "$repo/local.env" --install-commands
 if [ "$(loginctl show-user "$USER" -p Linger --value)" != "yes" ]; then
   echo "Linger is off, so the service won't start until you log in. Fix: loginctl enable-linger $USER" >&2
 fi

@@ -26,6 +26,7 @@ import time
 
 from .config import DeskConfig
 from .enrollment import DeskSettings, ensure_private_dir
+from .install_cli import register as _register_install
 from .model import HOST, DeskError
 from .operator import HubAbsent, HubResultUnknown, HubUnavailable, OperatorOp, operator_request
 from .protocol import SERVER_NAME
@@ -95,6 +96,7 @@ def main(argv=None) -> int:
     relay_install.add_argument("--unload", action="store_true",
                                help="boot the job out, delete its plist and confirm no relay is left")
     _register_qualification(commands, _COMMANDS)
+    _register_install(commands, _COMMANDS)
     args = parser.parse_args(argv)
     config = DeskConfig.from_env()
     try:

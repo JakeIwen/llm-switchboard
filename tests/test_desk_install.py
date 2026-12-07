@@ -4,11 +4,22 @@ Everything runs against a fixture: a temp HOME, fixture XDG roots, and a copy of
 the repo's files (regular files only, so no symlink can lead a write out of it)."""
 
 import os
+import json
 import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 from pathlib import Path
+
+from desk_fixtures import install_cert, make_home, wait_until
+from desk_phase1 import phase1_root
+from llm_switchboard.desk.command_fence import CommandFence, FILE_NAME
+from llm_switchboard.desk.config import DeskConfig, PORT_ENV
+from llm_switchboard.desk.enrollment import DeskSettings
+from llm_switchboard.desk.hub import Hub
+from llm_switchboard.desk.operator import HubAbsent, OperatorOp, OperatorServer, operator_request
+from llm_switchboard.desk.run_lock import probe
+from test_desk_install_drain import ENTRY
 
 REPO = Path(__file__).resolve().parents[1]
 INSTALL = REPO / "install.sh"
@@ -35,20 +46,19 @@ esac
 
 class DeskInstallTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = make_home(self)
         self.home = self.root / "home"
         self.fake = self.root / "fake"
         bin_dir = self.root / "bin"
         for d in (self.home, bin_dir, self.fake / "active", self.fake / "enabled"):
             d.mkdir(parents=True)
         scripts = {"systemctl": FAKE_SYSTEMCTL, "loginctl": "#!/bin/bash\necho yes\n",
-                   "uv": "#!/bin/bash\nexit 0\n", "tailscale": "#!/bin/bash\necho 100.0.0.1\n"}
+                   "uv": '#!/bin/bash\ntouch "$FAKE_DIR/synced"\n', "tailscale": "#!/bin/bash\necho 100.0.0.1\n"}
         for name, body in scripts.items():
             (bin_dir / name).write_text(body)
             (bin_dir / name).chmod(0o755)
         self.bin_dir = bin_dir
+        (bin_dir / "python3").symlink_to(sys.executable)
         xdg = {f"XDG_{name}_HOME": str(self.root / f"xdg-{name.lower()}")
                for name in ("CONFIG", "STATE", "DATA", "CACHE")}
         xdg["XDG_RUNTIME_DIR"] = str(self.root / "xdg-runtime")
@@ -81,6 +91,25 @@ class DeskInstallTest(unittest.TestCase):
     def add_fake_tool(self, name, body):
         (self.bin_dir / name).write_text(body)
         (self.bin_dir / name).chmod(0o755)
+
+    def install(self):
+        env = {**self.env, "PYTHONPATH": ""}
+        return subprocess.run([str(self.repo / "install.sh")], env=env, capture_output=True,
+                              text=True, timeout=30, check=False, cwd=self.repo)
+
+    @property
+    def config(self):
+        return DeskConfig.from_env(self.env, repo=self.repo)
+
+    def stub_post_install(self):
+        cli = self.repo / "bin" / "llm-switchboard"
+        actual = cli.with_suffix(".real")
+        cli.rename(actual)
+        cli.write_text('#!/bin/bash\nif [ "$*" = "desk install-commands" ]; then\n'
+                       '  [ -f "$FAKE_DIR/active/llm-switchboard-desk.service" ] || exit 1\n'
+                       '  touch "$FAKE_DIR/post-install"\nelse\n'
+                       '  exec "$(dirname "$0")/llm-switchboard.real" "$@"\nfi\n')
+        cli.chmod(0o755)
 
     def desk_units(self):
         return subprocess.run([str(self.repo / "scripts" / "desk-units.sh"), str(self.repo), str(self.local_env)],
@@ -161,8 +190,9 @@ class DeskInstallTest(unittest.TestCase):
         self.set_serial("TAB1")
         copy = self.repo
         (copy / "local.env").write_text("DESK_ADB_SERIAL=TAB1\n")
-        result = subprocess.run([str(copy / "install.sh")], env=self.env, capture_output=True,
-                                text=True, timeout=120, check=False, cwd=copy)
+        self.stub_post_install()
+        result = self.install()
+        self.assertTrue((self.fake / "post-install").exists())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.calls()
         self.assertIn("--user enable --now llm-switchboard.service", calls)
@@ -171,6 +201,93 @@ class DeskInstallTest(unittest.TestCase):
         self.assertIn(f"--user enable --now {ADB}", calls)
         self.assertIn("Tablet link: enabled and started", result.stdout)
         self.assertTrue((self.home / ".config/systemd/user/llm-switchboard.service").is_file())
+
+    def test_fresh_without_tls_installs_picker_and_does_not_check_commands(self):
+        self.config.tls_key.unlink()
+        self.stub_post_install()
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("fresh install", result.stdout)
+        self.assertIn("--user restart llm-switchboard.service", self.calls())
+        self.assertFalse((self.fake / "active" / HUB).exists())
+        self.assertFalse((self.fake / "post-install").exists())
+        self.assertIs(json.loads(self.config.settings_file.read_text())["commands_enabled"], False)
+
+    def test_unproved_drain_stops_before_sync_unit_render_or_mcp_config(self):
+        with probe(self.config.hub_run_lock):
+            result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("held but no desk hub answered", result.stderr)
+        self.assertFalse((self.fake / "synced").exists())
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.config.mcp_config.exists())
+        self.assertFalse((self.home / ".config/systemd/user").exists())
+
+    def test_foreground_hub_drains_before_tls_and_two_picker_only_reinstalls(self):
+        config = self.config
+        settings = DeskSettings(config.settings_file)
+        settings.set_commands_enabled(True)
+        fence = CommandFence(config.config_dir / FILE_NAME)
+        fence.reserve(ENTRY)
+        config.tls_key.unlink()
+        hub = Hub(config)
+        hub.refresh_files()
+        self.addCleanup(hub.close)
+
+        def handle(message):
+            self.assertFalse((self.fake / "synced").exists())
+            result = hub.handle_operator(message)
+            if message == {"op": "commands", "enabled": False} and result["ok"]:
+                self.assertFalse(settings.commands_enabled())
+                fence.settle(ENTRY)
+            return result
+
+        server = OperatorServer(config.operator_socket, handle)
+        self.addCleanup(server.close)
+        with probe(config.hub_run_lock):
+            server.start()
+            result = self.install()
+            self.assertIn("command-capable install", result.stdout, result.stderr)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            server.close()
+        self.assertFalse((self.fake / "active" / HUB).exists())
+        for _ in range(2):
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("offline empty fence", result.stdout)
+            self.assertFalse(settings.commands_enabled())
+
+    def test_pre_command_base_cli_and_foreground_hub_upgrade(self):
+        base = phase1_root(self, "e4d4f7a")
+        config = self.config
+        install_cert(config)
+        env = {**self.env, PORT_ENV: "0", "PYTHONPATH": "", "LLM_SWITCHBOARD_TMUX_SOCKET": "desk-test-absent"}
+        command = [sys.executable, "-B", "-m", "llm_switchboard", "desk"]
+        child = subprocess.Popen([*command, "serve"], env=env, cwd=base, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+        try:
+            def started():
+                try:
+                    return operator_request(config.operator_socket, OperatorOp.STATUS)["ok"]
+                except HubAbsent:
+                    return False
+
+            wait_until(started)
+            old = subprocess.run([*command, "status"], env=env, cwd=base, text=True, capture_output=True, timeout=5)
+            self.assertEqual(old.returncode, 0, old.stderr)
+            self.assertNotIn("commands_enabled", json.loads(old.stdout))
+            self.stub_post_install()
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("pre-command install", result.stdout)
+            self.assertFalse(self.config.settings_file.exists())
+        finally:
+            child.terminate()
+            try:
+                child.wait(8)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(3)
 
     def test_install_sh_writes_nothing_outside_the_fixture(self):
         sentinel = self.root / "sentinel-config"
