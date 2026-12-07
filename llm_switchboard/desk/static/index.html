@@ -23,6 +23,12 @@
   <button id="drive-toggle" type="button" class="btn quiet" aria-describedby="drive-why" hidden>Drive</button>
   <button id="settings-toggle" type="button" class="btn quiet" aria-expanded="false" aria-controls="settings">Settings</button>
 </header>
+<!-- Outside #page-playback, which the overlay moves and whose contents its render replaces. -->
+<div id="listen-pause" class="listen-pause" hidden>
+  <p id="listen-pause-line" class="listen-pause-line" role="status" hidden></p>
+  <div id="listen-pause-control"></div>
+  <p id="listen-pause-note" class="note" role="status" hidden></p>
+</div>
 <div id="page-playback"></div>
 <p id="stop-listener-warning" class="note" role="status" hidden></p>
 <p id="drive-why" class="note" role="status" hidden></p>
@@ -193,6 +199,7 @@
   <p id="drive-phase" class="drive-phase" aria-hidden="true" hidden></p>
   <p id="conv-state" class="conv-state" data-testid="conv-state" role="status" aria-live="polite"></p>
   <p id="conv-stop-listener-warning" class="note" role="status" hidden></p>
+  <p id="conv-pause-note" class="note" role="status" hidden></p>
   <p id="conv-commands" class="note conv-commands"></p>
   <div id="conv-draft-area" class="conv-draft-area">
     <h3>Draft</h3>
@@ -206,6 +213,7 @@
   <div class="conv-actions">
     <div id="drive-commands"></div>
     <div id="conv-stop-control" hidden></div>
+    <div id="conv-pause-control" hidden></div>
     <button id="conv-end" type="button" class="btn conv-end" data-testid="conv-end">End conversation</button>
   </div>
 </section>
@@ -240,6 +248,7 @@
 <script src="/desk/link_view.js"></script>
 <script src="/desk/enroll_view.js"></script>
 <script src="/desk/target_list.js"></script>
+<script src="/desk/listen_pause.js"></script>
 <script src="/desk/hub_api.js"></script>
 <script src="/desk/page_session.js"></script>
 <script src="/desk/page_retire.js"></script>

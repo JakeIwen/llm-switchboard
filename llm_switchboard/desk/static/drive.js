@@ -139,11 +139,12 @@
         tone.unlock();
         opts.start(D.keyOf(tile.target));
       } });
-    function tap(bound) {
+    // rev: the listening pause's revision the tile was rendered with.
+    function tap(bound, rev) {
       var p = opts.page();
       if (!showing || !eligible(p) || overlayOpen()) return;
       var target = D.findTarget(p.state, bound.target), live = target && tileFor(target, p);
-      if (live && live.action && live.binding === bound.binding) actions[live.action](live);
+      if (live && live.action && live.binding === bound.binding && rev === p.pauseRev) actions[live.action](live);
       render();
     }
 
@@ -206,7 +207,7 @@
       schedule();
       $("drive-reading-paused").hidden = !paused;
       var targets = p.state ? p.state.targets : [];
-      view.grid(targets.map(function (t) { return tileFor(t, p); }), p.fresh);
+      view.grid(targets.map(function (t) { return tileFor(t, p); }), p.fresh, p.pauseRev);
       view.notices(Array.from(notices.values()));
       view.line("drive-blocker", L.pageBlocker(p.state, p.start) || "");
       view.line("drive-startup", p.waiting ? "A session is waiting at its startup warning. Open Desk." : "");
@@ -265,7 +266,7 @@
     function resumed() { exited = false; schedule(); }
     doc.addEventListener("resume", resumed);
     win.addEventListener("pageshow", resumed);
-    return { enqueue: enqueue, resetReading: resetReading, allowReading: allowReading, playbackStopped: playbackStopped,
+    return { enqueue: enqueue, resetReading: resetReading, allowReading: allowReading, playbackStopped: playbackStopped, schedule: schedule,
       foreground: function () { return visible() && !exited; }, showing: function () { return showing; }, render: render, purge: purge, retire: retire,
       fence: fence, remember: remember, reconcile: reconcile, closed: closed, focus: view.focus, overlay: view.overlay };
   }

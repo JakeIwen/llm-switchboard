@@ -222,7 +222,15 @@ textarea { resize: vertical; min-height: 7rem; }
 .conv-overlay .interim { font-size: 1.2rem; }
 .conv-reply-area { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .conv-reply { flex: 1; min-height: 4rem; overflow-y: auto; font-size: 1.2rem; }
-.btn.conv-end { width: 100%; min-height: 7rem; font-size: 1.8rem; background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
+.btn.conv-end { flex: 1; min-height: 7rem; font-size: 1.8rem; background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
+.listen-pause { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 1rem; }
+.listen-pause-line { flex: 1 1 100%; margin: 0; color: var(--warn); }
+.conv-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.conv-actions > #conv-stop-control { flex: 1 1 100%; }
+.btn.conv-pause { min-height: 7rem; font-size: 1.4rem; }
+#conv-pause-control { flex: 1; display: flex; }
+#conv-pause-control .btn { flex: 1; }
+#conv-pause-control:empty { display: none; }
 #session-list-area h3 { font-size: 1rem; margin: 0; }
 #session-list-area .row { justify-content: space-between; align-items: center; }
 #session-list .name { font-weight: 600; overflow-wrap: anywhere; }
@@ -277,6 +285,10 @@ body[data-view="drive"] #drive-commands .btn {
 body[data-view="drive"] .conv-actions > .btn {
   flex: 1; min-width: max-content; min-height: var(--drive-command-size); white-space: nowrap;
 }
+body[data-view="drive"] .listen-pause { margin-inline: var(--drive-gap); }
+body[data-view="drive"] .listen-pause-line { color: var(--drive-note); }
+body[data-view="drive"] .listen-pause .btn { min-height: var(--drive-touch-size); }
+body[data-view="drive"] .btn.conv-pause { min-height: var(--drive-command-size); }
 @media (max-width: 50rem) {
   body[data-view="drive"] .conv-actions { flex-wrap: wrap; }
   body[data-view="drive"] #drive-commands { flex: 1 1 100%; }

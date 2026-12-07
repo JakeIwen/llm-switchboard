@@ -8,30 +8,53 @@
 
   // A click can land on a new control after a pointer goes down. Keep only
   // the pressed control's identity, not the node or its (possibly private) text.
-  function pointerActions(doc) {
+  // Enter and Space press a focused control the same way. A control bound
+  // with live() also names what it shows: its `data-bound`, written at each
+  // render, is what a press saw, and the click acts only while live() still
+  // says the same, so a control that changed under the press (Dictate's Stop
+  // turned back into Dictate, a pause that came and went) does nothing, and
+  // `refused` renders the page again. A click with no press before it
+  // (keyboard or assistive activation) is checked against what the control
+  // shows now; one that follows a press on another control never acts.
+  var KEY_PRESS = "key";
+  function pointerActions(doc, refused) {
     var bindings = new WeakMap(), press = null;
+    function pressOn(target, pointer) {
+      for (var node = target; node; node = node.parentElement) {
+        if (!bindings.has(node)) continue;
+        return node.disabled ? null : { binding: bindings.get(node), pointer: pointer, shown: node.getAttribute("data-bound") };
+      }
+      return null;
+    }
     doc.addEventListener("pointerdown", function (event) {
       press = null;
       if (event.button !== 0 || event.isPrimary === false) return;
-      for (var node = event.target; node; node = node.parentElement) {
-        if (!bindings.has(node)) continue;
-        if (!node.disabled) press = { binding: bindings.get(node), pointer: event.pointerId };
-        return;
-      }
+      press = pressOn(event.target, event.pointerId);
+    }, true);
+    doc.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" || event.key === " ") press = pressOn(event.target, KEY_PRESS);
     }, true);
     doc.addEventListener("pointercancel", function (event) {
       if (press && press.pointer === event.pointerId) press = null;
     }, true);
-    return function (button, action) {
+    return function (button, action, live) {
       var binding = {};
       bindings.set(button, binding);
       button.addEventListener("click", function (event) {
-        // Keyboard and assistive activations have no pointer gesture.
-        if (event.detail === 0 && !event.pointerType) { if (!button.disabled) action(); return; }
-        var began = press;
+        var began = press, shown;
         press = null;
-        if (!button.disabled && began && began.binding === binding &&
-            (!event.pointerType || began.pointer === event.pointerId)) action();
+        if (button.disabled) return;
+        if (!began) {
+          // Keyboard and assistive activations have no gesture of their own.
+          if (event.detail !== 0 || event.pointerType) return;
+          shown = button.getAttribute("data-bound");
+        } else {
+          if (began.binding !== binding) return;
+          if (began.pointer !== KEY_PRESS && event.pointerType && began.pointer !== event.pointerId) return;
+          shown = began.shown;
+        }
+        if (live && live() !== shown) { if (refused) refused(); return; }
+        action();
       });
     };
   }
@@ -47,13 +70,15 @@
       else $("drive-title").focus();
     }
 
-    function renderGrid(tiles, fresh) {
+    // rev: the listening pause's revision, part of every tile's identity, so a
+    // press from before a pause changed starts nothing.
+    function renderGrid(tiles, fresh, rev) {
       var grid = $("drive-grid"), next = doc.createElement("div");
       tiles.forEach(function (tile) {
         var t = tile.target, chip = el("span", { "class": "activity" });
         Activity.write(chip);
         var btn = el("button", { type: "button", "class": "drive-tile", "data-binding": tile.binding,
-          "data-host": t.host, "data-session": t.session_id }, [
+          "data-host": t.host, "data-session": t.session_id, "data-pause-rev": rev }, [
           el("span", { "class": "drive-label", text: tile.label }),
           el("span", { "class": "drive-badges" }, [opts.hostBadge(t.host), chip]),
           el("span", { "class": "drive-status", "data-status": tile.action || "", text: tile.status })
@@ -61,7 +86,7 @@
         if (tile.detail) btn.appendChild(el("span", { text: tile.detail }));
         if (tile.evidence) btn.appendChild(el("span", { "class": "drive-evidence", text: tile.evidence }));
         btn.disabled = !tile.action;
-        bindAction(btn, function () { opts.tap(tile); });
+        bindAction(btn, function () { opts.tap(tile, rev); });
         next.appendChild(btn);
       });
       Stable.replaceIfChanged(grid, next);
@@ -78,8 +103,9 @@
       Stable.replaceIfChanged($("drive-notices"), next);
     }
 
-    function overlay(v, command, showing, stop) {
-      var label = v.waitingForMic ? "WAITING FOR MIC" : L.PHASE_WORD[v.phase];
+    // pause: the overlay's Pause or Resume control (listen_pause.js), or null.
+    function overlay(v, command, showing, stop, pause) {
+      var label = L.phaseWord(v);
       line("drive-phase", showing ? label || "" : "");
       var next = doc.createElement("div");
       if (showing && v.active) COMMANDS.forEach(function (cmd) {
@@ -91,6 +117,7 @@
         bindAction(btn, function () { command(cmd, draft, v.serial); });
         next.appendChild(btn);
       });
+      if (pause) next.appendChild(pause);
       if (stop) next.appendChild(stop);
       var controls = $("drive-commands");
       if (controls.confirmedDraft !== v.draft) controls.textContent = "";

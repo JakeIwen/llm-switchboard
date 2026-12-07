@@ -49,6 +49,7 @@
   var listener = null, renderListener = null;
   var audio = null; // page_audio.js: reply speech, Play and one-shot Dictate, created in wire()
   var commands = null, terminalView = null; // terminal_commands.js and terminal_view.js, created in wire()
+  var pause = null; // listen_pause.js: the page-wide listening pause, created in wire()
 
   function $(id) { return document.getElementById(id); }
 
@@ -306,7 +307,7 @@
 
   function render() {
     if (held) return;
-    runAll([renderListener, audio.renderPlayback, renderTargets, renderDetail, function () { terminalView.render(commands.ops()); },
+    runAll([renderListener, audio.renderPlayback, pause.render, renderTargets, renderDetail, function () { terminalView.render(commands.ops()); },
       function () { enrollView.render(state); }, function () { linkView.render(state); },
       function () { convView.render(conv.view(), startBlocker(), state, activityFresh); }, drive.render]);
   }
@@ -613,7 +614,7 @@
     if (compose.phase === "review") { compose.phase = "edit"; $("review").hidden = true; }
     if (!freezeDestination()) { setNote("This target is not available for sends."); return; }
     draftRevision++;
-    audio.startDictation();
+    if (audio.startDictation()) pause.set(false);
   }
 
   // ---- Conversation -------------------------------------------------------
@@ -627,7 +628,7 @@
 
   function drivePage() {
     var ack = startup.driveState();
-    return { state: state, start: startChecks(), fresh: activityFresh(), paired: pairing.active(),
+    return { state: state, start: startChecks(), fresh: activityFresh(), paired: pairing.active(), pauseRev: pause.rev(),
       storeError: !$("banner-token-store").hidden, waiting: ack.waiting,
       switches: { draft: !!$("draft").value, review: compose.phase === "review", dictating: audio.dictating(),
         settings: !$("settings").hidden, confirmation: !!clearFrozen || enrollView.confirming(), sending: !!tapSendCalls.length,
@@ -639,7 +640,7 @@
   function startConversation() {
     if (retirement.retired()) return;
     batch(function () {
-      if (!startBlocker() && conv.start(Logic.destinationOf(findTarget(selected), state.epoch))) voidCompose(null);
+      if (!startBlocker() && conv.start(Logic.destinationOf(findTarget(selected), state.epoch))) { voidCompose(null); pause.started(); }
     });
   }
 
@@ -720,13 +721,14 @@
   function wire() {
     var env = window.DeskConversation.browserEnv(window);
     listener = window.DeskStopListener.create(window, env, { changed: function (expired) { conv.listenerChanged(expired); },
-      allowed: function () { return pairing.active() && !retirement.retired() && !conv.micOwned() && !audio.micOwned() && drive.foreground(); } });
+      allowed: function () { return pairing.active() && !retirement.retired() && !conv.micOwned() && !audio.micOwned() && drive.foreground() && !pause.on(); } });
     renderListener = listener.wire($);
     conv = window.DeskConversation.create({ api: api, env: env, listener: listener, deps: {
       selectedId: selectedSessionId, selection: function () { return selected; },
       visible: function () { return document.visibilityState === "visible"; },
       voiceAvailable: function () { return audio.voiceAvailable(); }, onChange: renderForController,
-      playbackCancelled: function () { audio.cancelled(); }, replySubmitted: function (id, host) { audio.submitted(id, host); }, lateSound: function () { return audio.lateSound(); }, draftingReleased: listener.draftingReleased } });
+      playbackCancelled: function () { audio.cancelled(); }, replySubmitted: function (id, host) { audio.submitted(id, host); }, lateSound: function () { return audio.lateSound(); }, draftingReleased: listener.draftingReleased,
+      paused: function () { return pause.on(); }, pauseOn: function () { pause.fromConversation(); } } });
     audio = window.DeskPageAudio.create({ win: window, $: $, conv: conv, el: el, note: setNote, changed: renderForController, listener: listener,
       stopped: function () { drive.playbackStopped(); }, manualStarted: function () { drive.allowReading(); }, allowed: function () { return pairing.active() && !retirement.retired() && drive.foreground(); }, epoch: function () { return pairing.session(); } });
     linkView = window.DeskLinkView.create(document);
@@ -739,7 +741,9 @@
     drive = window.DeskDrive.create(window, { conv: conv, audio: audio, el: el, hostBadge: linkView.hostBadge,
       page: drivePage, pairing: function () { return pairing.session(); }, listener: listener, start: function (key) { batch(function () { changeSelection(key); startConversation(); }); },
       close: function () { convView.close(); } });
-    convView = window.DeskConversationView.create(document, { start: startConversation, end: conv.endTap, drive: drive, stopReply: conv.stopReply,
+    pause = window.DeskListenPause.create({ win: window, $: $, el: el, audio: audio, listener: listener, conv: conv, changed: renderForController,
+      schedule: drive.schedule, shown: function () { return pairing.active(); }, writable: function () { return !retirement.retired(); } });
+    convView = window.DeskConversationView.create(document, { start: startConversation, end: conv.endTap, drive: drive, stopReply: conv.stopReply, pause: pause,
       command: function (cmd, draft, serial) { if (drive.showing() && conv.view().serial === serial) conv.command(cmd, draft); } });
     startup = window.DeskStartup.create({
       api: api, changed: drive.render,
@@ -755,6 +759,7 @@
       setTimer: function (fn, ms) { return setTimeout(fn, ms); }, clearTimer: function (id) { clearTimeout(id); } });
     terminalView = window.DeskTerminalView.create(document, { dismiss: commands.dismiss, link: showAfterClear });
     pairing = window.DeskPageSession.create({ $: $, win: window, api: api, errorText: errorText, onActive: function () {
+      pause.load();
       $("desk").hidden = false;
       audio.forgetReplies();
       drive.resetReading();
@@ -793,7 +798,7 @@
       $("draft").value = TEST_TEXT;
       startReview(TEST_TEXT);
     });
-    $("dictate").addEventListener("click", toggleDictation);
+    pause.bindMic($("dictate"), toggleDictation, function () { return audio.dictating() ? "stop" : "dictate"; });
     $("send-btn").addEventListener("click", doSend);
     $("edit-btn").addEventListener("click", function () {
       if (compose.phase === "review") { compose.phase = "edit"; render(); }

@@ -231,10 +231,16 @@
     }
 
     // One recognizer, its final words appended to the draft as they come.
+    // True once its start() returned without throwing: the tap's commit
+    // point, where it may end the listening pause (listen_pause.js).
     function startDictation() {
       dictatedFrom = $("draft").value;
-      var Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
-      var rec = new Ctor();
+      var Ctor = win.SpeechRecognition || win.webkitSpeechRecognition, rec, started = false;
+      try { rec = new Ctor(); } catch (e) {
+        opts.note("Dictation could not start. You can type instead.");
+        opts.changed();
+        return false;
+      }
       rec.lang = "en-US";
       rec.interimResults = true;
       rec.continuous = false;
@@ -275,6 +281,7 @@
       recognition = rec;
       try {
         rec.start();
+        started = true;
       } catch (e) {
         release();
         recognition = null;
@@ -282,6 +289,7 @@
       }
       $("dictate").textContent = "Stop";
       opts.changed();
+      return started;
     }
 
     return {

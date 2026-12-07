@@ -23,13 +23,23 @@
   STATE_TEXT[PHASE.SPEAKING] = "Reading the reply. Tap '" + STOP_REPLY_LABEL + "' to interrupt.";
   STATE_TEXT[PHASE.STOPPING] = "Stopping.";
 
+  // While listening is paused page-wide (listen_pause.js): parked where the
+  // mic would have opened, a resume waiting for its guard (the flag already
+  // off), and what every other active phase's sentence gains.
+  var PAUSED_TEXT = "Listening is paused. Tap Resume to talk.";
+  var OPENING_TEXT = "Opening the mic.";
+  var STAYS_PAUSED = " Listening will stay paused.";
+  // Start conversation shows one action; the pause revision does the rest.
+  var START_ACTION = "start";
+
   var END_LABEL = { active: "End conversation", ended: "Close" };
 
   // doc: the page's document. taps: {start(), end()}, called on the Start and
-  // End/Close controls.
+  // End/Close controls; taps.pause: listen_pause.js, which binds Start and
+  // makes the overlay's Pause and Resume controls.
   function create(doc, taps) {
     function $(id) { return doc.getElementById(id); }
-    var overlay = $("conv-overlay"), stopControl = $("conv-stop-control");
+    var overlay = $("conv-overlay"), stopControl = $("conv-stop-control"), pauseControl = $("conv-pause-control");
     var Stable = root.DeskStableDom, bindAction = root.DeskDriveView.pointerActions(doc);
     var last = null;      // the last render's arguments, for the Close tap
     var closed = null;    // the serial of the ended conversation whose overlay was closed
@@ -37,17 +47,20 @@
     var invoker = null;   // the control whose tap brought it up
 
     $("conv-commands").textContent = "Pause for the start tone before each thought. Say " +
-      [COMMAND.SEND, COMMAND.READBACK, COMMAND.STOP].map(function (cmd) {
+      [COMMAND.SEND, COMMAND.READBACK, COMMAND.PAUSE, COMMAND.STOP].map(function (cmd) {
         return '"' + PHRASES[cmd] + '"';
       }).join(", ") + ' on their own. Say "' + PHRASES[COMMAND.SCRATCH] +
       '" alone or at the end of a thought to clear the whole draft.';
 
-    $("conv-start").addEventListener("click", function () {
+    // Bound to what Start showed at the press, the pause revision included:
+    // Start can end a pause, so a press from before the pause last changed
+    // does nothing.
+    taps.pause.bindMic($("conv-start"), function () {
       // Saved before the tap's own render disables Start and makes the page
       // inert, either of which can blur it.
       invoker = $("conv-start");
       taps.start();
-    });
+    }, function () { return START_ACTION; });
     $("conv-end").addEventListener("click", function () {
       // Close hides an ended conversation's overlay; a new Start brings a new serial.
       if (last && !last.v.active) { close(true); return; }
@@ -78,7 +91,8 @@
       modal(shown, v);
       var driveShown = shown && taps.drive && taps.drive.showing();
       if (taps.drive) taps.drive.overlay(v, taps.command, driveShown,
-        driveShown && v.stopReplyId != null ? stopButton(v, "btn primary") : null);
+        driveShown && v.stopReplyId != null ? stopButton(v, "btn primary") : null,
+        driveShown ? taps.pause.overlayControl(v, true) : null);
       $("conv-draft").textContent = v.draft || "";
       $("conv-interim").textContent = v.interim || "";
       // The full reply, the spoken summary's source, as text.
@@ -88,6 +102,7 @@
       activity.hidden = !shown || !v.dest || v.phase === PHASE.ENDED;
       if (!activity.hidden) Activity.write(activity, Logic.findTarget(snapshot, v.dest), isFresh ? isFresh() : false);
       renderStop(v, shown && !driveShown);
+      renderPause(v, shown && !driveShown);
       if (!shown) return;
       var ended = v.phase === PHASE.ENDED;
       var state = $("conv-state");
@@ -104,6 +119,11 @@
     }
 
     function stateText(v) {
+      if (v.phase === PHASE.PAUSED) return v.listenPaused ? PAUSED_TEXT : OPENING_TEXT;
+      return phaseText(v) + (v.listenPaused ? STAYS_PAUSED : "");
+    }
+
+    function phaseText(v) {
       if (v.waitingForMic) return "Waiting for the mic.";
       if (v.phase !== PHASE.SPEAKING) return STATE_TEXT[v.phase];
       if (v.stopReplyId == null) return "Reply finished. Waiting for the mic.";
@@ -115,6 +135,15 @@
       var next = doc.createElement("div");
       if (!stopControl.hidden) next.appendChild(stopButton(v, "btn"));
       Stable.replaceIfChanged(stopControl, next);
+    }
+
+    // The Desk overlay's Pause or Resume, beside End, while the conversation
+    // is active; Drive's sits in its command row instead.
+    function renderPause(v, shown) {
+      var btn = shown ? taps.pause.overlayControl(v, false) : null, next = doc.createElement("div");
+      pauseControl.hidden = !btn;
+      if (btn) next.appendChild(btn);
+      Stable.replaceIfChanged(pauseControl, next);
     }
 
     function stopButton(v, className) {

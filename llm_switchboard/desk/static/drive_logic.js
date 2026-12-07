@@ -8,7 +8,7 @@
     [ACTION.STOP]: L.PHRASES[L.EV.STOP_REPLY] });
   var PHASE_WORD = Object.freeze({ [L.PHASE.STARTING]: "STARTING", [L.PHASE.LISTENING]: "LISTENING",
     [L.PHASE.READING]: "SPEAKING", [L.PHASE.SPEAKING]: "SPEAKING", [L.PHASE.STOPPING]: "SPEAKING", [L.PHASE.SENDING]: "SENDING",
-    [L.PHASE.WAITING]: "WAITING", [L.PHASE.ENDED]: "ENDED" });
+    [L.PHASE.WAITING]: "WAITING", [L.PHASE.PAUSED]: "PAUSED", [L.PHASE.ENDED]: "ENDED" });
   var ORDINARY = Object.freeze([L.REASON.STOPPED, L.REASON.END_TAPPED, L.REASON.IDLE]);
   var SWITCH_BLOCKERS = Object.freeze({ draft: "empty the draft", review: "finish or discard the review",
     dictating: "stop dictation", settings: "close Settings", confirmation: "finish or cancel the confirmation",
@@ -56,7 +56,15 @@
     return v.phase === L.PHASE.ENDED && !v.ownUnresolved && ORDINARY.indexOf(v.reason) !== -1;
   }
 
-  var exported = { ACTION: ACTION, PHASE_WORD: PHASE_WORD, switchBlocker: switchBlocker,
+  // The overlay's phase word: parked with listening paused is PAUSED, and a
+  // resume waiting for its guard (the flag already off) is OPENING.
+  function phaseWord(v) {
+    if (v.waitingForMic) return "WAITING FOR MIC";
+    if (v.phase === L.PHASE.PAUSED && !v.listenPaused) return "OPENING";
+    return PHASE_WORD[v.phase];
+  }
+
+  var exported = { ACTION: ACTION, PHASE_WORD: PHASE_WORD, phaseWord: phaseWord, switchBlocker: switchBlocker,
     pageBlocker: pageBlocker, tile: tile, ordinaryEnd: ordinaryEnd };
   root.DeskDriveLogic = exported;
   if (typeof module !== "undefined" && module.exports) module.exports = exported;
