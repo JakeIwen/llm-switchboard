@@ -77,6 +77,7 @@ class CommandStepStatus(StrEnum):
 class CommandProof(StrEnum):
     NOT_DECLARED = "not_declared"
     GUARD_DECLINED = "guard_declined"
+    PRE_QUEUE_CANCELLED = "pre_queue_cancelled"
 
 
 class CommandTransition(StrEnum):
@@ -260,7 +261,7 @@ def _valid_no_execution_proof(result: CommandResult) -> bool:
     not_taken = result.get("not_taken")
     if "not_taken" in result and not_taken is not True:
         return False
-    if "proof" in result and proof not in (CommandProof.NOT_DECLARED, CommandProof.GUARD_DECLINED):
+    if "proof" in result and proof not in tuple(CommandProof):
         return False
     if not (not_taken or proof):
         return True
@@ -269,6 +270,8 @@ def _valid_no_execution_proof(result: CommandResult) -> bool:
     if proof and result["outcome"] != CommandOpState.DECLINED:
         return False
     statuses = {step["status"] for step in result["steps"]} - {CommandStepStatus.DID_NOT_RUN}
+    if proof == CommandProof.PRE_QUEUE_CANCELLED and len(result["steps"]) != result["required"]:
+        return False  # A declared first step always has an expanded record.
     return statuses == ({CommandStepStatus.DECLINED} if proof == CommandProof.GUARD_DECLINED else set())
 
 

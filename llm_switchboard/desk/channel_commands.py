@@ -14,7 +14,7 @@ has ok: true and the following tool-specific fields:
 - command_check {key, command, args} -> {ticket, index, expected_session,
   declared_at_ms, model_switch}
 - command_step_done {key, ticket, index, outcome, reason?, session_after?}
-  and command_result {key, ticket, outcome, reason?, texts?, diagnostic?}
+  and command_result {key, ticket, outcome, reason?, texts?, diagnostic?, pre_queue_index?}
   -> {receipt: 'ok', status}, or {receipt: 'ok-unknown'} for an unknown
   ticket. A conflicting duplicate is refused with {ok: false, reason: 'conflict'}.
 
@@ -24,7 +24,7 @@ A wakeup, heartbeat, tool call, or reconnect may advance the same deadlines;
 none creates another reservation or clears a latched fence.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 import hashlib
 import json
@@ -85,7 +85,8 @@ _SPECS = {
     _Tool.STEP_DONE: _ToolSpec(_Role.GUARD, {**_KEY_TICKET, "index": "integer", "outcome": "string"},
                               {"reason": "string", "session_after": "string"}),
     _Tool.RESULT: _ToolSpec(_Role.RUNNER, {**_KEY_TICKET, "outcome": "string"},
-                           {"reason": "string", "texts": "object", "diagnostic": "string"}),
+                           {"reason": "string", "texts": "object", "diagnostic": "string",
+                            "pre_queue_index": "integer"}),
 }
 _TYPES = {"string": str, "integer": int, "object": dict}
 
@@ -157,7 +158,7 @@ class _Op:
 @dataclass(frozen=True)
 class _Receipt:
     digest: bytes
-    status: str
+    answer: dict
 
 
 @dataclass(frozen=True)
@@ -321,19 +322,22 @@ class ChannelCommands:
         return _ok(name=op.parsed.name, arg=op.parsed.arg, expected_session=op.expected_session)
 
     def _step(self, args: dict, now: float) -> dict:
-        op = self._find(args["ticket"])
+        ticket, index, command, arg = args["ticket"], args["index"], args["command"], args["args"]
+        slot = (_Tool.STEP, index)
         if self._latched:
             return _refused(Reason.UNSAFE)
+        if (answer := self._replay(ticket, slot, args)) is not None:
+            return answer
+        op = self._find(ticket)
         if op is None or not op.taken or op.clear_result is not None:
             return _refused(Reason.CANCELLED)
-        index, command, arg = args["index"], args["command"], args["args"]
         if index != len(op.steps) or not step_fits(op.parsed, index, command, arg):
             return _refused(Reason.COMMAND_UNAVAILABLE)
         previous = op.steps[-1].status if op.steps else None
         if previous not in (None, Status.FINISHED):
             return _refused(Reason.COMMAND_IN_PROGRESS)
         op.steps.append(_Step(command, arg, int(self._wall() * 1000)))
-        return _ok(previous_status=previous)
+        return self._remember(ticket, slot, args, _ok(previous_status=previous))
 
     def _status(self, args: dict, now: float) -> dict:
         op = self._find(args["ticket"])
@@ -386,7 +390,7 @@ class ChannelCommands:
         if after and not is_session_id(after):
             return _refused(Reason.COMMAND_UNAVAILABLE)
         step.status, step.reason, step.session_after = status, reason, after
-        return self._remember(ticket, slot, args, status)
+        return self._remember(ticket, slot, args, _receipt(status))
 
     def _result(self, args: dict, now: float) -> dict:
         ticket = args["ticket"]
@@ -401,12 +405,17 @@ class ChannelCommands:
         outcome = args["outcome"]
         if outcome not in ("done", Outcome.DECLINED, Outcome.FAILED) or (not op.taken and outcome != Outcome.DECLINED):
             return _refused(Reason.COMMAND_UNAVAILABLE)
-        if any(isinstance(step.status, _StepPhase) for step in op.steps):
+        composed = op
+        if "pre_queue_index" in args:
+            composed = _cancel_before_queue(op, outcome, args["pre_queue_index"])
+            if composed is None:
+                return _refused(Reason.COMMAND_IN_PROGRESS)
+        if any(isinstance(step.status, _StepPhase) for step in composed.steps):
             # A declaration without a completion cannot prove the run did not happen.
             return _refused(Reason.COMMAND_IN_PROGRESS)
-        if not _texts_fit(op, args.get("texts", {})):
+        if not _texts_fit(composed, args.get("texts", {})):
             return _refused(Reason.COMMAND_UNAVAILABLE)
-        result = _runner_result(op, args)
+        result = _runner_result(composed, args)
         if result is None:
             return _refused(Reason.COMMAND_UNAVAILABLE)
         reportable = result
@@ -425,7 +434,7 @@ class ChannelCommands:
                 result.pop("reason", None)
         if not validate_command_result(reportable, command=op.parsed, expected_session=op.expected_session):
             return _refused(Reason.COMMAND_UNAVAILABLE)
-        answer = self._remember(ticket, slot, args, result["outcome"])
+        answer = self._remember(ticket, slot, args, _receipt(result["outcome"]))
         if waits:
             op.clear_result, op.clear_after = result, after
         else:
@@ -443,14 +452,14 @@ class ChannelCommands:
         receipt = self._receipts.get(ticket, {}).get(slot)
         if receipt is None:
             return None
-        return _receipt(receipt.status) if receipt.digest == _content_hash(args) else _refused(Reason.CONFLICT)
+        return receipt.answer.copy() if receipt.digest == _content_hash(args) else _refused(Reason.CONFLICT)
 
-    def _remember(self, ticket: str, slot: tuple[_Tool, int], args: dict, status: str) -> dict:
+    def _remember(self, ticket: str, slot: tuple[_Tool, int], args: dict, answer: dict) -> dict:
         # An active op and two prior settled ops can't coexist (notices are
         # unavailable at the unacknowledged cap). Never evict an unacked result.
         receipts = self._receipts.setdefault(ticket, {})
-        receipts[slot] = _Receipt(_content_hash(args), status)
-        return _receipt(status)
+        receipts[slot] = _Receipt(_content_hash(args), answer.copy())
+        return answer
 
 
 def _tool_arguments_fit(spec: _ToolSpec, args: object) -> bool:
@@ -475,8 +484,22 @@ def _step_reason_fits(step: _Step, status: Status, reason: str) -> bool:
 
 
 def _texts_fit(op: _Op, texts: dict) -> bool:
-    return (len(texts) <= len(op.steps) and all(i in {str(n) for n in range(len(op.steps))}
-            and isinstance(text, str) for i, text in texts.items()))
+    eligible = {str(n) for n, step in enumerate(op.steps) if step.status is not Status.DID_NOT_RUN}
+    return all(i in eligible and isinstance(text, str) for i, text in texts.items())
+
+
+def _cancel_before_queue(op: _Op, outcome: str, index: int) -> _Op | None:
+    # Only the keyed runner may attest that it has never called run for this
+    # index. A guard check contradicts that attestation. Compose on a copy so
+    # a rejected result never voids a declaration or changes any receipt.
+    if (not op.taken or outcome != Outcome.DECLINED or not 0 <= index < op.parsed.required
+            or any(step.status is not Status.FINISHED for step in op.steps[:index])):
+        return None
+    if index == len(op.steps):
+        return op  # The declaration request may never have arrived.
+    if index != len(op.steps) - 1 or op.steps[index].status is not _StepPhase.DECLARED:
+        return None
+    return replace(op, steps=[*op.steps[:index], replace(op.steps[index], status=Status.DID_NOT_RUN)])
 
 
 def _runner_result(op: _Op, args: dict) -> CommandResult | None:
@@ -491,6 +514,8 @@ def _runner_result(op: _Op, args: dict) -> CommandResult | None:
     texts = args.get("texts")
     if finished:
         return _compose(op, Outcome.PARTIAL, reason, texts=texts)
+    if op.steps and op.steps[0].status is Status.DID_NOT_RUN:
+        return _compose(op, Outcome.DECLINED, reason, proof=CommandProof.PRE_QUEUE_CANCELLED)
     if all(step.status is Status.DECLINED for step in op.steps) and (op.steps or args["outcome"] == Outcome.DECLINED):
         proof = (CommandProof.GUARD_DECLINED if op.steps else CommandProof.NOT_DECLARED) if op.taken else None
         result = _compose(op, Outcome.DECLINED, reason, proof=proof, not_taken=not op.taken, texts=texts)

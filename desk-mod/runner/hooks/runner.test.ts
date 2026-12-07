@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { complete, event, setup, turn, type Options } from './runner_fixture'
+import { complete, event, ID, setup, turn, type Options } from './runner_fixture'
 
 test('drops the envelope immediately, runs only on timer, relays direct text not hidden context', async ($, on) => {
   const f = await setup($, on, {name:'compact',arg:'',text:'Not enough messages to compact.'})
@@ -99,6 +99,46 @@ test('waits for a guard retry without re-running a checked step', async ($,on) =
   await f.clock.advance(2000)
   expect(f.runs).toEqual(['model haiku','effort low']); expect(f.results[0]?.outcome).toBe('done')
 })
+test('a lost final status retries the read, never the built-in or an invented decline', async ($, on) => {
+  let reads = 0
+  const f = await setup($, on, {text: 'direct result', alter: (tool, _, a) =>
+    tool === 'command_status' && ++reads === 2 ? 'truncated' : a})
+  await f.send()
+  expect(f.runs).toEqual(['clear ']); expect(f.results).toEqual([])
+  await f.clock.advance(2000)
+  expect(reads).toBe(3); expect(f.runs).toEqual(['clear '])
+  expect(f.results[0]).toEqual(expect.objectContaining({outcome: 'done', texts: {0: 'direct result'}}))
+  expect(f.results[0]?.pre_queue_index).toBe(undefined)
+})
+
+test('a lost declaration reply replays the exact declaration before any built-in', async ($, on) => {
+  const declarations: unknown[] = []
+  const f = await setup($, on, {alter: (tool, request, a) => {
+    if (tool !== 'command_step') return a
+    declarations.push(request)
+    return declarations.length === 1 ? 'truncated' : a
+  }})
+  await f.send()
+  expect(declarations).toHaveLength(2); expect(declarations[0]).toEqual(declarations[1])
+  expect(f.steps).toHaveLength(1); expect(f.runs).toEqual(['clear '])
+  expect(f.results[0]?.outcome).toBe('done')
+})
+
+for (const change of ['main turn', 'session']) test(`declares but does not queue after a ${change} change during status`, async ($, on) => {
+  let current = ID
+  const f = await setup($, on, {session: () => current, alter: async (tool, _, a) => {
+    if (tool === 'command_status') {
+      if (change === 'session') current = 'abcd1234-1000-0000-0000-000000000000'
+      else { await $.turn.start(turn); await $.turn.complete(complete) }
+    }
+    return a
+  }})
+  await f.send()
+  expect(f.steps).toHaveLength(1); expect(f.runs).toEqual([])
+  const reason = change === 'session' ? 'session changed' : 'Claude was working'
+  expect(f.results[0]).toEqual(expect.objectContaining({outcome: 'declined', reason, pre_queue_index: 0}))
+})
+
 test('a non-finished previous status bars the second built-in', async ($,on) => {
   const f = await setup($,on,{name:'m',arg:'hl',alter:(n,fields,a) => n === 'command_step' && fields.index === 1 ? {...a,previous_status:'checked'} : a})
   await f.send(); expect(f.runs).toEqual(['model haiku']); expect(f.results[0]?.outcome).toBe('declined')

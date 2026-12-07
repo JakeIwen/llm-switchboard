@@ -7,8 +7,8 @@ export const turn = { turnId: 'turn1', text: '' }
 export const complete = {...turn, answer: '', isAborted: false, durationMs: 1, reason: 'answer' as const}
 export type Options = {
   name?: string, arg?: string, id?: string, providers?: CommandInfo[], stdout?: string, stderr?: string,
-  exitCode?: number, timedOut?: boolean, onRun?: () => Promise<void>, text?: string,
-  alter?: (tool: string, fields: Fields, reply: Fields, calls: string[]) => Fields | string,
+  exitCode?: number, timedOut?: boolean, onRun?: () => Promise<void>, text?: string, session?: () => string,
+  alter?: (tool: string, fields: Fields, reply: Fields, calls: string[]) => Fields | string | Promise<Fields | string>,
 }
 export async function setup($: Engine, on: On, opts: Options = {}) {
   const clock = mock.clock(on), calls: string[] = [], runs: string[] = [], results: Fields[] = [], hellos: Fields[] = [], argvs: unknown[] = []
@@ -17,7 +17,7 @@ export async function setup($: Engine, on: On, opts: Options = {}) {
   on('session.start', (_, e) => ({cwd:e.cwd}))
   on('turn.start', (_, e) => ({turnId:e.turnId}))
   on('turn.complete', (_, e) => ({text:e.answer}))
-  on('session.id', () => ({value: opts.id ?? ID}))
+  on('session.id', () => ({value: opts.session?.() ?? opts.id ?? ID}))
   on('command.list', () => ({value: opts.providers ?? providers}))
   on('env.get', () => ({value:'/fixture'}))
   on('process.run', (_, e) => {
@@ -30,7 +30,7 @@ export async function setup($: Engine, on: On, opts: Options = {}) {
     if (steps.length) steps[steps.length - 1]!.status = 'finished'
     return {text: opts.text ?? '', context: ['not direct text']}
   })
-  on('tool.call', (_, e) => {
+  on('tool.call', async (_, e) => {
     const n = e.tool.replace('mcp__desk__',''), f: Fields = {...e}; delete f.tool_use_id
     calls.push(n)
     let reply: Fields = {ok:true}
@@ -38,11 +38,12 @@ export async function setup($: Engine, on: On, opts: Options = {}) {
     else if (f.key !== 'runner-key') reply = {ok:false, reason:'no key'}
     else if (n === 'command_take') Object.assign(reply, {name:opts.name ?? 'clear', arg:opts.arg ?? '', expected_session:ID})
     else if (n === 'command_step') {
-      reply.previous_status = steps.length ? steps[steps.length - 1]!.status : null
-      steps.push({index:f.index, command:f.command, args:f.args, status:'declared', declared_at_ms:Date.now()})
+      const i = Number(f.index)
+      reply.previous_status = i ? steps[i - 1]!.status : null
+      if (!steps[i]) steps.push({index:f.index, command:f.command, args:f.args, status:'declared', declared_at_ms:Date.now()})
     } else if (n === 'command_status') Object.assign(reply, {fence:'busy',safe:true,guard_heartbeat_age_ms:10, steps: steps.map(s=>({...s}))})
     else if (n === 'command_result') { results.push(f); Object.assign(reply,{receipt:'ok',status:'settled'}) }
-    const answer = opts.alter?.(n,f,reply,calls) ?? reply
+    const answer = (await opts.alter?.(n,f,reply,calls)) ?? reply
     return {result: {}, text: typeof answer === 'string' ? answer : JSON.stringify(answer)}
   })
   await $.session.start({cwd:'/fixture', surface:'terminal', isInteractive:true})

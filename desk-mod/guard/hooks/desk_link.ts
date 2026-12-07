@@ -5,6 +5,8 @@ export type Fields = Record<string, unknown>
 export type DeskTool = 'mod_hello' | 'command_take' | 'command_step' | 'command_status' |
   'command_result' | 'command_check' | 'command_step_done'
 export const unavailable = 'command not available'
+// Identity distinguishes local transport loss from a channel's deliberate refusal.
+export const noAnswer = Object.freeze({ ok: false, reason: unavailable })
 export const working = 'Claude was working'
 export const changed = 'session changed'
 export const record = (value: unknown): value is Fields =>
@@ -28,7 +30,7 @@ async function call($: EngineInterface, tool: DeskTool, fields: Fields): Promise
       if (record(obj) && (obj.ok === true || (obj.ok === false && typeof obj.reason === 'string'))) return obj
     }
   } catch { /* An undiscovered or disconnected MCP tool isn't evidence. */ }
-  return { ok: false, reason: unavailable }
+  return noAnswer
 }
 
 export function deskIO($: EngineInterface) {
@@ -63,7 +65,7 @@ export class DeskLink {
   }
 
   request(io: DeskIO, tool: Exclude<DeskTool, 'mod_hello'>, fields: Fields) {
-    return this.key ? io.request(tool, { ...fields, key: this.key }) : Promise.resolve<Fields>({ ok: false, reason: unavailable })
+    return this.key ? io.request(tool, { ...fields, key: this.key }) : Promise.resolve<Fields>(noAnswer)
   }
 }
 
