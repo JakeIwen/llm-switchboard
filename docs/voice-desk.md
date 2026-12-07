@@ -1352,8 +1352,10 @@ and `command_unsettled` (file state and count). A failed settings sync is
 not confirmation, even if the file appears to contain the requested value.
 Missing or invalid settings do not turn commands on.
 
-Before updating the checkout or installed units, `install.sh` runs `desk
-install-drain`. It uses `hub.lock`, `desk status` and the command fence, not
+Before changing the live checkout, run `python3 -B -m llm_switchboard desk
+install-drain` from the incoming command-capable checkout against the live
+desk's configuration; `install.sh` repeats it before `uv sync` and before
+writing any installed file or unit (exit 0 proved, 1 refused). It uses `hub.lock`, `desk status` and the command fence, not
 the installed unit file or TLS. It decides in this order:
 
 1. **Fresh install:** hold a free `hub.lock` probe, get no status answer
@@ -1371,9 +1373,14 @@ If none of these decisions is confirmed, stop before the update. Do not
 infer a drain from an unanswered status call, a held probe, a nonempty or
 unreadable offline fence, or an unconfirmed write. After the update,
 `scripts/desk-units.sh` consults TLS. With both leaf files, start or restart
-the desk and run `desk install-commands`: check a fresh session's plugin
-hellos and argv, qualify the installed version, then enable commands only
-after the checks pass. Without TLS, run the picker only; commands stay off
+the desk and run `desk install-commands` (`install.sh` passes
+`--install-commands` to `desk-units.sh`, so the same TLS decision governs
+both): in a disposable qualification scope, launch an enrolled session
+against a private hub with the shipped channel, check its argv carries the
+mod flags and that both plugins said hello, qualify the installed version,
+then ask the running hub to enable commands only after the checks pass. Exit
+0 enabled, 1 failed or unconfirmed, 2 off Linux, 3 qualification already
+running. Without TLS, run the picker only; commands stay off
 and the post-install command checks do not run.
 
 Before downgrading to code without commands, require the live

@@ -199,6 +199,8 @@ A Pi desk session after a terminal `/clear` is a new destination, not an alias. 
 | `llm_switchboard/desk/qualify.py` | Pi qualification controller: disposable runtime, exact-binary probes and scope teardown before recording |
 | `llm_switchboard/desk/qualify_channel.py` | The private qualification MCP channel and probe evidence, separate from the production hub |
 | `llm_switchboard/desk/qualify_cli.py` | Light `desk qualify-claude` entry: flags and interruption handling |
+| `llm_switchboard/desk/install_drain.py` | Pre-install proof: classify from `hub.lock`, operator status and the command fence (fresh, pre-command, offline empty fence, command-capable); persist commands off under the free probe or confirm the running hub drained |
+| `llm_switchboard/desk/install_cli.py`, `desk/install_probe.py` | `desk install-drain` and `desk install-commands`; after TLS, a disposable enrolled session's argv and both plugin hellos (reusing qualification's scope and teardown), then qualification and enabling commands through the running hub |
 | `desk-mod/runner/` | Claude plugin that takes a desk ticket, expands its command, declares each step and runs the built-ins |
 | `desk-mod/guard/` | Claude plugin that rechecks runner steps at execution, records outcomes and conditionally allows one model switch |
 | `tests/test_desk_mod_plugins.py` | Both sealed plugin roots in the installed engine, plus transport and rule-vector mirror checks |
@@ -250,7 +252,7 @@ A Pi desk session after a terminal `/clear` is a new destination, not an alias. 
 | `bin/desk-adb-link` | `systemd/llm-switchboard-desk-adb.service` | `llm_switchboard/desk/` (see `docs/voice-desk.md`) |
 | `systemd/llm-switchboard-desk.service`, `systemd/llm-switchboard-desk-adb.service` | `install.sh` template inputs | `install.sh` |
 | `scripts/desk-ca.sh` | Mac operator, one-off (the desk's local CA) | `docs/voice-desk.md` |
-| `scripts/desk-units.sh <repo> <local.env>` | `install.sh` (reconciles the desk hub, adb link and qualification units) | `scripts/desk-units.sh` itself; `docs/voice-desk.md` |
+| `scripts/desk-units.sh <repo> <local.env> [--install-commands]` | `install.sh` (reconciles the desk hub, adb link and qualification units; passes the flag so the post-install command checks run only when the hub started with TLS) | `scripts/desk-units.sh` itself; `docs/voice-desk.md` |
 | `DeskConfig.mod_flags`, `desk-mod/runner/`, `desk-mod/guard/` | The supervisor appends the pinned plugin directories to enrolled Pi launches; peer and startup checks verify the exact argv suffix. Moving `desk-mod/` breaks those launches. `desk flags --lines` stays four lines for the Mac | `llm_switchboard/desk/config.py`, `desk/launch_options.py` |
 | `POST /desk/api/command` | Activated tablet page submits `{ticket, text, op_id}` once; answers an op state with `run_id` and optional results | `llm_switchboard/desk/hub_command.py` |
 | `POST /desk/api/command/op` | Activated lookup by `{op_id}`, owned by the original paired token; unseen ids are tombstoned for this run | `llm_switchboard/desk/command_ops.py` |
@@ -263,8 +265,8 @@ A Pi desk session after a terminal `/clear` is a new destination, not an alias. 
 | `llm-switchboard desk qualify-claude` | Pi operator and timer; exercise the installed runtime in a disposable scope | `llm_switchboard/desk/qualify_cli.py` |
 | `llm-switchboard desk commands off\|on` | Hub-only switch for admission; persisted in `desk-settings.json`, reported by `desk status`; off does not cancel outstanding work | `llm_switchboard/desk/hub_command.py` |
 | `desk-command-ops` (localStorage) | The page's unresolved `{op_id, run_id, target_label, generation, sent_at_ms}` records, at most 4; no command text or output, memory-only if storage is unavailable | `llm_switchboard/desk/static/command_store.js` |
-| `llm-switchboard desk install-drain` | First in `install.sh`, before the update or TLS: fresh install, pre-command install, offline empty fence, or command-capable drain | `install.sh` (see `docs/voice-desk.md`, Install drain and downgrade) |
-| `llm-switchboard desk install-commands` | `install.sh`, after update and desk start with TLS: verify plugin hellos and argv, qualify, then `desk commands on` | `install.sh` (see `docs/voice-desk.md`, Install drain and downgrade) |
+| `python3 -B -m llm_switchboard desk install-drain` | `install.sh` before `uv sync` and any installed file or unit; the Pi operator from the incoming checkout before an upgrade or downgrade. Exit 0 proved, 1 refused | `llm_switchboard/desk/install_drain.py`, through `install_cli.py` |
+| `llm-switchboard desk install-commands` | `scripts/desk-units.sh --install-commands` after starting or restarting the TLS hub. Exit 0 enabled, 1 failed or unconfirmed, 2 off Linux, 3 qualification lock held | `llm_switchboard/desk/install_cli.py`, `install_probe.py`, `qualify.py` |
 | `llm-switchboard desk ...` | Operator CLI and the hub unit (`desk serve`) | `llm_switchboard/desk/cli.py` |
 | `llm-switchboard desk relay`, `llm-switchboard desk relay-install [--unload]` | Mac operator (`relay` runs in the foreground); `scripts/setup-mac-desk.sh` calls `relay-install [--unload]` through `python -m llm_switchboard` | `llm_switchboard/desk/relay_cli.py` |
 | `llm-switchboard desk flags --lines` | `claudep --desk` in the Mac shell config (exactly four lines, put before every other argument) | `llm_switchboard/desk/cli.py` |
