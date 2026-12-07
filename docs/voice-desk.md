@@ -1115,9 +1115,12 @@ stderr line, bounded to 200 characters. For `/rename`, the hub checks the
 current folder through `name-check` (title on stdin, five seconds and 4 KiB
 per stream at most, within the request budget). Exit 0 is free, 3 is taken
 (409), and a failed or incomplete Claude or enabled Codex enumeration
-refuses (503). Claude reads every transcript in the target project but
-opens only relevant copies elsewhere: those of target transcripts or
-store entries in the target folder. The newest readable copy stands for
+refuses (503). Claude reads every transcript in the target project; elsewhere
+it reads a bounded prefix of each copy for its recorded `cwd` (a full summary
+when the prefix doesn't settle it), so a transcript whose only copy lives
+under another project but whose `cwd` is the target still counts, and it
+opens all copies of candidate ids: those of target transcripts or store
+entries in the target folder. An unreadable external copy refuses (503). The newest readable copy stands for
 the session. The check and the rename are not one atomic operation.
 
 ### Plugins and channel tools
@@ -1174,10 +1177,10 @@ same.
 | --- | --- | --- |
 | Channel → hub | `command_state` | `state`, `outstanding`, `claude_version`; first frame after a command-capable welcome, then on changes. |
 | Hub → channel | `command` | `op_id`, `name`, `arg`, `expected_session`, `model_switch` (`allowed` or `terminal`). |
-| Channel → hub | `command_delivered` / `command_undeliverable` | `op_id`; the latter adds `reason` and proves no notice was written. |
+| Channel → hub | `command_delivered` / `command_undeliverable` | `op_id`; the latter adds `reason` and proves no notice was written. The channel keeps that evidence and replays it, like a result, until `command_ack`; the hub publishes the refusal only after durably removing the entry. |
 | Channel → hub | `command_result` | `op_id`, `outcome`, `required`, `steps`; optional `reason`, `diagnostic`, `session_after`, `transition`, `not_taken`, `proof`. |
 | Hub → channel | `command_ack` | `op_id`, `known`; either value retires the channel's unacknowledged copy. |
-| Channel → hub, separate connection | `command_report` | `parent_pid`, `parent_start`, `result`; result only, with the same peer and parent checks, no registration. Used after loss of routing (including `/clear`), only after a command-capable welcome on the previous link. |
+| Channel → hub, separate connection | `command_report` | `parent_pid`, `parent_start`, and exactly one of `result` or `undeliverable`; with the same peer and parent checks, no registration. Used after loss of routing (including `/clear`), only after a command-capable welcome on the previous link. |
 
 A launch expecting plugins is unroutable until its first `command_state`;
 if it never arrives the hub drops the registration after 25 s. `ready` means
@@ -1275,7 +1278,11 @@ The first three states are nonfinal. The hub can end the page's wait as
 connected, or the result budget (60 s, 15 minutes for `/compact`). The page
 shows expanded steps and their statuses (`finished`, `declined`, `failed`,
 `did not run`), bounded direct text (1 KiB total), any resolver diagnostic,
-and the `/status` rows when present. Without direct text, look at the terminal.
+and the `/status` rows when present. A step the guard saw finish whose
+caller then rejected stays `finished` with the fixed reason `command caller
+failed` (no exception text), and the runner stops the rest of the plan; a
+readable but incomplete status reply makes the runner read again, never
+rerun the built-in. Without direct text, look at the terminal.
 The result panel belongs to the originating op, not the current selection;
 `ran` can clear its draft, but a partial result is not safe to repeat blindly.
 
