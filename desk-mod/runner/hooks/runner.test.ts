@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { complete, event, ID, setup, turn, type Options } from './runner_fixture'
+import { complete, event, ID, setup, ticket, turn, type Options } from './runner_fixture'
 
 test('drops the envelope immediately, runs only on timer, relays direct text not hidden context', async ($, on) => {
   const f = await setup($, on, {name:'compact',arg:'',text:'Not enough messages to compact.'})
@@ -31,12 +31,33 @@ for (const when of ['turnId', 'open', 'between', 'subagent']) test(`turns at not
   expect(f.results[0]?.[when === 'subagent' ? 'outcome' : 'reason']).toBe(when === 'subagent' ? 'done' : 'Claude was working')
 })
 
+test('a new ticket waits behind the previous result receipt without dropping or replaying work', async ($, on) => {
+  const next = 'cd'.repeat(16), attempt: string[] = []
+  const f = await setup($, on, {name:'e',arg:'m',alter:(tool, fields, answer) => {
+    if (tool === 'command_take') attempt.push(`take:${fields.ticket}`)
+    if (tool === 'command_result') {
+      attempt.push(`result:${fields.ticket}`)
+      if (fields.ticket === ticket) return attempt.length === 2 ? 'lost receipt' : {ok:true,receipt:'ok-unknown'}
+    }
+    return answer
+  }})
+  await f.send()
+  expect(f.runs).toEqual(['effort medium'])
+  const following = {...event,text:event.text.replace(ticket,next)}
+  expect(await $.prompt.submit(following)).toEqual({drop:'desk command'})
+  expect(await $.prompt.submit(following)).toEqual({drop:'desk command'})
+  await f.clock.advance(0)
+  expect(attempt).toEqual([`take:${ticket}`,`result:${ticket}`,`result:${ticket}`,`take:${next}`,`result:${next}`])
+  expect(f.runs).toEqual(['effort medium','effort medium'])
+  expect(f.results.map(x=>x.outcome)).toEqual(['done','done','done'])
+})
+
 const builtin = {name:'clear',description:'',source:'builtin' as const}
 const failures: [string, Options, string][] = [
   ['wrong session', {id:'different'}, 'session changed'],
-  ['missing provider',{providers:[]}, 'command not available'],
-  ['shadow provider',{providers:[builtin, {...builtin,source:'plugin'}]}, 'command not available'],
-  ['wrong provider',{providers:[{...builtin,source:'plugin'}]}, 'command not available'],
+  ['missing provider',{providers:[]}, 'built-in command unavailable'],
+  ['shadow provider',{providers:[builtin, {...builtin,source:'plugin'}]}, 'built-in command unavailable'],
+  ['wrong provider',{providers:[{...builtin,source:'plugin'}]}, 'built-in command unavailable'],
   ['bad rule',{name:'clear',arg:'arg'}, 'not on the list'],
   ['status is hub-only',{name:'status'}, 'not on the list'],
   ['resolver exit',{name:'m',arg:'h',exitCode:1,stderr:'x'.repeat(220)+'\nprivate line'}, "can't resolve h"],
@@ -91,7 +112,8 @@ for (const evidence of ['unsafe','wrong-step','missing-stamp','already-checked',
     if (evidence === 'no-heartbeat') return {...a,guard_heartbeat_age_ms:null}
     return {...a,steps:[{...step,...({'already-checked':{status:'checked'},'wrong-step':{command:'compact'},'missing-stamp':{declared_at_ms:null}}[evidence])}]}
   }})
-  await f.send(); expect(f.runs).toEqual([]); expect(f.results[0]?.outcome).toBe('declined')
+  await f.send(); expect(f.runs).toEqual([])
+  expect(f.results[0]).toEqual(expect.objectContaining({outcome:'declined',reason:'command pre-run check refused'}))
 })
 test('waits for a guard retry without re-running a checked step', async ($,on) => {
   const f = await setup($,on,{name:'m',arg:'hl',alter:(n,_,a,calls) => n==='command_status' && calls.filter(x=>x===n).length === 2 ? {...a,steps:[{...(a.steps as object[])[0],status:'checked'}]} : a})
@@ -159,13 +181,14 @@ for (const change of ['main turn', 'session']) test(`declares but does not queue
 
 test('a non-finished previous status bars the second built-in', async ($,on) => {
   const f = await setup($,on,{name:'m',arg:'hl',alter:(n,fields,a) => n === 'command_step' && fields.index === 1 ? {...a,previous_status:'checked'} : a})
-  await f.send(); expect(f.runs).toEqual(['model haiku']); expect(f.results[0]?.outcome).toBe('declined')
+  await f.send(); expect(f.runs).toEqual(['model haiku'])
+  expect(f.results[0]).toEqual(expect.objectContaining({outcome:'declined',reason:'command declaration refused'}))
 })
 
 test('a lost take response is reported, never repeated or treated as a command', async ($,on) => {
   const f = await setup($,on,{alter:(n,_,a)=> n==='command_take' ? 'truncated' : a})
   await f.send(); expect(f.runs).toEqual([]); expect(f.calls.filter(n=>n==='command_take').length).toBe(1)
-  expect(f.results[0]?.outcome).toBe('declined')
+  expect(f.results[0]).toEqual(expect.objectContaining({outcome:'declined',reason:'command take refused'}))
 })
 for (const [name,arg,stdout,run] of [['e','M','','effort max'], ['m','h','haiku\n','model haiku']]) test(`runs the single-step expansion for /${name}`,async ($,on) => {
   const f = await setup($,on,{name,arg,stdout}); await f.send()

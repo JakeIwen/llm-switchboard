@@ -93,6 +93,12 @@ class CommandReason(StrEnum):
     CLAUDE_WORKING = "Claude was working"
     SESSION_CHANGED = "session changed"
     COMMAND_UNAVAILABLE = "command not available"
+    EXECUTION_TIMING = "command execution outside timing window"
+    TAKE_REFUSED = "command take refused"
+    PROVIDER_UNAVAILABLE = "built-in command unavailable"
+    DECLARATION_REFUSED = "command declaration refused"
+    SESSION_UNAVAILABLE = "command session unavailable"
+    PRE_RUN_REFUSED = "command pre-run check refused"
     CALLER_FAILED = "command caller failed"
     NOT_ON_LIST = Refusal.COMMAND_NOT_LISTED
     ANOTHER_COMMAND = "another command"
@@ -134,13 +140,19 @@ class CommandResult(TypedDict):
     proof: NotRequired[str]
 
 
+# Only fixed diagnostic codes may appear in the hub log, never command data.
+LOGGED_COMMAND_REASONS = frozenset({CommandReason.CLAUDE_WORKING, CommandReason.EXECUTION_TIMING,
+                                    CommandReason.TAKE_REFUSED, CommandReason.PROVIDER_UNAVAILABLE,
+                                    CommandReason.DECLARATION_REFUSED, CommandReason.SESSION_UNAVAILABLE,
+                                    CommandReason.PRE_RUN_REFUSED})
+
 # The fixed reasons a channel may actually send as result evidence, not the
 # wider set of operator, plugin-tool and HTTP refusals.
 _RESULT_REASONS = frozenset({CommandReason.CLAUDE_WORKING, CommandReason.SESSION_CHANGED,
                              CommandReason.COMMAND_UNAVAILABLE, CommandReason.NOT_ON_LIST,
                              CommandReason.ANOTHER_COMMAND, CommandReason.NOT_PICKED_UP,
                              CommandReason.TIMED_OUT, CommandReason.COMMAND_IN_PROGRESS,
-                             CommandReason.NO_DECLARED_STEP, CommandReason.UNSAFE})
+                             CommandReason.NO_DECLARED_STEP, CommandReason.UNSAFE}) | LOGGED_COMMAND_REASONS
 _UNDELIVERABLE_REASONS = frozenset({CommandReason.SESSION_CHANGED, CommandReason.COMMAND_UNAVAILABLE,
                                    CommandReason.COMMAND_IN_PROGRESS})
 _RESULT_FIELDS = frozenset({"op_id", "outcome", "required", "steps"})

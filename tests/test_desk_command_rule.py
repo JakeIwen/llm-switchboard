@@ -81,6 +81,16 @@ class TerminalStatusTest(unittest.TestCase):
         self.assertIsNone(status_rows("───\n ❯ indented\n───\nEsc to close", 3))
         self.assertIsNone(status_rows("───\nSwitch model?\n───\n 1. Yes\n 2. No", 3))
 
+    def test_status_below_titled_editor_from_200_column_capture(self):
+        # The idle Pi capture had 171 rule characters before the title and
+        # one after it. The title and working directory are replaced here.
+        footer = "  /example/work · Fable 5.2 high · Fast off · ctx 15%"
+        upper = "─" * 171 + " Example session title here ─"
+        lower = "─" * 200
+        self.assertEqual(status_rows(f"{upper}\n❯\N{NO-BREAK SPACE}\n{lower}\n{footer}", 200), [footer])
+        self.assertIsNone(status_rows(f"{upper}\n❯ A modal choice\nEsc to close\n{footer}", 200))
+        self.assertIsNone(status_rows(f"{upper[:-2]}\n❯\n{lower}\n{footer}", 200))
+
     def test_status_rows_and_columns_are_bounded(self):
         footer = "界" * (MAX_STATUS_COLUMNS + 1)
         capture = "───\n❯\n───\n" + "\n".join([footer] * (MAX_STATUS_ROWS + 1))

@@ -15,7 +15,7 @@ from ..tmux import Tmux
 from .child_process import run_bounded
 from .command_fence import FILE_NAME, CommandFence, CommandFenceWriteError, FenceStatus
 from .command_ops import COMMAND_REQUEST_SECONDS, CommandRequestDeadline, registration_parent
-from .command_protocol import (CommandOpState, CommandReason, CommandStepStatus, CommandTransition,
+from .command_protocol import (LOGGED_COMMAND_REASONS, CommandOpState, CommandReason, CommandStepStatus, CommandTransition,
                                is_command_id, validate_command_result)
 from .command_rule import CommandName, ParsedCommand, parse_command
 from .linux_process import read_process
@@ -395,6 +395,9 @@ class HubCommand:
             fields = {k: payload[k] for k in ("required", "steps", "diagnostic", "reason") if k in payload}
             if payload.get("transition") == CommandTransition.OBSERVED:
                 fields["note"] = "conversation changed"
+            reason = fields.get("reason")
+            if reason in LOGGED_COMMAND_REASONS and op.result is None:
+                log.info("desk command refusal: %s", reason)
             self.state.publish_command_result(op, CommandOpState(payload["outcome"]), **fields)
         send(MessageType.COMMAND_ACK, op_id=op_id, known=op is not None)
 

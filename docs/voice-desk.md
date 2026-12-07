@@ -1163,7 +1163,12 @@ receipts for up to two recent ops. Exact repeated declarations and reports
 with retained receipts return the recorded answer, conflicting retries
 refuse, and `ok-unknown` on an unknown completion ticket lets a plugin
 forget its own report without proving any outcome. Plugins retry reports,
-not command execution.
+not command execution. If a second notice arrives after the channel has
+settled the previous ticket but before the runner has its receipt, the
+runner retains one following notice and its original busy evidence. It
+waits for the receipt before taking that ticket, still subject to its own
+take deadline. Take, built-in availability, declaration, session read and
+pre-run evidence refusals have distinct fixed reasons.
 
 ### Channel protocol and fence
 
@@ -1254,7 +1259,8 @@ not claim the terminal, reserve a durable entry or write a frame. Before and
 after a plain tmux `capture-pane -p` (3 s and 64 KiB at most), the hub checks
 the proved pane and the parent's session. It returns the id prefix, label
 and folder, then up to four rows of 200 characters below the last editor
-row starting with `❯` and bracketed by full-width `─` rules. No qualifying
+row starting with `❯` and bracketed by `─` rules. The upper rule can carry
+the session title; the lower rule must be unbroken and full-width. No qualifying
 editor or a failed identity or capture check gives `status line not visible
 right now` rather than unverified rows. The successful read path returns
 `ran`; it types nothing.
@@ -1348,8 +1354,10 @@ between then and queueing, or when it waited more than two seconds from
 its declaration to execution. The runner checks main-turn events and their
 revision, not elapsed time between turns; the guard checks that no main turn
 is open at execution and that the wall clock shows a declaration age from
-0 to 2 s. A backward clock step can hide part of a delay; a negative age
-refuses. A main turn that starts after the runner's last check and finishes
+0 to 2 s. An open turn reports `Claude was working`; a guard refusal for
+age reports `command execution outside timing window`. A backward clock
+step can hide part of a delay; a negative age refuses. A main turn that
+starts after the runner's last check and finishes
 before execution within that window is outside the promise. Terminal and
 picker input remain independent of the desk, and there is no abort API for
 an already queued run.
