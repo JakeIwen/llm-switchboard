@@ -90,8 +90,10 @@ function page(opts) {
   // `h.releaseLock()`; `manualStart`, `manualActivation` and `manualClaim` leave the two
   // activation calls, or the claims, for the test to answer; `h.claimToken` is what a claim answers.
   // `fakeClock` makes the page's Date.now follow the harness clock (`h.t`).
+  // `store` is localStorage's content itself, shared with another page (a
+  // second tab); `patchConversation(controller)` may replace its methods.
   const h = { t: 0, handle: 0, timers: [], calls: [], said: [], recs: [], sentinels: [], honorAbort: true, deaf: false,
-    contexts: [], store: Object.assign({}, opts.stored), storageThrows: { ...opts.storageThrows }, reloads: 0, randoms: 0, claimToken: "tok", activations: 0 };
+    contexts: [], store: opts.store || Object.assign({}, opts.stored), storageThrows: { ...opts.storageThrows }, reloads: 0, randoms: 0, claimToken: "tok", activations: 0 };
   const byId = {};
   for (const m of HTML.matchAll(/<(\w+)\s([^>]*?)\bid="([^"]+)"([^>]*)>/g)) {
     const el = new El(m[1]);
@@ -150,7 +152,10 @@ function page(opts) {
     }
   };
   class Recognition {
-    constructor() { this.starts = 0; this.aborts = 0; h.recs.push(this); }
+    constructor() {
+      if (h.recCtorFailure) throw h.recCtorFailure;
+      this.starts = 0; this.aborts = 0; h.recs.push(this);
+    }
     start() {
       this.starts++;
       if (h.recStartFailure) throw h.recStartFailure;
@@ -284,6 +289,17 @@ function page(opts) {
     if (name === "app.js") {
       const createListener = win.DeskStopListener.create;
       win.DeskStopListener.create = (...args) => (h.listener = createListener(...args));
+      // The page's listening pause, for tests that change it without a tap.
+      const createPause = win.DeskListenPause.create;
+      win.DeskListenPause.create = (...args) => (h.pause = createPause(...args));
+    }
+    if (name === "app.js" && opts.patchConversation) {
+      const create = win.DeskConversation.create;
+      win.DeskConversation.create = (options) => {
+        const controller = create(options);
+        opts.patchConversation(controller);
+        return controller;
+      };
     }
     if (name === "app.js" && opts.projectConversationView) {
       const create = win.DeskConversation.create;
