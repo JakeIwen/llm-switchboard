@@ -60,6 +60,7 @@
     var $ = o.$, api = o.api, win = o.win;
     var token = null; // in memory, and in storage unless memoryOnly
     var activation = null; // this load's, for the token in `token`
+    var pairingHash = null; // stable across activations; never use the bearer as a storage key
     var session = 0; // bumps on every token taken up or dropped, so stale loops stop
     // No Web Lock or no usable storage: the page pairs in memory only.
     var memoryOnly = false;
@@ -264,18 +265,16 @@
       $("pairing").hidden = true;
       $("banner-memory").textContent = saveFailed ? TEXT.MEMORY_ONLY : "";
       $("banner-memory").hidden = !saveFailed;
-      showPairingId(session, token);
-      o.onActive();
-    }
-
-    // As `desk status` prints it: the first 8 hex of the token's SHA-256.
-    function showPairingId(mySession, t) {
-      $("pairing-id").textContent = "";
-      sha256Hex(t).then(function (hash) {
+      var mySession = session;
+      sha256Hex(token).then(ready, function () { ready(null); });
+      function ready(hash) {
         if (mySession !== session) return;
-        var id = hash.slice(0, 8);
-        $("pairing-id").textContent = "This tablet's pairing: " + id + ". To end it, on the Pi run: " + REVOKE_COMMAND + id;
-      });
+        pairingHash = hash;
+        // As `desk status` prints it: the first 8 hex of the token's SHA-256.
+        var id = hash && hash.slice(0, 8);
+        $("pairing-id").textContent = id ? "This tablet's pairing: " + id + ". To end it, on the Pi run: " + REVOKE_COMMAND + id : "";
+        o.onActive();
+      }
     }
 
     return {
@@ -286,6 +285,9 @@
       started: function () { return started; },
       // Paired and activated: protected calls may be made.
       active: function () { return !!(token && activation); },
+      // Storage is shared only while we hold the Web Lock and this token is
+      // still persisted. Memory-only pages never touch another pairing's ops.
+      persistedPairing: function () { return pairingHash && token && readStored() === token ? pairingHash : null; },
       // What a call sends as its bearer: the bare token only for the two
       // activation calls, `<token>.<activation>` for every other, nothing
       // before the activation answered.
@@ -305,6 +307,7 @@
         if (token) forgetStored(token);
         token = null;
         activation = null;
+        pairingHash = null;
         session++;
         $("pairing-id").textContent = "";
       },

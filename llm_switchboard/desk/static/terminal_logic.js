@@ -29,9 +29,10 @@
   var FINAL = Object.freeze([STATE.REFUSED, STATE.RAN, STATE.PARTIAL, STATE.DECLINED, STATE.FAILED, STATE.UNKNOWN]);
   var NO_RECORD = "no record";
   var BUSY_RETRY = "busy, retry";
-  var TRY_AGAIN = "try again";
+  var COMMAND_SEEN = "command already seen";
   var CLAUDE_WORKING = "Claude was working";
   var CONVERSATION_CHANGED = "conversation changed";
+  var STATUS_NOT_VISIBLE = "status line not visible right now";
 
   var TEXT = Object.freeze({
     MAC_ONLY: "Terminal commands are only available for Pi sessions",
@@ -96,7 +97,7 @@
   // run of the snapshot the page held ("" when it held none).
   function newOp(f) {
     return { op_id: f.opId, run_id: typeof f.runId === "string" ? f.runId : "", label: f.label,
-      generation: f.generation, key: f.key || null, text: f.text || "", sent_at_ms: f.now, session: f.session,
+      generation: f.generation, key: f.key || null, text: f.text || "", draftRevision: f.draftRevision, sent_at_ms: f.now, session: f.session,
       posting: true, state: null, final: false, outcome: null, answer: null, resumed: false };
   }
 
@@ -183,9 +184,9 @@
       return { step: "continue" };
     }
     if (kind === "post") {
-      // Refused before the hub reserved anything: nothing ran. A 5xx (other
-      // than its "try again"), a 409 `seen` or an unreadable body can't say.
-      if (r.status === 503 && error === TRY_AGAIN) return refusedBy(error);
+      // The hub can answer 503 after dispatch, or 409 if it already saw
+      // this op ID. Neither tells us the outcome of the original command.
+      if (r.status === 409 && error === COMMAND_SEEN) return { step: "continue" };
       if (error && [400, 403, 404, 409, 429].indexOf(r.status) !== -1) return refusedBy(error);
       return { step: "continue" };
     }
@@ -254,6 +255,8 @@
       if (a.note === CONVERSATION_CHANGED) {
         view.note = TEXT.CONVERSATION_CHANGED;
         view.link = { kind: LINK.AFTER_CLEAR, text: TEXT.AFTER_CLEAR };
+      } else if (a.note === STATUS_NOT_VISIBLE) {
+        view.note = a.note;
       }
     } else if (state === STATE.PARTIAL) {
       var done = steps.filter(function (s) { return s.status === "finished"; }).length;
