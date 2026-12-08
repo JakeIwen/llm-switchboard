@@ -6,18 +6,18 @@
   var Stable = root.DeskStableDom, Activity = root.DeskActivityView;
   var COMMANDS = Object.freeze([C.COMMAND.SEND, C.COMMAND.READBACK, C.COMMAND.SCRATCH]);
 
-  // One tracker per document. Each pointer-down (per id) or fresh Enter/Space
-  // (outside text entry) records an opaque origin id and its data-bound, never
-  // a node or its text. Only a bound, enabled origin is eligible. Autorepeat
-  // doesn't take a new binding, so Dictate's Stop can't turn into Dictate.
-  // Up releases its own gesture even over another element; up without a click
-  // expires. Cancel forgets only its pointer; blur or a hidden page forgets all.
-  // A click consumes only the gesture it matches, even outside bound controls:
-  // - Pointer metadata: exact pointer id, or the sole pointer if no id matches.
-  // - No pointer metadata: use the key gesture, if any; never borrow a pointer.
-  // - Press-free: only without pointer metadata and without any gesture.
-  // A matched press still needs the same eligible control and unchanged
-  // binding; all activations need the current binding to pass its live check.
+  // One tracker per document. Pointer-down (per id) and fresh Enter/Space
+  // outside text entry store the origin's opaque id and data-bound, not its
+  // node or text. Only an enabled bound control is eligible when pressed.
+  // Matching up anywhere starts expiry; cancel clears its pointer only;
+  // window blur or a hidden page clears every gesture and the held key.
+  // A click with a finite positive pointer id matches only that id. Without
+  // an id, match the click's origin: key first, then the newest pointer.
+  // A bound click consumes its attributed gesture even if refused. An
+  // unbound click consumes only a match from its own origin. Activation
+  // needs an eligible match on the same control with unchanged binding, or
+  // a press-free click (no pointer metadata and no gestures anywhere).
+  // In either case the rendered binding must still pass the live check.
   // Allow a touch click in a later task, but don't let an abandoned release
   // block an independent press-free activation for more than a second.
   var PRESS_EXPIRY_MS = 1000;
@@ -66,16 +66,25 @@
       var gesture = pending.get(slot);
       if (gesture && gesture.expiry === null) gesture.expiry = root.setTimeout(function () { take(slot); }, PRESS_EXPIRY_MS);
     }
-    function forClick(event) {
-      // Chromium's keyboard click is a PointerEvent too, with an empty
-      // pointerType, zero detail and pointerId -1 rather than a device id.
-      if (event.pointerType || event.detail > 0 || event.pointerId >= 0) {
-        if (pending.has(event.pointerId)) return take(event.pointerId);
-        if (pending.size - (pending.has(KEY_GESTURE) ? 1 : 0) !== 1) return BLOCKED;
-        for (var slot of pending.keys()) if (slot !== KEY_GESTURE) return take(slot);
-      }
-      if (pending.has(KEY_GESTURE)) return take(KEY_GESTURE);
-      return pending.size ? BLOCKED : null;
+    function originSlot(originId) {
+      var key = pending.get(KEY_GESTURE);
+      if (key && key.id === originId) return KEY_GESTURE;
+      // Map insertion order is press order: start() deletes a reused slot.
+      var match = null;
+      pending.forEach(function (gesture, slot) {
+        if (gesture.id === originId) match = slot;
+      });
+      return match;
+    }
+    function forClick(event, originId, bound) {
+      // Some touch clicks have the same -1 (or absent) id as keyboard clicks.
+      var explicit = Number.isFinite(event.pointerId) && event.pointerId > 0;
+      var slot = explicit ? event.pointerId : originSlot(originId);
+      var gesture = pending.get(slot);
+      if (gesture && (bound || gesture.id === originId)) return take(slot);
+      var type = event.pointerType;
+      var pointerMetadata = explicit || type === "mouse" || type === "touch" || type === "pen";
+      return pending.size || pointerMetadata ? BLOCKED : null;
     }
     return { start: start, release: release, take: take, forClick: forClick,
       clear: function () { pending.forEach(function (_gesture, slot) { take(slot); }); } };
@@ -90,10 +99,14 @@
       return ids.get(node);
     }
     function reset() { slots.clear(); held = null; }
-    function start(target, slot) {
-      // A press on a control's label or icon belongs to the enclosing control.
+    // A press or click on a control's label or icon belongs to the enclosing control.
+    function boundControl(target) {
       var node = target;
       while (node && !controls.has(node)) node = node.parentElement;
+      return node;
+    }
+    function start(target, slot) {
+      var node = boundControl(target);
       slots.start(slot, { id: identity(node || target), shown: node ? node.getAttribute("data-bound") : null,
         eligible: !!node && enabled(node), expiry: null });
     }
@@ -123,7 +136,11 @@
     }, true);
     // Capture settles clicks before any handler, including clicks outside a
     // control. The authorization belongs only to this event, not a later one.
-    doc.addEventListener("click", function (event) { clicks.set(event, slots.forClick(event)); }, true);
+    doc.addEventListener("click", function (event) {
+      var node = boundControl(event.target);
+      var match = slots.forClick(event, identity(node || event.target), !!node);
+      if (node) clicks.set(event, match);
+    }, true);
     return function (button, action, live, refused) {
       controls.add(button);
       button.addEventListener("click", function (event) {

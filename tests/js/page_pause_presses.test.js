@@ -422,7 +422,7 @@ test("the second contact can tap Pause without authorizing the first contact's s
 });
 
 for (const count of [0, 1, 2]) {
-  test(`a pointer click with an unmatched id and ${count} pointer gestures ${count === 1 ? "can use the sole origin" : "is refused"}`, async () => {
+  test(`a pointer click with an unmatched id and ${count} pointer gestures is refused`, async () => {
     const h = await parked(false), resume = control.overlay(h);
     if (count >= 1) contact(resume, "pointerdown", 2);
     if (count >= 2) contact(h.$("conv-end"), "pointerdown", 3);
@@ -430,22 +430,117 @@ for (const count of [0, 1, 2]) {
     const before = micEffects(h);
     await h.advance(25);
     contact(resume, "click", 42);
-    if (count === 1) {
-      assert.equal(h.pause.on(), false, "a sole matching origin is enough even with a different click id");
-      assert.equal(h.recs.length, 2);
-    } else await staysPaused(h, before);
+    await staysPaused(h, before);
   });
 }
 
-test("a plain click cannot use a pointer gesture on the same control", async () => {
-  const h = await parked(false), resume = control.overlay(h);
+for (const staleHasId of [true, false]) {
+  test(`an expired Dictate click ${staleHasId ? "with a contradictory id cannot" : "without an id can"} use a new press on Dictate`, async () => {
+    const h = await dictating(), dictate = h.$("dictate");
+    contact(dictate, "pointerdown", 2);
+    h.pause.set(true);
+    contact(dictate, "pointerup", 2);
+    await h.advance(1000);
+    contact(dictate, "pointerdown", 3);
+    const before = micEffects(h);
+    if (staleHasId) {
+      contact(dictate, "click", 2);
+      await staysPaused(h, before);
+    } else {
+      plainClick(h, dictate);
+      assert.equal(h.pause.on(), false);
+      assert.equal(h.counts().starts, before.starts + 1);
+    }
+    contact(dictate, "pointerup", 3);
+    const after = micEffects(h), active = h.rec();
+    contact(dictate, "click", 3);
+    if (staleHasId) assert.equal(h.counts().starts, before.starts + 1, "the real contact can still dictate");
+    else {
+      assert.deepEqual(micEffects(h), after);
+      assert.equal(active.aborts, 0, "the later click did not Stop the Dictate it already started");
+    }
+  });
+}
+
+for (const key of [" ", "Enter"]) {
+  for (const onBound of [false, true]) {
+    for (const changed of [false, true]) {
+      test(`${JSON.stringify(key)} on Dictate's Stop survives a plain click on ${onBound ? "another bound control" : "an unbound element"} (${changed ? "changed" : "unchanged"} binding)`, async () => {
+        const h = await dictating(), dictate = h.$("dictate"), original = h.rec();
+        dictate.dispatch("keydown", { key, repeat: false });
+        plainClick(h, onBound ? control.page(h) : h.$("compose-note"));
+        assert.equal(h.pause.on(), false, "the unrelated click did nothing");
+        if (changed) h.pause.set(true);
+        const before = micEffects(h);
+        dictate.dispatch("keyup", { key });
+        plainClick(h, dictate);
+        if (changed) await staysPaused(h, before);
+        else assert.equal(original.aborts, 1, "the original Stop still acted");
+      });
+    }
+  }
+}
+
+const TAP_CLICKS = {
+  "matching pointer id": (node) => contact(node, "click"),
+  "touch with id -1": (node) => contact(node, "click", -1),
+  "no pointer metadata": (node) => node.dispatch("click", { detail: 1 })
+};
+for (const [shape, click] of Object.entries(TAP_CLICKS)) {
+  for (const changed of [false, true]) {
+    test(`a delayed tap with ${shape} ${changed ? "refuses a changed binding" : "activates an unchanged binding once"}`, async () => {
+      const h = await pairedPaused(), dictate = h.$("dictate");
+      contact(dictate, "pointerdown");
+      if (changed) { h.pause.set(false); h.pause.set(true); }
+      contact(dictate, "pointerup");
+      await h.advance(999);
+      const before = micEffects(h);
+      click(dictate);
+      if (changed) await staysPaused(h, before);
+      else {
+        assert.equal(h.pause.on(), false);
+        assert.equal(h.counts().starts, before.starts + 1);
+        contact(dictate, "click");
+        assert.equal(h.rec().aborts, 0, "an explicit duplicate did not Stop the new Dictate");
+      }
+    });
+  }
+}
+
+test("an explicit pointer ID for another control is refused and consumes only that pointer", async () => {
+  const h = await pairedPaused(), dictate = h.$("dictate"), resume = control.page(h);
   const before = micEffects(h);
-  contact(resume, "pointerdown");
-  plainClick(h, resume);
+  contact(dictate, "pointerdown", 2);
+  contact(resume, "pointerdown", 3);
+  contact(resume, "click", 2);
   await staysPaused(h, before);
-  contact(resume, "pointerup");
-  contact(resume, "click");
-  assert.equal(h.pause.on(), false, "the unrelated plain click did not consume the pointer gesture");
+  contact(dictate, "click", 2);
+  await staysPaused(h, before);
+  contact(resume, "pointerup", 3);
+  contact(resume, "click", 3);
+  assert.equal(h.pause.on(), false);
+});
+
+test("an unbound click with another control's explicit ID leaves that control's press alone", async () => {
+  const h = await pairedPaused(), dictate = h.$("dictate");
+  contact(dictate, "pointerdown");
+  contact(h.$("compose-note"), "click");
+  contact(dictate, "pointerup");
+  contact(dictate, "click");
+  assert.equal(h.pause.on(), false);
+  assert.equal(h.counts().starts, 1);
+});
+
+test("an id-less click chooses the newest origin match over an older binding on that control", async () => {
+  const h = await dictating(), dictate = h.$("dictate");
+  contact(dictate, "pointerdown", 2);
+  h.pause.set(true);
+  contact(dictate, "pointerdown", 3);
+  plainClick(h, dictate);
+  assert.equal(h.pause.on(), false, "the newer press saw Dictate rather than Stop");
+  const started = h.rec();
+  contact(dictate, "click", 2);
+  assert.equal(started.aborts, 0, "the remaining stale press did not stop the new Dictate");
 });
 
 test("a key can activate its own control with a pointer still outstanding", async () => {
@@ -474,23 +569,27 @@ for (const end of ["draft", "dictate"]) {
 
 // Two unchanged controls with no shared action revisions let both fingers
 // finish. Use the page's actual document and the same public binder as Drive.
-test("two fingers on two unchanged controls each activate only their own control", async () => {
-  const h = await pairedPaused(), acts = [];
-  const bind = h.win.DeskDriveView.pointerActions(h.document);
-  const buttons = ["first", "second"].map((name) => {
-    const button = h.document.createElement("button");
-    button.setAttribute("data-bound", name);
-    h.document.body.appendChild(button);
-    bind(button, () => acts.push(name), () => name);
-    return button;
+for (const explicit of [true, false]) {
+  test(`two fingers on two unchanged controls each activate only their own control (${explicit ? "with IDs" : "without IDs"})`, async () => {
+    const h = await pairedPaused(), acts = [];
+    const bind = h.win.DeskDriveView.pointerActions(h.document);
+    const buttons = ["first", "second"].map((name) => {
+      const button = h.document.createElement("button");
+      button.setAttribute("data-bound", name);
+      h.document.body.appendChild(button);
+      bind(button, () => acts.push(name), () => name);
+      return button;
+    });
+    buttons.forEach((btn, index) => contact(btn, "pointerdown", 2 + index));
+    buttons.forEach((btn, index) => contact(btn, "pointerup", 2 + index));
+    if (explicit) contact(buttons[1], "click", 3);
+    else plainClick(h, buttons[1]);
+    assert.deepEqual(acts, ["second"]);
+    if (explicit) contact(buttons[0], "click", 2);
+    else plainClick(h, buttons[0]);
+    assert.deepEqual(acts, ["second", "first"]);
   });
-  buttons.forEach((btn, index) => contact(btn, "pointerdown", 2 + index));
-  buttons.forEach((btn, index) => contact(btn, "pointerup", 2 + index));
-  contact(buttons[1], "click", 3);
-  assert.deepEqual(acts, ["second"]);
-  contact(buttons[0], "click", 2);
-  assert.deepEqual(acts, ["second", "first"]);
-});
+}
 
 // ---- A lost keyup -------------------------------------------------------------
 
