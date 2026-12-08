@@ -155,15 +155,188 @@ test("the unrelated element's own click clears its press, so a later press-free 
   assert.equal(h.pause.on(), false, "press-free after the stray press ended");
 });
 
-test("a stray press cancelled, or released elsewhere, leaves nothing outstanding", async () => {
-  for (const how of ["pointercancel", "pointerup elsewhere"]) {
-    const h = await parked(false);
-    down(h, h.$("conv-end"));
-    if (how === "pointercancel") h.document.dispatchCapture("pointercancel", { target: h.$("conv-end"), pointerId: 2 });
-    else h.document.dispatchCapture("pointerup", { target: h.document.body, pointerId: 2 });
-    plainClick(h, control.overlay(h));
-    assert.equal(h.pause.on(), false, how);
+test("pointercancel forgets the stray press before a press-free Resume", async () => {
+  const h = await parked(false);
+  h.touch(h.$("conv-end"), "pointerdown");
+  h.touch(h.$("conv-end"), "pointercancel");
+  plainClick(h, control.overlay(h));
+  assert.equal(h.pause.on(), false);
+});
+
+function micEffects(h) {
+  const { recs, starts } = h.counts();
+  return { recs, starts, calls: h.calls.filter((c) => c.method && c.method !== "GET"), states: h.all(PATH.STATE).length };
+}
+
+async function staysPaused(h, before) {
+  await settle();
+  assert.equal(h.pause.on(), true, "the pause stands");
+  assert.deepEqual(micEffects(h), before, "no recognizer created or started, no action sent");
+}
+
+// The page-level button is also rendered while parked; the real overlay
+// makes it inert, but the harness can deliver the stray click to its handler.
+const END_DESTINATIONS = [
+  ["Resume on the page", () => parked(false), control.page],
+  ...Object.entries(CONTROLS).filter(([, spec]) => spec.end).map(([name, spec]) => [name, spec.make, spec.node])
+];
+for (const [name, make, pick] of END_DESTINATIONS) {
+  test(`Space down on End, then a plain click on ${name}, changes nothing`, async () => {
+    const h = await make();
+    const before = micEffects(h);
+    h.$("conv-end").dispatch("keydown", { key: " ", repeat: false });
+    plainClick(h, pick(h));
+    await staysPaused(h, before);
+  });
+
+  test(`pointer down on End, up over ${name}, then a plain click there, changes nothing`, async () => {
+    const h = await make();
+    const before = micEffects(h);
+    h.touch(h.$("conv-end"), "pointerdown");
+    h.touch(pick(h), "pointerup");
+    plainClick(h, pick(h));
+    await staysPaused(h, before);
+  });
+}
+
+for (const [name, spec] of Object.entries(CONTROLS).filter(([, spec]) => !spec.end)) {
+  // End is absent in these states. A focusable, unbound non-text element
+  // must fence the same fallback without borrowing a hidden End control.
+  for (const kind of ["Space down", "pointer down and up across controls"]) {
+    test(`${kind} from a plain element, then a plain click on ${name}, changes nothing`, async () => {
+      const h = await spec.make();
+      const before = micEffects(h);
+      const origin = h.$("page");
+      if (kind === "Space down") origin.dispatch("keydown", { key: " ", repeat: false });
+      else {
+        h.touch(origin, "pointerdown");
+        h.touch(spec.node(h), "pointerup");
+      }
+      plainClick(h, spec.node(h));
+      await staysPaused(h, before);
+    });
   }
+}
+
+// Separate attempts: the first click consumes its gesture even if refused.
+async function checkReleaseExpiry(make, release, pick) {
+  for (const delay of [999, 1000]) {
+    const h = await make();
+    release(h);
+    await h.advance(delay);
+    const before = micEffects(h);
+    plainClick(h, pick(h));
+    if (delay < 1000) await staysPaused(h, before);
+    else assert.equal(h.pause.on(), false, "an independent press-free click works after expiry");
+  }
+}
+
+const KEY_ORIGINS = [
+  ["End", () => parked(false), (h) => h.$("conv-end"), control.overlay],
+  ["a tile", () => pairedPaused(undefined, DRIVE), tile, control.page],
+  ["Dictate", () => pairedPaused(), (h) => h.$("dictate"), control.page],
+  ["a plain element", () => pairedPaused(undefined, DRIVE), (h) => h.$("drive-title"), control.page]
+];
+for (const [name, make, origin, pick] of KEY_ORIGINS) {
+  for (const key of [" ", "Enter"]) {
+    test(`${JSON.stringify(key)} released on ${name} fences a plain click until expiry`, async () => {
+      await checkReleaseExpiry(make, (h) => {
+        origin(h).dispatch("keydown", { key, repeat: false });
+        origin(h).dispatch("keyup", { key });
+      }, pick);
+    });
+  }
+}
+
+test("pointer released on End without a click fences a plain click until expiry", async () => {
+  await checkReleaseExpiry(() => parked(false), (h) => {
+    h.touch(h.$("conv-end"), "pointerdown");
+    h.touch(h.$("conv-end"), "pointerup");
+  }, control.overlay);
+});
+
+test("pointer down on End, up over Resume, then a touch click on Resume, changes nothing", async () => {
+  const h = await parked(false);
+  const before = micEffects(h);
+  h.touch(h.$("conv-end"), "pointerdown");
+  h.touch(control.overlay(h), "pointerup");
+  h.touch(control.overlay(h), "click");
+  await staysPaused(h, before);
+});
+
+for (const how of ["delayed touch", "released key", "press-free click"]) {
+  test(`an unchanged Resume works with a ${how}`, async () => {
+    const h = await parked(false);
+    const resume = control.overlay(h);
+    if (how === "delayed touch") {
+      h.touch(resume, "pointerdown");
+      h.touch(resume, "pointerup");
+      await h.advance(999);
+      h.touch(resume, "click");
+    } else {
+      if (how === "released key") {
+        resume.dispatch("keydown", { key: " ", repeat: false });
+        resume.dispatch("keyup", { key: " " });
+      }
+      plainClick(h, resume);
+    }
+    assert.equal(h.pause.on(), false);
+    assert.equal(h.recs.length, 2, "the parked conversation resumed drafting");
+  });
+}
+
+for (const kind of ["pointer", "key"]) {
+  test(`a released ${kind} cannot resume against a changed pause revision`, async () => {
+    const h = await pairedPaused();
+    const resume = control.page(h);
+    if (kind === "pointer") h.touch(resume, "pointerdown");
+    else resume.dispatch("keydown", { key: " ", repeat: false });
+    h.pause.set(false);
+    h.pause.set(true);
+    const before = micEffects(h);
+    if (kind === "pointer") {
+      h.touch(control.page(h), "pointerup");
+      h.touch(control.page(h), "click");
+    } else {
+      control.page(h).dispatch("keyup", { key: " " });
+      plainClick(h, control.page(h));
+    }
+    await staysPaused(h, before);
+  });
+}
+
+for (const key of [" ", "Enter"]) {
+  for (const repeat of [true, undefined]) {
+    test(`typing ${JSON.stringify(key)} in the draft (repeat flag ${repeat}) leaves Resume press-free`, async () => {
+      const h = await pairedPaused();
+      h.$("draft").dispatch("keydown", { key });
+      h.$("draft").dispatch("keydown", { key, repeat });
+      h.$("draft").dispatch("keyup", { key });
+      plainClick(h, control.page(h));
+      assert.equal(h.pause.on(), false);
+    });
+  }
+}
+
+test("Enter autorepeat does not activate the next binding after its first click", async () => {
+  const h = await paired();
+  control.page(h).dispatch("keydown", { key: "Enter", repeat: false });
+  plainClick(h, control.page(h)); // Enter activates on keydown, before keyup.
+  assert.equal(h.pause.on(), true);
+  const before = micEffects(h);
+  let prevented = false;
+  control.page(h).dispatch("keydown", { key: "Enter", repeat: true, preventDefault() { prevented = true; } });
+  if (!prevented) plainClick(h, control.page(h)); // The harness does not synthesize browser defaults.
+  await staysPaused(h, before);
+  assert.equal(prevented, true, "no repeated native activation");
+});
+
+test("window blur forgets a lost keyup before the next press-free click", async () => {
+  const h = await pairedPaused();
+  h.$("dictate").dispatch("keydown", { key: " ", repeat: false });
+  h.document.dispatchCapture("window:blur", {});
+  plainClick(h, control.page(h));
+  assert.equal(h.pause.on(), false);
 });
 
 // ---- A lost keyup -------------------------------------------------------------

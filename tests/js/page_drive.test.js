@@ -47,11 +47,7 @@ test("a gesture that began on one Drive tile cannot start its replacement", asyn
   h.touch(tile(h, "s2"), "pointerup");
   h.touch(tile(h, "s2"), "click");
   assert.equal(h.pending(PATH.STATE).length, 0);
-  h.touch(tile(h, "s2"), "pointerdown");
-  h.touch(tile(h, "s2"), "pointercancel");
-  h.touch(tile(h, "s2"), "click");
-  assert.equal(h.pending(PATH.STATE).length, 0);
-  h.touch(tile(h, "s2"), "pointerdown");
+  h.touch(tile(h, "s2").firstChild, "pointerdown");
   h.touch(tile(h, "s2"), "pointerup");
   h.touch(tile(h, "s2"), "click");
   await h.answer(PATH.STATE, 200, replacement);

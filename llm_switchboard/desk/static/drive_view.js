@@ -25,8 +25,10 @@
   // at its first keydown: autorepeat keeps that press and never authorizes
   // whatever the control shows after it changed, so releasing a held Space
   // on Dictate's Stop can't start a new Dictate.
-  var KEY_PRESS = "key";
-  var NO_BINDING = {}; // a repeat's press: no control's binding is this one
+  // Allow a touch click in a later task, but don't let an abandoned release
+  // block an independent press-free activation for more than a second.
+  var PRESS_EXPIRY_MS = 1000;
+  var TEXT_INPUTS = new Set(["text", "search", "url", "tel", "email", "password", "number"]);
   var trackers = new WeakMap();
   function pointerActions(doc) {
     if (trackers.has(doc)) return trackers.get(doc);
@@ -35,74 +37,86 @@
     return tracker;
   }
 
+  function textEntry(target) {
+    for (var node = target; node && node.nodeType === 1; node = node.parentElement) {
+      if (node.tagName === "TEXTAREA" || node.tagName === "SELECT") return true;
+      if (node.tagName === "INPUT" && TEXT_INPUTS.has(node.type || "text")) return true;
+      var editable = node.getAttribute("contenteditable");
+      if (editable !== null) {
+        editable = editable.toLowerCase();
+        if (editable === "false") return false;
+        if (editable === "" || editable === "true" || editable === "plaintext-only") return true;
+      }
+    }
+    return false;
+  }
+
   function newTracker(doc) {
-    var bindings = new WeakMap(), press = null, held = null;
-    function boundOn(target) {
-      for (var node = target; node; node = node.parentElement) if (bindings.has(node)) return node;
-      return null;
+    var ids = new WeakMap(), controls = new WeakSet(), latestId = 0;
+    var clicks = new WeakMap(), gesture = null, held = null, expiry = null;
+    function identity(node) {
+      if (!node || node.nodeType !== 1) return null;
+      if (!ids.has(node)) ids.set(node, ++latestId);
+      return ids.get(node);
     }
-    // Every press on the document is recorded, on a control or not: one on
-    // anything else (another button, a plain element, the background) is
-    // outstanding too, and no bound control acts on a click while it is.
-    function pressOn(target, pointer) {
-      var node = boundOn(target);
-      if (node && !node.disabled) return { binding: bindings.get(node), pointer: pointer, shown: node.getAttribute("data-bound") };
-      return { binding: NO_BINDING, pointer: pointer, shown: null, stray: true, target: target };
+    function forget() {
+      if (expiry !== null) root.clearTimeout(expiry);
+      expiry = null;
+      gesture = null;
     }
-    doc.addEventListener("pointerdown", function (event) {
-      press = null;
-      held = null;
-      if (event.button !== 0 || event.isPrimary === false) return;
-      press = pressOn(event.target, event.pointerId);
-    }, true);
-    // A key held on a control that lost its keyup (focus moved to another
-    // window) must not make the next fresh press look like a repeat.
-    function releaseKeys() { held = null; }
-    if (root.addEventListener) root.addEventListener("blur", releaseKeys);
-    doc.addEventListener("visibilitychange", function () { if (doc.visibilityState === "hidden") releaseKeys(); });
+    function reset() { forget(); held = null; }
+    function start(target, kind, trigger) {
+      forget();
+      // A press on a control's label or icon belongs to the enclosing control.
+      var node = target;
+      while (node && !controls.has(node)) node = node.parentElement;
+      gesture = { id: identity(node || target), shown: node ? node.getAttribute("data-bound") : null,
+        kind: kind, trigger: trigger };
+    }
+    function release(kind, trigger) {
+      if (gesture && gesture.kind === kind && gesture.trigger === trigger && expiry === null) {
+        expiry = root.setTimeout(forget, PRESS_EXPIRY_MS);
+      }
+    }
+    doc.addEventListener("pointerdown", function (event) { start(event.target, "pointer", event.pointerId); }, true);
+    doc.addEventListener("pointerup", function (event) { release("pointer", event.pointerId); }, true);
+    doc.addEventListener("pointercancel", reset, true);
+    if (root.addEventListener) root.addEventListener("blur", reset);
+    doc.addEventListener("visibilitychange", function () { if (doc.visibilityState === "hidden") reset(); });
     doc.addEventListener("keydown", function (event) {
-      if (event.key !== "Enter" && event.key !== " ") return;
+      if ((event.key !== "Enter" && event.key !== " ") || textEntry(event.target)) return;
       // An explicit repeat flag decides; only an event without one falls back
       // on the same key having gone down before its keyup.
       var repeat = typeof event.repeat === "boolean" ? event.repeat : held === event.key;
+      if (repeat) {
+        // Enter clicks on keydown. Once the first click consumed its press,
+        // suppress another native activation rather than mint a new press.
+        if (event.key === "Enter") event.preventDefault();
+        return;
+      }
       held = event.key;
-      // Typing in a field is not a press: only a key on a control is.
-      if (!repeat) press = boundOn(event.target) ? pressOn(event.target, KEY_PRESS) : null;
-      else if (!press) press = { binding: NO_BINDING, pointer: KEY_PRESS, shown: null };
+      start(event.target, "key", event.key);
     }, true);
     doc.addEventListener("keyup", function (event) {
+      if (textEntry(event.target)) return;
       if (event.key === held) held = null;
+      release("key", event.key);
     }, true);
-    doc.addEventListener("pointercancel", function (event) {
-      if (press && press.pointer === event.pointerId) press = null;
-    }, true);
-    // A press that ended on something else is cancelled, not a click's.
-    doc.addEventListener("pointerup", function (event) {
-      if (press && press.stray && press.pointer === event.pointerId && press.target !== event.target) press = null;
-    }, true);
-    // A click on anything but a bound control completes whatever press it
-    // ends; a bound control's own handler takes its press itself.
+    // Capture consumes even a click that won't reach a bound control. Pass
+    // its origin to a handler only for this event, never to a later click.
     doc.addEventListener("click", function (event) {
-      if (!boundOn(event.target)) press = null;
+      clicks.set(event, gesture);
+      forget();
     }, true);
-    // refused: called when a control changed under its press, to render again.
     return function (button, action, live, refused) {
-      var binding = {};
-      bindings.set(button, binding);
+      controls.add(button);
       button.addEventListener("click", function (event) {
-        var began = press, shown;
-        press = null;
+        var began = clicks.get(event), shown = button.getAttribute("data-bound");
         if (button.disabled) return;
-        if (!began) {
-          // Keyboard and assistive activations have no gesture of their own.
-          if (event.detail !== 0 || event.pointerType) return;
-          shown = button.getAttribute("data-bound");
-        } else {
-          if (began.binding !== binding) return;
-          if (began.pointer !== KEY_PRESS && event.pointerType && began.pointer !== event.pointerId) return;
-          shown = began.shown;
+        if ((began && (began.id !== identity(button) || began.shown !== shown)) || (live && live() !== shown)) {
+          if (refused) refused();
+          return;
         }
-        if (live && live() !== shown) { if (refused) refused(); return; }
         action();
       });
     };
