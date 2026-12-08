@@ -1794,8 +1794,8 @@ The same modal overlay displays STARTING, WAITING FOR MIC, LISTENING,
 SPEAKING (reading, speaking or stopping), SENDING, WAITING, MUTED, OPENING or
 ENDED, with the ordinary state sentence, draft,
 interim words, reply and end reason. **Stop it** interrupts the current reply
-and is emphasized in Drive's command row, beside **Mute the mic** or
-**Unmute the mic** (Muting the mic). **Send it**, **Read it back** and
+and is emphasized in Drive's command row. **Mute the mic** or
+**Unmute the mic** has its own slot beside **End** (Muting the mic). **Send it**, **Read it back** and
 **Scratch that** are enabled only while listening. **Stop listening** ends
 the conversation; that control reads **End** when the drafting mic is not
 listening. **Send it** is
@@ -2026,8 +2026,25 @@ when off; when on, "The mic is muted. No mic opens until you tap Unmute the
 mic, Tap to talk, Start conversation or Dictate. Replies are still read." with
 **Unmute the mic**. The conversation overlay has its own (the page behind it is
 inert): in Desk **Mute the mic** / **Unmute the mic** beside End conversation,
-in Drive the same two words in the command row. They are enabled in every active phase, `starting` included, and
-absent once the conversation has ended.
+in Drive the same two words in the same slot (`#conv-pause-control`), kept
+outside Drive's command row: that row is rebuilt whenever its markup changes
+(the reply arriving shows **Stop it**, its end hides it, a draft changes), and
+a button inside it would be replaced under a finger, so a press that began on
+the old element would be refused. The slot's element is replaced only when its
+own binding changes (action, revision, conversation serial). They are enabled
+in every active phase, `starting` included, and absent once the conversation
+has ended.
+
+Muted look and indicator. While the flag is on every mute control (the page's,
+the overlay's, Drive's) carries the class `is-muted` (warning colours in Desk,
+Drive's note colour on its dark surface) and still reads **Unmute the mic**.
+In a live conversation, `#conv-muted` shows "MIC MUTED" as its own large line
+(Drive: directly under the phase word; Desk: above the state sentence) whenever
+the flag is on and the conversation is active but not parked; a parked
+conversation already says it (Drive's phase word reads MUTED, Desk's sentence
+says the mic is muted), so the line is absent then, and when the flag is off.
+It is derived from the flag and the phase on every render, so a tap shows it in
+its own render and Unmute removes it at once.
 
 Press binding. One tracker serves the whole document. Each pointer-down gets
 its own gesture; a fresh Enter or Space key-down outside text entry gets a
@@ -2082,8 +2099,9 @@ idle and turn clocks, drops the recognizer's identity and speaks the cue
 "Muted." in `reading`; the cue's own `end` parks. A pause tapped during a
 cue or read-back in a turn lets it play on, neither cut nor followed by
 "Muted."; its own `end` parks. If a drafting limit has already passed, the
-conversation ends by that limit as usual. In `starting`, `waiting` and
-`speaking` the reducer ignores the tap: the next opening parks, so a slow
+conversation ends by that limit as usual. In `starting`, `sending`, `waiting` and
+`speaking` the reducer ignores the tap, and the page shows the flag at once
+(the control's muted look, "MIC MUTED", the sentence's suffix): the next opening parks, so a slow
 Start can be kept from opening its first mic without ending it, and a reply
 that arrives is still read. An unmute while "Muted." still plays opens the
 mic only at that cue's own `end` plus the guard.

@@ -12,11 +12,13 @@ const UNSAVED = "This change may not survive a reload.";
 const DRIVE = { hash: "#drive" };
 
 const bound = (k) => k.getAttribute("data-pause-action") !== null;
-// The page-level control, the Desk overlay's and Drive's command button.
+// The page-level control, and the overlay's slot beside End: Desk's control or Drive's.
+const inSlot = (h, place) => h.$("conv-pause-control").all(bound)
+  .find((k) => k.getAttribute("data-pause-place") === place) || null;
 const control = {
   page: (h) => h.$("listen-pause-control").all(bound)[0] || null,
-  overlay: (h) => h.$("conv-pause-control").all(bound)[0] || null,
-  drive: (h) => h.$("drive-commands").all(bound)[0] || null
+  overlay: (h) => inSlot(h, "overlay"),
+  drive: (h) => inSlot(h, "drive")
 };
 // The pause controls a tap can reach: the page behind the overlay is inert.
 function reachable(h) {
@@ -24,7 +26,7 @@ function reachable(h) {
   const found = [];
   if (!overlayUp && !h.$("listen-pause").hidden && control.page(h)) found.push(control.page(h));
   if (overlayUp && !h.$("conv-pause-control").hidden && control.overlay(h)) found.push(control.overlay(h));
-  if (overlayUp && h.document.body.getAttribute("data-view") === "drive" && control.drive(h)) found.push(control.drive(h));
+  if (overlayUp && !h.$("conv-pause-control").hidden && control.drive(h)) found.push(control.drive(h));
   return found;
 }
 const tile = (h, id = "s1") => h.$("drive-grid").querySelectorAll("[data-binding]")

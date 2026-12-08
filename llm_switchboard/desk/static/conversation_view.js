@@ -91,8 +91,7 @@
       modal(shown, v);
       var driveShown = shown && taps.drive && taps.drive.showing();
       if (taps.drive) taps.drive.overlay(v, taps.command, driveShown,
-        driveShown && v.stopReplyId != null ? stopButton(v, "btn primary") : null,
-        driveShown ? taps.pause.overlayControl(v, true) : null);
+        driveShown && v.stopReplyId != null ? stopButton(v, "btn primary") : null);
       $("conv-draft").textContent = v.draft || "";
       $("conv-interim").textContent = v.interim || "";
       // The full reply, the spoken summary's source, as text.
@@ -102,7 +101,8 @@
       activity.hidden = !shown || !v.dest || v.phase === PHASE.ENDED;
       if (!activity.hidden) Activity.write(activity, Logic.findTarget(snapshot, v.dest), isFresh ? isFresh() : false);
       renderStop(v, shown && !driveShown);
-      renderPause(v, shown && !driveShown);
+      renderPause(v, shown, driveShown);
+      renderMuted(v, shown);
       if (!shown) return;
       var ended = v.phase === PHASE.ENDED;
       var state = $("conv-state");
@@ -138,13 +138,22 @@
       Stable.replaceIfChanged(stopControl, next);
     }
 
-    // The Desk overlay's Pause or Resume, beside End, while the conversation
-    // is active; Drive's sits in its command row instead.
-    function renderPause(v, shown) {
-      var btn = shown ? taps.pause.overlayControl(v, false) : null, next = doc.createElement("div");
+    // The mute control, beside End, while the conversation is active. Drive
+    // keeps it out of its rebuilt command row so a press that straddles a
+    // row rebuild still lands on the same element.
+    function renderPause(v, shown, drive) {
+      var btn = shown ? taps.pause.overlayControl(v, drive) : null, next = doc.createElement("div");
       pauseControl.hidden = !btn;
       if (btn) next.appendChild(btn);
       Stable.replaceIfChanged(pauseControl, next);
+    }
+
+    // Large muted words in every active phase, from the flag and the phase
+    // alone (listen_pause.js decides), so a tap shows them in its own render.
+    function renderMuted(v, shown) {
+      var words = shown ? taps.pause.indicator(v) : "";
+      $("conv-muted").textContent = words;
+      $("conv-muted").hidden = !words;
     }
 
     function stopButton(v, className) {

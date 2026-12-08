@@ -231,6 +231,10 @@ textarea { resize: vertical; min-height: 7rem; }
 #conv-pause-control { flex: 1; display: flex; }
 #conv-pause-control .btn { flex: 1; }
 #conv-pause-control:empty { display: none; }
+/* The mute is on: the control and (in a live conversation) a large line say so. */
+.btn.is-muted { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); font-weight: 700; }
+.conv-muted { margin: 0; padding: .1rem .75rem; align-self: flex-start; font-size: 1.4rem; font-weight: 700;
+  color: var(--warn); background: var(--warn-bg); border: 2px solid var(--warn); border-radius: var(--radius); }
 #session-list-area h3 { font-size: 1rem; margin: 0; }
 #session-list-area .row { justify-content: space-between; align-items: center; }
 #session-list .name { font-weight: 600; overflow-wrap: anywhere; }
@@ -284,6 +288,14 @@ body[data-view="drive"] #drive-commands .btn {
 }
 body[data-view="drive"] .conv-actions > .btn {
   flex: 1; min-width: max-content; min-height: var(--drive-command-size); white-space: nowrap;
+}
+body[data-view="drive"] .conv-muted { font-size: var(--drive-label-size); line-height: 1.2; color: var(--drive-highlight-ink);
+  background: var(--drive-note); border-color: var(--drive-note); }
+body[data-view="drive"] .btn.is-muted { color: var(--drive-highlight-ink); background: var(--drive-note); border-color: var(--drive-note); }
+/* Drive's mute control has its own slot beside End, so a rebuilt command row never replaces it. */
+body[data-view="drive"] #conv-pause-control .btn {
+  min-width: max-content; min-height: var(--drive-command-size); padding: var(--drive-gap);
+  font-size: var(--drive-status-size); font-weight: 700; white-space: nowrap;
 }
 body[data-view="drive"] .listen-pause { margin-inline: var(--drive-gap); }
 body[data-view="drive"] .listen-pause-line { color: var(--drive-note); font-size: var(--drive-status-size); }

@@ -199,8 +199,7 @@
       Stable.replaceIfChanged($("drive-notices"), next);
     }
 
-    // pause: the overlay's Pause or Resume control (listen_pause.js), or null.
-    function overlay(v, command, showing, stop, pause) {
+    function overlay(v, command, showing, stop) {
       var label = L.phaseWord(v);
       line("drive-phase", showing ? label || "" : "");
       var next = doc.createElement("div");
@@ -213,7 +212,6 @@
         bindAction(btn, function () { command(cmd, draft, v.serial); });
         next.appendChild(btn);
       });
-      if (pause) next.appendChild(pause);
       if (stop) next.appendChild(stop);
       var controls = $("drive-commands");
       if (controls.confirmedDraft !== v.draft) controls.textContent = "";

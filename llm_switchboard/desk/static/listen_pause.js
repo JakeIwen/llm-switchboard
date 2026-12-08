@@ -13,12 +13,15 @@
   var Stable = root.DeskStableDom;
   var KEY = "desk.listenpause", ON = "on", OFF = "off";
   var ACTION = Object.freeze({ PAUSE: "pause", RESUME: "resume" });
-  // Where a pause control sits: the page's own, the Desk overlay's (beside
-  // End conversation) and Drive's command row; all show the same words. Only
+  // Where a pause control sits: the page's own, and the overlay's slot beside
+  // End conversation in Desk and in Drive; all show the same words. Only
   // Pause's are a spoken phrase: nothing spoken resumes, so Resume is a tap.
   var PLACE = Object.freeze({ PAGE: "page", OVERLAY: "overlay", DRIVE: "drive" });
   var LONG = Object.freeze({ [ACTION.PAUSE]: C.PHRASES[C.COMMAND.PAUSE], [ACTION.RESUME]: "Unmute the mic" });
-  var CLASS = Object.freeze({ [PLACE.PAGE]: "btn", [PLACE.OVERLAY]: "btn conv-pause", [PLACE.DRIVE]: "btn" });
+  var CLASS = Object.freeze({ [PLACE.PAGE]: "btn", [PLACE.OVERLAY]: "btn conv-pause", [PLACE.DRIVE]: "btn conv-pause" });
+  // While the flag is on every mute control carries this class, and a live
+  // conversation shows these words large (conversation_view.js).
+  var MUTED_CLASS = "is-muted", MUTED_WORDS = "MIC MUTED";
   var LINE = "The mic is muted. No mic opens until you tap Unmute the mic, Tap to talk, Start conversation or " +
     "Dictate. Replies are still read.";
   var UNSAVED = "This change may not survive a reload.";
@@ -94,7 +97,7 @@
 
     function button(place, serial) {
       var action = shownAction(), words = LONG;
-      var btn = opts.el("button", { type: "button", "class": CLASS[place], "data-pause-action": action,
+      var btn = opts.el("button", { type: "button", "class": CLASS[place] + (paused ? " " + MUTED_CLASS : ""), "data-pause-action": action,
         "data-pause-place": place, "data-bound": identity(action, serial), text: words[action] });
       // A retired page offers no pause control, and one still in reach (a
       // press from before) changes and confirms nothing: the choice could not
@@ -105,10 +108,16 @@
       return btn;
     }
 
-    // The overlay's control while the conversation is active (Drive's goes
-    // in its command row), or null.
+    // The overlay's control while the conversation is active, or null.
     function overlayControl(v, drive) {
       return v.active && opts.writable() ? button(drive ? PLACE.DRIVE : PLACE.OVERLAY, v.serial) : null;
+    }
+
+    // The large muted words for a live conversation: the flag is on, the
+    // control is offered, and the conversation is not parked (a parked one
+    // already says it: Drive's phase word reads MUTED). Derived on every render.
+    function indicator(v) {
+      return paused && v.active && opts.writable() && v.phase !== C.PHASE.PAUSED ? MUTED_WORDS : "";
     }
 
     // A static control whose tap can end a pause (Dictate, Start
@@ -132,9 +141,10 @@
     return {
       on: function () { return paused; }, rev: function () { return revision; },
       set: function (on) { change(!!on, false); }, fromConversation: function () { change(true, true); },
-      load: load, render: render, started: started, bindMic: bindMic, overlayControl: overlayControl
+      load: load, render: render, started: started, bindMic: bindMic, overlayControl: overlayControl,
+      indicator: indicator
     };
   }
 
-  root.DeskListenPause = { create: create, ACTION: ACTION };
+  root.DeskListenPause = { create: create, ACTION: ACTION, MUTED_CLASS: MUTED_CLASS, MUTED_WORDS: MUTED_WORDS };
 })(window);
