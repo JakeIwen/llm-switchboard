@@ -10,3 +10,19 @@ test("every spoken phrase is at least two words", () => {
     assert.ok(phrase.trim().split(/\s+/).length >= 2, `${key}: ${JSON.stringify(phrase)}`);
   }
 });
+
+test("every alternate spelling is at least two words and belongs to a command", () => {
+  for (const [cmd, list] of Object.entries(L.PHRASE_ALTERNATES)) {
+    assert.ok(Object.values(L.COMMAND).includes(cmd), cmd);
+    for (const phrase of list) assert.ok(phrase.trim().split(/\s+/).length >= 2, `${cmd}: ${JSON.stringify(phrase)}`);
+  }
+});
+
+test("the recognizer's other spelling mutes too; the old and partial words are dictation", () => {
+  assert.equal(L.command("Mute the mike."), L.COMMAND.PAUSE);
+  assert.equal(L.command("mute the mic"), L.COMMAND.PAUSE);
+  assert.equal(L.command("mute"), null);
+  assert.equal(L.command("mute the mic please"), null);
+  assert.equal(L.command("please mute the mike"), null);
+  assert.equal(L.command("pause listening"), null);
+});

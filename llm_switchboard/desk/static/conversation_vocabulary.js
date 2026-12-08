@@ -124,6 +124,11 @@
     [COMMAND.READBACK]: "Read it back", [COMMAND.STOP]: "Stop listening", [COMMAND.PAUSE]: "Mute the mic",
     [EV.STOP_REPLY]: "Stop it"
   });
+  // Other spellings a speech service gives the same spoken phrase, by command;
+  // the controls show only PHRASES, and the matcher takes both.
+  var PHRASE_ALTERNATES = Object.freeze({
+    [COMMAND.PAUSE]: Object.freeze(["Mute the mike"])
+  });
   var STOP_WORDS = PHRASES[EV.STOP_REPLY].toLowerCase();
 
   var CUE = Object.freeze({
@@ -208,7 +213,7 @@
   var api = {
     PHASE: PHASE, OPEN: OPEN, CONFIRM: CONFIRM, REQUEST_STATE: REQUEST_STATE, REGISTRATION: REGISTRATION,
     LIMITS: LIMITS, GRANT_ID: GRANT_ID, SPEECH_DEADLINE_FACTOR: SPEECH_DEADLINE_FACTOR, TIMER: TIMER,
-    SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, PHRASES: PHRASES, STOP_WORDS: STOP_WORDS, SPEECH_TERMINAL: SPEECH_TERMINAL, SPEECH_ERROR: SPEECH_ERROR, CUE: CUE, REASON: REASON, BLOCKER: BLOCKER, withDetail: withDetail
+    SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, PHRASES: PHRASES, PHRASE_ALTERNATES: PHRASE_ALTERNATES, STOP_WORDS: STOP_WORDS, SPEECH_TERMINAL: SPEECH_TERMINAL, SPEECH_ERROR: SPEECH_ERROR, CUE: CUE, REASON: REASON, BLOCKER: BLOCKER, withDetail: withDetail
   };
   root.DeskConversationVocabulary = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

@@ -9,8 +9,10 @@
   var V = root.DeskConversationVocabulary || require("./conversation_vocabulary.js");
   var COMMAND = V.COMMAND, LIMITS = V.LIMITS;
 
-  var COMMAND_BY_PHRASE = Object.freeze(Object.fromEntries(Object.values(COMMAND).map(function (cmd) {
-    return [normalizeCommand(V.PHRASES[cmd]), cmd];
+  var COMMAND_BY_PHRASE = Object.freeze(Object.fromEntries(Object.values(COMMAND).flatMap(function (cmd) {
+    return [V.PHRASES[cmd]].concat(V.PHRASE_ALTERNATES[cmd] || []).map(function (phrase) {
+      return [normalizeCommand(phrase), cmd];
+    });
   })));
   var SCRATCH_SUFFIX = " " + normalizeCommand(V.PHRASES[COMMAND.SCRATCH]);
 

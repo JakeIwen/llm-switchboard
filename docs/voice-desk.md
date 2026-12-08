@@ -2138,7 +2138,7 @@ as the last words of a longer result:
 | "scratch that" | Clears the draft, including any words before this phrase in the same final result; cue "Cleared." If words follow the phrase, it stays draft text. |
 | "read it back" | The whole draft is spoken, unaltered, with the mic closed ("The draft is empty." when it is), then the mic reopens with the draft intact |
 | "stop listening" | The conversation ends |
-| "mute the mic" | Only while listening, as an isolated final result: the draft is kept, the mic closes and the cue "Muted." plays; the conversation stays alive and the mic is muted page-wide (Muting the mic). Inside a longer result the words are ordinary dictation; as the command they never join the draft |
+| "mute the mic" (also accepted as the recognizer's spelling "mute the mike"; the button shows only the first) | Only while listening, as an isolated final result: the draft is kept, the mic closes and the cue "Muted." plays; the conversation stays alive and the mic is muted page-wide (Muting the mic). Inside a longer result the words are ordinary dictation; as the command they never join the draft |
 
 Anything else is appended to the draft word for word except an isolated final
 "stop it", which is dropped and counts as activity: "…and summarize them send it" in one breath stays in the
