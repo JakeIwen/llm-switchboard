@@ -233,6 +233,8 @@ textarea { resize: vertical; min-height: 7rem; }
 #conv-pause-control:empty { display: none; }
 /* The mute is on: the control and (in a live conversation) a large line say so. */
 .btn.is-muted { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); font-weight: 700; }
+/* Desk: the wrapper adds nothing. Drive: the muted words sit on the phase word's line, so they cost no height. */
+.conv-phase-line { display: contents; }
 .conv-muted { margin: 0; padding: .1rem .75rem; align-self: flex-start; font-size: 1.4rem; font-weight: 700;
   color: var(--warn); background: var(--warn-bg); border: 2px solid var(--warn); border-radius: var(--radius); }
 #session-list-area h3 { font-size: 1rem; margin: 0; }
@@ -289,6 +291,7 @@ body[data-view="drive"] #drive-commands .btn {
 body[data-view="drive"] .conv-actions > .btn {
   flex: 1; min-width: max-content; min-height: var(--drive-command-size); white-space: nowrap;
 }
+body[data-view="drive"] .conv-phase-line { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--drive-gap); }
 body[data-view="drive"] .conv-muted { font-size: var(--drive-label-size); line-height: 1.2; color: var(--drive-highlight-ink);
   background: var(--drive-note); border-color: var(--drive-note); }
 body[data-view="drive"] .btn.is-muted { color: var(--drive-highlight-ink); background: var(--drive-note); border-color: var(--drive-note); }
