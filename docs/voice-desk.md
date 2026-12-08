@@ -801,6 +801,20 @@ when `DESK_ADB_SERIAL` is empty. The qualification timer runs only with
 desk TLS; with either leaf file missing the qualification units are removed.
 Each action is printed.
 
+### Checking page changes on the tablet
+
+The tablet runs Chrome 119, and headless Chromium has missed defects it
+shows, so check layout and theme changes on the tablet itself. Chrome 119
+has no CSS `light-dark()`, and it sizes a blockified `inline-flex` box (an
+activity chip inside a flex row) narrower than its contents, where an
+`inline-block` chip fits. On the Pi, `adb -s <serial> forward tcp:<port>
+localabstract:chrome_devtools_remote` exposes the tablet's DevTools
+protocol (`curl -s http://127.0.0.1:<port>/json` lists tabs; Node 20 needs
+`--experimental-websocket` for a CDP client). The hub's CSP blocks an
+inline `<style>`, so try a rule by inserting it into `app.css`'s sheet
+(`sheet.insertRule`). Afterwards bring back the tab that was in front
+(`/json/activate/<id>`) and remove the forward (`adb forward --remove`).
+
 ## Pairing across restarts: install, rollback, restore and a lost tablet
 
 A pairing lives in `config_dir/tokens.json` (Files) until `desk revoke`
@@ -1338,7 +1352,9 @@ is required. Missing, unreadable or invalid records, unknown versions and
 new auto-updated versions without their own result refuse commands, not
 ordinary prompts. A version can pass for commands without passing the model
 switch check; in that case `/model` and `/m` refuse, and no automatic model
-permission is granted.
+permission is granted. The page doesn't know the qualification record, so
+Review accepts `/model` and the refusal comes at Run ("Not run: model
+switching isn't qualified for desk commands.").
 
 Run `llm-switchboard desk qualify-claude` on the Pi, or let the daily user
 timer run it with `--if-unqualified` (skips a version already qualified
