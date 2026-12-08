@@ -16,9 +16,27 @@
   // `refused` renders the page again. A click with no press before it
   // (keyboard or assistive activation) is checked against what the control
   // shows now; one that follows a press on another control never acts.
+  //
+  // There is one tracker per document, shared by every module that binds a
+  // control (Drive's tiles and commands, the pause controls, Dictate, the
+  // overlay, playback): a click is press-free only when no press at all is
+  // outstanding on the document, so a press that began on one group can't be
+  // taken for "no press" by another group's control. A held key presses once,
+  // at its first keydown: autorepeat keeps that press and never authorizes
+  // whatever the control shows after it changed, so releasing a held Space
+  // on Dictate's Stop can't start a new Dictate.
   var KEY_PRESS = "key";
-  function pointerActions(doc, refused) {
-    var bindings = new WeakMap(), press = null;
+  var NO_BINDING = {}; // a repeat's press: no control's binding is this one
+  var trackers = new WeakMap();
+  function pointerActions(doc) {
+    if (trackers.has(doc)) return trackers.get(doc);
+    var tracker = newTracker(doc);
+    trackers.set(doc, tracker);
+    return tracker;
+  }
+
+  function newTracker(doc) {
+    var bindings = new WeakMap(), press = null, held = null;
     function pressOn(target, pointer) {
       for (var node = target; node; node = node.parentElement) {
         if (!bindings.has(node)) continue;
@@ -28,16 +46,25 @@
     }
     doc.addEventListener("pointerdown", function (event) {
       press = null;
+      held = null;
       if (event.button !== 0 || event.isPrimary === false) return;
       press = pressOn(event.target, event.pointerId);
     }, true);
     doc.addEventListener("keydown", function (event) {
-      if (event.key === "Enter" || event.key === " ") press = pressOn(event.target, KEY_PRESS);
+      if (event.key !== "Enter" && event.key !== " ") return;
+      var repeat = event.repeat || held === event.key;
+      held = event.key;
+      if (!repeat) press = pressOn(event.target, KEY_PRESS);
+      else if (!press) press = { binding: NO_BINDING, pointer: KEY_PRESS, shown: null };
+    }, true);
+    doc.addEventListener("keyup", function (event) {
+      if (event.key === held) held = null;
     }, true);
     doc.addEventListener("pointercancel", function (event) {
       if (press && press.pointer === event.pointerId) press = null;
     }, true);
-    return function (button, action, live) {
+    // refused: called when a control changed under its press, to render again.
+    return function (button, action, live, refused) {
       var binding = {};
       bindings.set(button, binding);
       button.addEventListener("click", function (event) {

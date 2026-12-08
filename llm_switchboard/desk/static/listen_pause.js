@@ -35,7 +35,7 @@
     // A press binds to what its control showed: the action and the revision
     // (and the conversation's serial, on the overlay). A control that changed
     // under the finger does nothing, and the page renders again.
-    var bindAction = root.DeskDriveView.pointerActions(win.document, function () { opts.changed(); });
+    var bindAction = root.DeskDriveView.pointerActions(win.document);
     var mics = []; // the static controls whose tap can end a pause: {button, name()}
 
     function identity(name, serial) {
@@ -98,7 +98,7 @@
         "data-pause-place": place, "data-bound": identity(action, serial), text: words[action] });
       bindAction(btn, function () { change(action === ACTION.PAUSE, false); }, function () {
         return identity(shownAction(), serial === undefined ? undefined : opts.conv.view().serial);
-      });
+      }, opts.changed);
       return btn;
     }
 
@@ -112,7 +112,7 @@
     // conversation): name() is the action it shows now.
     function bindMic(btn, action, name) {
       mics.push({ button: btn, name: name });
-      bindAction(btn, action, function () { return identity(name()); });
+      bindAction(btn, action, function () { return identity(name()); }, opts.changed);
     }
 
     function render() {
