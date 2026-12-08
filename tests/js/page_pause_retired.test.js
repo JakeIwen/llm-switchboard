@@ -3,8 +3,8 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { paired, snap, rq, PATH, POLL, settle } = require("./page_harness.js");
-const { KEY, DRIVE, control, reachable, tile, tap, pauseNow, listening, cueEnds } = require("./pause_fixture.js");
+const { paired, snap, rq, PATH, POLL } = require("./page_harness.js");
+const { KEY, control, reachable, tap, listening } = require("./pause_fixture.js");
 
 // ---- A retired page --------------------------------------------------------
 

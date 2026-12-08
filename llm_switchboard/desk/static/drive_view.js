@@ -37,12 +37,17 @@
 
   function newTracker(doc) {
     var bindings = new WeakMap(), press = null, held = null;
-    function pressOn(target, pointer) {
-      for (var node = target; node; node = node.parentElement) {
-        if (!bindings.has(node)) continue;
-        return node.disabled ? null : { binding: bindings.get(node), pointer: pointer, shown: node.getAttribute("data-bound") };
-      }
+    function boundOn(target) {
+      for (var node = target; node; node = node.parentElement) if (bindings.has(node)) return node;
       return null;
+    }
+    // Every press on the document is recorded, on a control or not: one on
+    // anything else (another button, a plain element, the background) is
+    // outstanding too, and no bound control acts on a click while it is.
+    function pressOn(target, pointer) {
+      var node = boundOn(target);
+      if (node && !node.disabled) return { binding: bindings.get(node), pointer: pointer, shown: node.getAttribute("data-bound") };
+      return { binding: NO_BINDING, pointer: pointer, shown: null, stray: true, target: target };
     }
     doc.addEventListener("pointerdown", function (event) {
       press = null;
@@ -50,11 +55,19 @@
       if (event.button !== 0 || event.isPrimary === false) return;
       press = pressOn(event.target, event.pointerId);
     }, true);
+    // A key held on a control that lost its keyup (focus moved to another
+    // window) must not make the next fresh press look like a repeat.
+    function releaseKeys() { held = null; }
+    if (root.addEventListener) root.addEventListener("blur", releaseKeys);
+    doc.addEventListener("visibilitychange", function () { if (doc.visibilityState === "hidden") releaseKeys(); });
     doc.addEventListener("keydown", function (event) {
       if (event.key !== "Enter" && event.key !== " ") return;
-      var repeat = event.repeat || held === event.key;
+      // An explicit repeat flag decides; only an event without one falls back
+      // on the same key having gone down before its keyup.
+      var repeat = typeof event.repeat === "boolean" ? event.repeat : held === event.key;
       held = event.key;
-      if (!repeat) press = pressOn(event.target, KEY_PRESS);
+      // Typing in a field is not a press: only a key on a control is.
+      if (!repeat) press = boundOn(event.target) ? pressOn(event.target, KEY_PRESS) : null;
       else if (!press) press = { binding: NO_BINDING, pointer: KEY_PRESS, shown: null };
     }, true);
     doc.addEventListener("keyup", function (event) {
@@ -62,6 +75,15 @@
     }, true);
     doc.addEventListener("pointercancel", function (event) {
       if (press && press.pointer === event.pointerId) press = null;
+    }, true);
+    // A press that ended on something else is cancelled, not a click's.
+    doc.addEventListener("pointerup", function (event) {
+      if (press && press.stray && press.pointer === event.pointerId && press.target !== event.target) press = null;
+    }, true);
+    // A click on anything but a bound control completes whatever press it
+    // ends; a bound control's own handler takes its press itself.
+    doc.addEventListener("click", function (event) {
+      if (!boundOn(event.target)) press = null;
     }, true);
     // refused: called when a control changed under its press, to render again.
     return function (button, action, live, refused) {
