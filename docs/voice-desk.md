@@ -1359,6 +1359,39 @@ permission is granted. The page doesn't know the qualification record, so
 Review accepts `/model` and the refusal comes at Run ("Not run: model
 switching isn't qualified for desk commands.").
 
+Desk model switching stays refused on Claude Code 2.1.337, and Jacob
+decided on 2026-12-08 not to pursue it further: change a session's model
+with Remote Control's model picker (the Claude app or claude.ai/code),
+which changes only that session. Pi spikes on 2.1.337 (2026-12-07, a
+disposable HOME) found nothing that ties a `PreModelSwitch` to the desk
+step that caused it:
+
+- `source` is `command` for a typed `/model`, the `/config` Model row and
+  fast mode alike.
+- A `/model` typed while the desk's `command.run` is in flight, before the
+  "Running PreModelSwitch hooks…" strip appears, runs at once and its
+  events carry the desk prompt's `prompt_id` (inside a hook,
+  `$.session.info().promptId` is the prompt being processed, not the
+  invocation). Text typed while the strip is up is dropped, so the
+  overlap evidence model qualification requires can't be produced.
+- One switch can emit two events with the same `requested_model`: the main
+  model and the plan-mode slot (Opus → Haiku also moves plan to Sonnet).
+- A passed-through desk switch with a warm cache waits on "Switch model?"
+  until someone answers (63.7 s observed), and `command.run` returns `{}`
+  whether the switch applied, was escaped or was denied, so its result
+  doesn't show the model changed. `permissionDecision: "deny"` returns in
+  under a second with the model unchanged.
+- A typed `/model X` also saves X as the default in `~/.claude/settings.json`
+  for every later session; a desk switch through the built-in would too.
+
+Plan revisions that auto-allowed any same-model switch for the step's
+duration (r17 to r22) kept finding new holes in review (abort and late
+continuation, a competing dialog outlasting the window, split main and
+plan decisions, version skew on rollback, proof of the applied model), so
+none was built. A future version qualifies `model` only if its competing
+input queues until the desk step closes; anything else needs a switch
+origin the hook can see.
+
 Run `llm-switchboard desk qualify-claude` on the Pi, or let the daily user
 timer run it with `--if-unqualified` (skips a version already qualified
 for commands, even if model switching failed). It takes `run/qualify.lock`,
