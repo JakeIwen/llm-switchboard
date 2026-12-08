@@ -2012,16 +2012,18 @@ A release anywhere keeps its own gesture, including a key released after a
 focus move to a text field. It expires after one second without a click so a
 touch click can arrive in a later task. Pointer cancellation forgets just
 that pointer; window blur or a hidden page forgets all gestures and the held
-key. A click with pointer metadata matches its pointer ID, or the one
-outstanding pointer gesture if the ID doesn't match and there is exactly
-one. It never acts without a matching gesture. A click without pointer
-metadata can use a key gesture but cannot borrow a pointer gesture. A click
-consumes only its own matched gesture, even outside the bound controls. With
-no gestures and no pointer metadata, a press-free activation is checked
-against the binding shown now. A retired page (after a 412) shows no pause
-control, and one still in reach changes and confirms nothing. While the
-conversation is parked the overlay's spoken-command hint is hidden, since
-no mic is open to hear it.
+key. A click with a finite, positive pointer ID matches only that ID; a
+contradictory ID never falls back to another press. Without an ID, the click
+looks for a gesture that began on the clicked control: a key first, otherwise
+the newest pointer. That lets a touch click with an ID of -1 or no pointer
+metadata finish its own gesture. A bound control's click consumes only the
+attributed gesture, even when the click is refused. An unbound element's
+click consumes a gesture only if that gesture began on the element. With no
+gestures anywhere, a click without an explicit ID or a mouse, touch or pen
+type is press-free and checked against the binding shown now. A retired
+page (after a 412) shows no pause control, and one still in reach changes
+and confirms nothing. While the conversation is parked the overlay's
+spoken-command hint is hidden, since no mic is open to hear it.
 
 Storage. The choice is kept in `localStorage["desk.listenpause"]`. It is read
 once per document, the first time this page becomes the live page (after the
