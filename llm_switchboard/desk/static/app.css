@@ -286,7 +286,7 @@ body[data-view="drive"] .conv-actions > .btn {
   flex: 1; min-width: max-content; min-height: var(--drive-command-size); white-space: nowrap;
 }
 body[data-view="drive"] .listen-pause { margin-inline: var(--drive-gap); }
-body[data-view="drive"] .listen-pause-line { color: var(--drive-note); }
+body[data-view="drive"] .listen-pause-line { color: var(--drive-note); font-size: var(--drive-status-size); }
 body[data-view="drive"] .listen-pause .btn { min-height: var(--drive-touch-size); }
 body[data-view="drive"] .btn.conv-pause { min-height: var(--drive-command-size); }
 @media (max-width: 50rem) {
