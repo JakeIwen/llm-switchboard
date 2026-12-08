@@ -14,7 +14,8 @@
   var KEY = "desk.listenpause", ON = "on", OFF = "off";
   var ACTION = Object.freeze({ PAUSE: "pause", RESUME: "resume" });
   // Where a pause control sits: the page's own, the Desk overlay's (beside
-  // End conversation) and Drive's command row; all show the spoken phrase.
+  // End conversation) and Drive's command row; all show the same words. Only
+  // Pause's are a spoken phrase: nothing spoken resumes, so Resume is a tap.
   var PLACE = Object.freeze({ PAGE: "page", OVERLAY: "overlay", DRIVE: "drive" });
   var LONG = Object.freeze({ [ACTION.PAUSE]: C.PHRASES[C.COMMAND.PAUSE], [ACTION.RESUME]: "Resume listening" });
   var CLASS = Object.freeze({ [PLACE.PAGE]: "btn", [PLACE.OVERLAY]: "btn conv-pause", [PLACE.DRIVE]: "btn" });
