@@ -3,7 +3,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { paired, PATH, settle } = require("./page_harness.js");
+const { paired, snap, rq, playFor, PATH, L, settle } = require("./page_harness.js");
 const { DRIVE, control, tile, tap, pairedPaused, pauseNow, listening, cueEnds } = require("./pause_fixture.js");
 
 // ---- A held key ------------------------------------------------------------
@@ -146,11 +146,12 @@ for (const [name, spec] of Object.entries(CONTROLS)) {
   }
 }
 
-test("the unrelated element's own click clears its press, so a later press-free click on Resume works", async () => {
+test("an unbound element's own pointer click clears its press, so a later press-free Resume works", async () => {
   const h = await parked(false);
-  const end = h.$("conv-end");
-  down(h, end);
-  plainClick(h, h.document.body);
+  const element = h.$("conv-draft");
+  h.touch(element, "pointerdown");
+  h.touch(element, "pointerup");
+  h.touch(element, "click");
   plainClick(h, control.overlay(h));
   assert.equal(h.pause.on(), false, "press-free after the stray press ended");
 });
@@ -337,6 +338,158 @@ test("window blur forgets a lost keyup before the next press-free click", async 
   h.document.dispatchCapture("window:blur", {});
   plainClick(h, control.page(h));
   assert.equal(h.pause.on(), false);
+});
+
+// ---- Eligibility and independent pointers ---------------------------------
+
+function contact(node, event, id = 2) {
+  node.dispatch(event, { pointerId: id, pointerType: "touch", detail: event === "click" ? 1 : 0, button: 0 });
+}
+
+test("a press on Dictate while reply playback disables it cannot dictate after the guard", async () => {
+  const h = await pairedPaused(snap({ requests: [rq("r", "answered", "A reply.")] }));
+  playFor(h, "r").click();
+  h.utt().fire("start");
+  const dictate = h.$("dictate");
+  assert.equal(dictate.disabled, true, "reply playback disables Dictate");
+  contact(dictate, "pointerdown");
+  h.utt().fire("end");
+  await h.advance(L.LIMITS.GUARD_MS);
+  assert.equal(dictate.disabled, false, "the guard has ended");
+  const before = micEffects(h);
+  contact(dictate, "pointerup");
+  contact(dictate, "click");
+  await staysPaused(h, before);
+});
+
+// Natural disabling of a tile changes its render identity; toggling the real
+// DOM property in place isolates eligibility from replacement and revision.
+// Resume has no application-disabled state; exercise aria-disabled in place.
+for (const [name, make, pick, aria] of [
+  ["Tap to talk", () => pairedPaused(undefined, DRIVE), tile, false],
+  ["Start conversation", () => pairedPaused(), (h) => h.$("conv-start"), false],
+  ["overlay Resume (aria-disabled)", () => parked(false), control.overlay, true]
+]) {
+  test(`a press on disabled ${name} cannot act after it becomes enabled`, async () => {
+    const h = await make(), node = pick(h);
+    if (aria) node.setAttribute("aria-disabled", "true");
+    else node.disabled = true;
+    contact(node, "pointerdown");
+    if (aria) node.removeAttribute("aria-disabled");
+    else node.disabled = false;
+    const before = micEffects(h);
+    contact(node, "pointerup");
+    contact(node, "click");
+    await staysPaused(h, before);
+  });
+}
+
+async function dictating() {
+  const h = await paired();
+  h.$("dictate").click();
+  await h.answer(PATH.TICKET, 200, { ticket: "t" });
+  assert.equal(h.$("dictate").textContent, "Stop");
+  return h;
+}
+
+test("cancelling a second contact cannot forget the first contact's stale Dictate press", async () => {
+  const h = await dictating();
+  const dictate = h.$("dictate");
+  contact(dictate, "pointerdown", 2);
+  h.pause.set(true);
+  assert.equal(dictate.textContent, "Dictate");
+  contact(control.page(h), "pointerdown", 3);
+  contact(control.page(h), "pointercancel", 3);
+  const before = micEffects(h);
+  contact(dictate, "pointerup", 2);
+  contact(dictate, "click", 2);
+  await staysPaused(h, before);
+});
+
+test("the second contact can tap Pause without authorizing the first contact's stale Dictate press", async () => {
+  const h = await dictating();
+  const dictate = h.$("dictate"), pause = control.page(h);
+  contact(dictate, "pointerdown", 2);
+  contact(pause, "pointerdown", 3);
+  contact(pause, "pointerup", 3);
+  contact(pause, "click", 3);
+  assert.equal(h.pause.on(), true, "only the second contact's Pause acted");
+  assert.equal(dictate.textContent, "Dictate");
+  const before = micEffects(h);
+  contact(dictate, "pointerup", 2);
+  contact(dictate, "click", 2);
+  await staysPaused(h, before);
+});
+
+for (const count of [0, 1, 2]) {
+  test(`a pointer click with an unmatched id and ${count} pointer gestures ${count === 1 ? "can use the sole origin" : "is refused"}`, async () => {
+    const h = await parked(false), resume = control.overlay(h);
+    if (count >= 1) contact(resume, "pointerdown", 2);
+    if (count >= 2) contact(h.$("conv-end"), "pointerdown", 3);
+    if (count >= 1) contact(resume, "pointerup", 2);
+    const before = micEffects(h);
+    await h.advance(25);
+    contact(resume, "click", 42);
+    if (count === 1) {
+      assert.equal(h.pause.on(), false, "a sole matching origin is enough even with a different click id");
+      assert.equal(h.recs.length, 2);
+    } else await staysPaused(h, before);
+  });
+}
+
+test("a plain click cannot use a pointer gesture on the same control", async () => {
+  const h = await parked(false), resume = control.overlay(h);
+  const before = micEffects(h);
+  contact(resume, "pointerdown");
+  plainClick(h, resume);
+  await staysPaused(h, before);
+  contact(resume, "pointerup");
+  contact(resume, "click");
+  assert.equal(h.pause.on(), false, "the unrelated plain click did not consume the pointer gesture");
+});
+
+test("a key can activate its own control with a pointer still outstanding", async () => {
+  const h = await parked(false), resume = control.overlay(h);
+  contact(h.$("conv-end"), "pointerdown");
+  resume.dispatch("keydown", { key: " ", repeat: false });
+  resume.dispatch("keyup", { key: " " });
+  resume.dispatch("click", { pointerId: -1, pointerType: "", detail: 0 });
+  assert.equal(h.pause.on(), false, "Chromium's keyboard click used the key gesture");
+  plainClick(h, control.overlay(h));
+  assert.equal(h.pause.on(), false, "the key click did not consume the pointer");
+});
+
+for (const end of ["draft", "dictate"]) {
+  test(`a held Start key released on ${end} expires before the next press-free Pause`, async () => {
+    const h = await paired();
+    h.$("conv-start").focus();
+    h.$("conv-start").dispatch("keydown", { key: " ", repeat: false });
+    h.$(end).focus();
+    h.$(end).dispatch("keyup", { key: " " });
+    await h.advance(2000);
+    plainClick(h, control.page(h));
+    assert.equal(h.pause.on(), true);
+  });
+}
+
+// Two unchanged controls with no shared action revisions let both fingers
+// finish. Use the page's actual document and the same public binder as Drive.
+test("two fingers on two unchanged controls each activate only their own control", async () => {
+  const h = await pairedPaused(), acts = [];
+  const bind = h.win.DeskDriveView.pointerActions(h.document);
+  const buttons = ["first", "second"].map((name) => {
+    const button = h.document.createElement("button");
+    button.setAttribute("data-bound", name);
+    h.document.body.appendChild(button);
+    bind(button, () => acts.push(name), () => name);
+    return button;
+  });
+  buttons.forEach((btn, index) => contact(btn, "pointerdown", 2 + index));
+  buttons.forEach((btn, index) => contact(btn, "pointerup", 2 + index));
+  contact(buttons[1], "click", 3);
+  assert.deepEqual(acts, ["second"]);
+  contact(buttons[0], "click", 2);
+  assert.deepEqual(acts, ["second", "first"]);
 });
 
 // ---- A lost keyup -------------------------------------------------------------
