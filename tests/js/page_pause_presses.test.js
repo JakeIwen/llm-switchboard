@@ -481,10 +481,11 @@ for (const key of [" ", "Enter"]) {
   }
 }
 
+const legacyClick = (node) => node.dispatch("click", { detail: 1 });
 const TAP_CLICKS = {
   "matching pointer id": (node) => contact(node, "click"),
   "touch with id -1": (node) => contact(node, "click", -1),
-  "no pointer metadata": (node) => node.dispatch("click", { detail: 1 })
+  "only a positive click count": legacyClick
 };
 for (const [shape, click] of Object.entries(TAP_CLICKS)) {
   for (const changed of [false, true]) {
@@ -506,6 +507,46 @@ for (const [shape, click] of Object.entries(TAP_CLICKS)) {
     });
   }
 }
+
+test("an expired legacy click on Dictate's former Stop cannot reopen the mic", async () => {
+  const h = await dictating(), dictate = h.$("dictate");
+  contact(dictate, "pointerdown");
+  h.pause.set(true);
+  assert.equal(dictate.textContent, "Dictate");
+  contact(dictate, "pointerup");
+  await h.advance(1001);
+  const before = micEffects(h);
+  legacyClick(dictate);
+  await staysPaused(h, before);
+});
+
+for (const [name, spec] of Object.entries(CONTROLS)) {
+  if (name === "Dictate") continue;
+  test(`an expired legacy click on ${name} cannot act after the pause revision changed`, async () => {
+    const h = await spec.make();
+    contact(spec.node(h), "pointerdown");
+    h.pause.set(false);
+    h.pause.set(true);
+    contact(spec.node(h), "pointerup");
+    await h.advance(1001);
+    const before = micEffects(h);
+    legacyClick(spec.node(h));
+    await staysPaused(h, before);
+  });
+}
+
+test("a positive click count without a prior press cannot resume listening", async () => {
+  const h = await pairedPaused(), before = micEffects(h);
+  legacyClick(control.page(h));
+  await staysPaused(h, before);
+});
+
+test("a zero-count click with nothing outstanding can resume listening", async () => {
+  const h = await parked(false), before = h.counts().starts;
+  plainClick(h, control.overlay(h));
+  assert.equal(h.pause.on(), false);
+  assert.equal(h.counts().starts, before + 1);
+});
 
 test("an explicit pointer ID for another control is refused and consumes only that pointer", async () => {
   const h = await pairedPaused(), dictate = h.$("dictate"), resume = control.page(h);

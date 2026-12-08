@@ -16,8 +16,9 @@
   // A bound click consumes its attributed gesture even if refused. An
   // unbound click consumes only a match from its own origin. Activation
   // needs an eligible match on the same control with unchanged binding, or
-  // a press-free click (no pointer metadata and no gestures anywhere).
-  // In either case the rendered binding must still pass the live check.
+  // a press-free click (no gestures and no positive finite pointer id,
+  // mouse/touch/pen type, or positive detail click count). In either case the
+  // rendered binding must still pass the live check.
   // Allow a touch click in a later task, but don't let an abandoned release
   // block an independent press-free activation for more than a second.
   var PRESS_EXPIRY_MS = 1000;
@@ -83,7 +84,7 @@
       var gesture = pending.get(slot);
       if (gesture && (bound || gesture.id === originId)) return take(slot);
       var type = event.pointerType;
-      var pointerMetadata = explicit || type === "mouse" || type === "touch" || type === "pen";
+      var pointerMetadata = explicit || type === "mouse" || type === "touch" || type === "pen" || event.detail > 0;
       return pending.size || pointerMetadata ? BLOCKED : null;
     }
     return { start: start, release: release, take: take, forClick: forClick,
