@@ -108,7 +108,8 @@
       var state = $("conv-state");
       state.textContent = ended ? L.CUE.ENDED + ": " + v.reason + "." : stateText(v);
       state.setAttribute("data-phase", v.waitingForMic ? PHASE.STARTING : v.phase);
-      $("conv-commands").hidden = ended;
+      // Parked, no mic is open, so the spoken commands could not be heard.
+      $("conv-commands").hidden = ended || v.phase === PHASE.PAUSED;
       $("conv-draft-area").hidden = ended;
       $("conv-end").textContent = ended ? END_LABEL.ended : endLabel(v.phase, driveShown);
     }

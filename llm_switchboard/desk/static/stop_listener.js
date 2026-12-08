@@ -141,11 +141,16 @@
     // Listening was paused page-wide: the session's results, its pending
     // restart and the recognizer are revoked and the attachment gives up for
     // this utterance, but its acoustic evidence stays, as after a recognizer
-    // failure, so a suspicious end is still classified.
+    // failure, so a suspicious end is still classified. It reports a change
+    // only when it revoked a session or a pending restart: a report with
+    // nothing revoked would read, in a guarded conversation restart, as the
+    // listener's release and park the conversation before the tapped
+    // pause's own "Paused." cue was delivered.
     function quiet() {
+      var revoked = session !== null || restart !== null;
       if (attachment) { attachment.gaveUp = true; attachment.onStop = null; }
       abortSession();
-      opts.changed(false);
+      if (revoked) opts.changed(false);
     }
     function setEnabled(value) {
       enabled = value && !(held && held.timedOut);
