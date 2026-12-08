@@ -1794,8 +1794,8 @@ The same modal overlay displays STARTING, WAITING FOR MIC, LISTENING,
 SPEAKING (reading, speaking or stopping), SENDING, WAITING, PAUSED, OPENING or
 ENDED, with the ordinary state sentence, draft,
 interim words, reply and end reason. **Stop it** interrupts the current reply
-and is emphasized in Drive's command row, beside **Pause** or **Resume**
-(Pausing listening). **Send it**, **Read it back** and
+and is emphasized in Drive's command row, beside **Pause listening** or
+**Resume listening** (Pausing listening). **Send it**, **Read it back** and
 **Scratch that** are enabled only while listening. **Stop listening** ends
 the conversation; that control reads **End** when the drafting mic is not
 listening. **Send it** is
@@ -2026,7 +2026,7 @@ listening** when off; when on, "Listening is paused. No mic opens until you
 tap Resume listening, Tap to talk, Start conversation or Dictate. Replies are
 still read." with **Resume listening**. The conversation overlay has its own
 (the page behind it is inert): in Desk **Pause listening** / **Resume
-listening** beside End conversation, in Drive **Pause** / **Resume** in the
+listening** beside End conversation, in Drive the same two words in the
 command row. They are enabled in every active phase, `starting` included, and
 absent once the conversation has ended.
 

@@ -14,10 +14,9 @@
   var KEY = "desk.listenpause", ON = "on", OFF = "off";
   var ACTION = Object.freeze({ PAUSE: "pause", RESUME: "resume" });
   // Where a pause control sits: the page's own, the Desk overlay's (beside
-  // End conversation) and Drive's command row, which takes the short words.
+  // End conversation) and Drive's command row; all show the spoken phrase.
   var PLACE = Object.freeze({ PAGE: "page", OVERLAY: "overlay", DRIVE: "drive" });
   var LONG = Object.freeze({ [ACTION.PAUSE]: C.PHRASES[C.COMMAND.PAUSE], [ACTION.RESUME]: "Resume listening" });
-  var SHORT = Object.freeze({ [ACTION.PAUSE]: "Pause", [ACTION.RESUME]: "Resume" });
   var CLASS = Object.freeze({ [PLACE.PAGE]: "btn", [PLACE.OVERLAY]: "btn conv-pause", [PLACE.DRIVE]: "btn" });
   var LINE = "Listening is paused. No mic opens until you tap Resume listening, Tap to talk, Start conversation or " +
     "Dictate. Replies are still read.";
@@ -93,7 +92,7 @@
     }
 
     function button(place, serial) {
-      var action = shownAction(), words = place === PLACE.DRIVE ? SHORT : LONG;
+      var action = shownAction(), words = LONG;
       var btn = opts.el("button", { type: "button", "class": CLASS[place], "data-pause-action": action,
         "data-pause-place": place, "data-bound": identity(action, serial), text: words[action] });
       // A retired page offers no pause control, and one still in reach (a
