@@ -1918,8 +1918,12 @@ revokes results immediately, but is not release. A pause calls `quiet()`, not
 the attachment gives up for that utterance, but its acoustic evidence (that a
 session ran, and when) stays until the utterance's own terminal event or a page
 cancel, so a reply that ends suspiciously early after a pause is still
-classified below, and the pause itself never suspends the listener. The reply
-being read gets no listener back on resume; the next reply does. The stop-only listener
+classified below, and the pause itself never suspends the listener. A reply
+already attached when Pause is tapped gives up its listener for good: a
+resume does not bring it back. A reply that starts under an existing pause
+has no listener while the pause is on; if the pause is ended and the usual
+start conditions then hold (for example when a Dictate recognizer's delayed
+`end` releases the mic), it can get one mid-playback. The stop-only listener
 rechecks the current reply on release; if a drafting recognizer never
 releases, the reply can still play and be stopped by tap, with no timeout.
 Drafting recognizers do not wait for other drafting recognizers to release.
@@ -2002,7 +2006,13 @@ finger that went down on Dictate's Stop therefore cannot start a Dictate when
 the control flipped under it, and no press from before a pause changed can
 undo it. A click with no press before it (keyboard or assistive activation)
 is validated against the binding the control shows now; a click that follows
-a press on another control never acts.
+a press on another control, in any control group, never acts, because one
+press tracker serves the whole document. A held key presses once, at its first
+keydown: autorepeat keeps that press and never authorizes what the control
+shows after it changed, so releasing a held Space on Dictate's Stop cannot
+start a Dictate. A retired page (after a 412) shows no pause control, and one
+still in reach changes and confirms nothing. While the conversation is parked
+the overlay's spoken-command hint is hidden, since no mic is open to hear it.
 
 Storage. The choice is kept in `localStorage["desk.listenpause"]`. It is read
 once per document, the first time this page becomes the live page (after the
@@ -2490,7 +2500,8 @@ have heard its own speech (see Late sound); the voice failed; the hub
 restarted; the session changed or went away; sends are off; voice confirm
 is off; the hub's lock store failed; the session is busy; another request
 reached the session; not sent: <reason>; delivery is unknown; check the
-session; the request ended without a reply; no reply came in ten minutes.
+session; the request ended without a reply; no reply came in ten minutes;
+listening was paused for ten minutes (silent, see Pause above).
 Only the eight in the closing cue's list are ever spoken; the screen shows
 every one. A conversation that ended never resumes when the link returns.
 Whatever ends a conversation while its send POST is out with no answer,

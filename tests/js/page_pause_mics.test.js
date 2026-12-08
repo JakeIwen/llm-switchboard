@@ -121,6 +121,37 @@ for (const early of [true, false]) {
   });
 }
 
+test("a reply attached when Pause is tapped never gets its listener back; one started under the pause can, after a resume", async () => {
+  // Attached before the pause: it gave up for this reply, resume or not.
+  const first = await paired(), r1 = reply("r1", "Words ".repeat(12));
+  await after(first, [r1]);
+  first.utt().fire("start");
+  pauseNow(first);
+  control.page(first).click();
+  await first.advance(LIMITS.STOP_RESTART_MS * 3);
+  first.rec().end();
+  await first.advance(LIMITS.STOP_RESTART_MS * 3);
+  assert.equal(first.recs.length, 1, "no stop-only recognizer for the reply being read");
+
+  // Started under the pause: no listener while it is on; the Dictate
+  // recognizer's delayed end after the pause was ended releases the mic, and
+  // the usual start conditions then hold mid-playback.
+  const h = await paired();
+  h.$("dictate").click();
+  await h.answer(PATH.TICKET, 200, { ticket: "t" });
+  const dictation = h.rec();
+  pauseNow(h);
+  await after(h, [reply("r2", "Words ".repeat(12))]);
+  h.utt().fire("start");
+  assert.equal(h.recs.length, 1, "no listener while paused");
+  control.page(h).click();
+  assert.equal(h.pause.on(), false);
+  assert.equal(h.recs.length, 1, "ending the pause alone starts none");
+  dictation.end();
+  await settle();
+  assert.equal(h.recs.length, 2, "the release of the mic starts one mid-playback");
+});
+
 // ---- Commit points -------------------------------------------------------
 
 test("Start refused after its preliminary blocker passed leaves the pause on", async () => {
