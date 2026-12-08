@@ -712,6 +712,7 @@
       audio.stopSpeaking();
     });
     startup.halt();
+    pause.render();
     ["desk", "settings", "startup"].forEach(function (id) { $(id).inert = true; });
     setConn("offline", "Stopped");
   }

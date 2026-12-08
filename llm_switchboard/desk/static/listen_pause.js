@@ -96,7 +96,10 @@
       var action = shownAction(), words = place === PLACE.DRIVE ? SHORT : LONG;
       var btn = opts.el("button", { type: "button", "class": CLASS[place], "data-pause-action": action,
         "data-pause-place": place, "data-bound": identity(action, serial), text: words[action] });
-      bindAction(btn, function () { change(action === ACTION.PAUSE, false); }, function () {
+      // A retired page offers no pause control, and one still in reach (a
+      // press from before) changes and confirms nothing: the choice could not
+      // be saved, so a confirmation would be false.
+      bindAction(btn, function () { if (opts.writable()) change(action === ACTION.PAUSE, false); }, function () {
         return identity(shownAction(), serial === undefined ? undefined : opts.conv.view().serial);
       }, opts.changed);
       return btn;
@@ -105,7 +108,7 @@
     // The overlay's control while the conversation is active (Drive's goes
     // in its command row), or null.
     function overlayControl(v, drive) {
-      return v.active ? button(drive ? PLACE.DRIVE : PLACE.OVERLAY, v.serial) : null;
+      return v.active && opts.writable() ? button(drive ? PLACE.DRIVE : PLACE.OVERLAY, v.serial) : null;
     }
 
     // A static control whose tap can end a pause (Dictate, Start
@@ -116,7 +119,7 @@
     }
 
     function render() {
-      $("listen-pause").hidden = !loaded || !opts.shown();
+      $("listen-pause").hidden = !loaded || !opts.shown() || !opts.writable();
       $("listen-pause-line").textContent = paused ? LINE : "";
       $("listen-pause-line").hidden = !paused;
       NOTES.forEach(function (id) { $(id).textContent = note; $(id).hidden = !note; });
