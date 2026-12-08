@@ -2015,15 +2015,17 @@ that pointer; window blur or a hidden page forgets all gestures and the held
 key. A click with a finite, positive pointer ID matches only that ID; a
 contradictory ID never falls back to another press. Without an ID, the click
 looks for a gesture that began on the clicked control: a key first, otherwise
-the newest pointer. That lets a touch click with an ID of -1 or no pointer
-metadata finish its own gesture. A bound control's click consumes only the
-attributed gesture, even when the click is refused. An unbound element's
-click consumes a gesture only if that gesture began on the element. With no
-gestures anywhere, a click without an explicit ID or a mouse, touch or pen
-type is press-free and checked against the binding shown now. A retired
-page (after a 412) shows no pause control, and one still in reach changes
-and confirms nothing. While the conversation is parked the overlay's
-spoken-command hint is hidden, since no mic is open to hear it.
+the newest pointer. That lets a touch click with an ID of -1 or only a
+positive click count finish its own gesture before expiry. A bound
+control's click consumes only the attributed gesture, even when the click
+is refused. An unbound element's click consumes a gesture only if that
+gesture began on the element. A positive finite pointer ID, a mouse, touch
+or pen type, or a positive click count (`detail`) is pointer metadata. With
+no gestures anywhere, only a click without any of that metadata is press-free
+and checked against the binding shown now. A retired page (after a 412)
+shows no pause control, and one still in reach changes and confirms nothing.
+While the conversation is parked the overlay's spoken-command hint is
+hidden, since no mic is open to hear it.
 
 Storage. The choice is kept in `localStorage["desk.listenpause"]`. It is read
 once per document, the first time this page becomes the live page (after the
