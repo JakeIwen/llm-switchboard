@@ -501,7 +501,10 @@ test("a start() with no audiostart is ended by the watchdog", async () => {
   const h = harness();
   h.autoAudio = false;
   await listening(h);
+  // The first opening of a conversation may find a cold recognition service.
   await h.alive(LIMITS.WATCHDOG_MS);
+  assert.equal(h.phase(), PHASE.LISTENING);
+  await h.alive(LIMITS.WATCHDOG_COLD_MS - LIMITS.WATCHDOG_MS);
   assert.equal(h.view().reason, REASON.REC_HUNG);
   assert.equal(h.rec().aborts, 1);
 });

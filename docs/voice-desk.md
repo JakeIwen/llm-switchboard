@@ -2261,9 +2261,18 @@ may still be speaking; wait until it is quiet.
   the first `error` of the Play or reply speech playing cancels speech too,
   and makes sound uncertain. Every cancel the page issues goes
   through the one tracker (`sound_tracker.js`), which marks what it stopped.
-- A recognizer that hasn't reported audio 5 s after `start()`, any
-  recognition error but `no-speech`, a failed `start()`, or three restarts
-  in a row that each end within a second end the conversation.
+- A recognizer that hasn't reported audio 5 s after `start()` (12 s for a
+  cold start), any recognition error but `no-speech`, a failed `start()`, or three restarts
+  in a row that each end within a second end the conversation. A start is
+  cold when the conversation has had no `audiostart` yet or its latest was
+  more than 30 s before this opening (the first opening after Start, a
+  Resume after a long pause, the opening after a long reply): the system
+  recognition service may need that long to wake, and the tablet (Android
+  7.1.1, Chrome 119) opened audio 7.3 s after the first start following an
+  idle spell, while later starts took 0.7 s or less. The page shows "Waiting
+  for the mic." meanwhile. The rule is `watchdogMs` in
+  `conversation_logic.js`, with `WATCHDOG_MS`, `WATCHDOG_COLD_MS` and
+  `COLD_AFTER_MS`; a late `audiostart` after the end is still not honoured.
 - Idle: three minutes without a final result or tapped command. A tapped
   command restarts idle, not the turn limit. Turn: five minutes from the
   turn's first mic opening, which nothing resets (read-backs and
@@ -2316,7 +2325,7 @@ may still be speaking; wait until it is quiet.
   the step limit (Start's snapshot, the wake lock, the grant, the ticket),
   the beat abort, the send deadline, the 30 s wait for the request to appear
   and the ten-minute reply wait; freshness, the turn limit and the idle limit
-  are absolute too. The recognizer's 5 s `audiostart` watchdog and the
+  are absolute too. The recognizer's `audiostart` watchdog (5 s, 12 s when cold) and the
   speech-end limit are not: each bounds the wait for proof that a browser
   object is alive, and a late event is that proof.
 - Each start step (the snapshot, the wake lock, the grant) and the ticket
@@ -2363,7 +2372,7 @@ said stop listening; End was tapped; nothing was heard for three minutes;
 the turn took over five minutes; no reply came in ten minutes; speech
 recognition failed (the recognizer's error, a `start()` that threw, or a
 mic that would have opened inside the guard); speech recognition did not
-start (the 5 s watchdog); speech recognition keeps stopping. Even then it
+start (the 5 s watchdog, 12 s when cold); speech recognition keeps stopping. Even then it
 is spoken only while the page is visible and not being closed or frozen,
 has a voice, still holds a fresh grant and has no unsettled cut on the
 way, and the grant is released when it ends. A reason added to the

@@ -40,6 +40,13 @@
     // A start() that brings no audiostart in this time ends the conversation:
     // the restart gap measured 160 to 220 ms to audiostart, so this is a hang.
     WATCHDOG_MS: 5000,
+    // The first start of a conversation, and any start more than COLD_AFTER_MS
+    // after the latest audiostart, may find the system recognition service
+    // cold: the tablet (Android 7.1.1, Chrome 119) opened audio 7.3 s after
+    // the first start following an idle spell; the next took 0.7 s. Those get
+    // the longer limit while the page shows "Waiting for the mic."
+    WATCHDOG_COLD_MS: 12000,
+    COLD_AFTER_MS: 30000,
     IDLE_MS: 3 * 60 * 1000,
     TURN_MS: 5 * 60 * 1000,
     ACK_WAIT_MS: 30 * 1000,

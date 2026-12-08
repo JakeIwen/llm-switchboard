@@ -125,7 +125,7 @@ for (const [reason, trigger] of Object.entries({
     await begin(h);
     await h.answer(PATH.GRANT, 200, { grant: G.g1, expires_in: 15 });
     assert.equal(h.state(), "Waiting for the mic.");
-    await h.advance(L.LIMITS.WATCHDOG_MS);
+    await keepBeating(h, L.LIMITS.WATCHDOG_COLD_MS);
   },
   [REASON.REC_LOOP]: async (h) => {
     await listening(h);

@@ -106,7 +106,7 @@ test("a start takes a snapshot, the wake lock and the grant, then opens the mic 
   assert.ok(has(m.ev(EV.WAKE_OK), FX.GRANT));
   const fx = m.ev(EV.GRANT_OK, { startedAt: m.now, ctx: { selectedId: "s1", visible: true } });
   assert.equal(m.phase(), PHASE.LISTENING);
-  for (const [name, ms] of [[TIMER.TURN, LIMITS.TURN_MS], [TIMER.IDLE, LIMITS.IDLE_MS], [TIMER.WATCHDOG, LIMITS.WATCHDOG_MS]]) {
+  for (const [name, ms] of [[TIMER.TURN, LIMITS.TURN_MS], [TIMER.IDLE, LIMITS.IDLE_MS], [TIMER.WATCHDOG, LIMITS.WATCHDOG_COLD_MS]]) {
     assert.ok(has(fx, FX.TIMER, { name: name, ms: ms }), name);
   }
   assert.ok(has(fx, FX.LISTEN));

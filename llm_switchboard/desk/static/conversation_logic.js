@@ -79,7 +79,7 @@
       // Set by a pause until a mic opens: the opening a resume makes (an
       // OPEN), and when the pause limit falls due once parked.
       pendingOpen: null, pauseAt: null,
-      quickEnds: 0, listenAt: null, freshUntil: 0, snap: null,
+      quickEnds: 0, listenAt: null, audioAt: null, freshUntil: 0, snap: null,
       // The drafting deadlines as absolute times; their timers may fire late.
       turnAt: null, idleAt: null,
       reason: null,
@@ -98,6 +98,13 @@
       // when a start replaced it, which nothing settles.
       handedOff: {}, lostSend: false
     };
+  }
+
+  // The start watchdog's limit for a mic opening at `now`: a cold start (no
+  // audiostart yet this conversation, or the latest long ago) gets longer.
+  function watchdogMs(c, now) {
+    var cold = c.audioAt === null || now - c.audioAt > LIMITS.COLD_AFTER_MS;
+    return cold ? LIMITS.WATCHDOG_COLD_MS : LIMITS.WATCHDOG_MS;
   }
 
   function active(c) { return c.phase !== PHASE.OFF && c.phase !== PHASE.ENDED; }
@@ -230,7 +237,7 @@
       fx.push(timer(TIMER.TURN, LIMITS.TURN_MS), timer(TIMER.IDLE, LIMITS.IDLE_MS));
     }
     c.listenAt = ev.now;
-    fx.push({ fx: FX.LISTEN }, timer(TIMER.WATCHDOG, LIMITS.WATCHDOG_MS));
+    fx.push({ fx: FX.LISTEN }, timer(TIMER.WATCHDOG, watchdogMs(c, ev.now)));
   }
 
   function closeMic(fx) { fx.push({ fx: FX.STOP_LISTEN }, clearTimer(TIMER.WATCHDOG), { fx: FX.INTERIM, text: "" }); }
@@ -432,7 +439,8 @@
     fx.push(clearTimer(TIMER.IDLE), clearTimer(TIMER.TURN), { fx: FX.TICKET });
   }
 
-  function onRecAudiostart(c, fx) {
+  function onRecAudiostart(c, fx, ev) {
+    if (c.phase === PHASE.LISTENING) c.audioAt = ev.now;
     if (c.phase === PHASE.LISTENING) fx.push(clearTimer(TIMER.WATCHDOG));
   }
 
@@ -759,7 +767,7 @@
     LIMITS: LIMITS, TIMER: TIMER, SAY: SAY, FX: FX, EV: EV, COMMAND: COMMAND, PHRASES: V.PHRASES, CUE: CUE, REASON: REASON,
     BLOCKER: BLOCKER, SPEECH_DEADLINE_FACTOR: SPEECH_DEADLINE_FACTOR, SPOKEN_ENDS: SPOKEN_ENDS,
     GRANT_ID: GRANT_ID, DELIVERY: DELIVERY, targetProblem: targetProblem, awaitsSend: awaitsSend,
-    initial: initial, reduce: reduce, active: active, fresh: fresh, renew: renew, withDetail: withDetail,
+    watchdogMs: watchdogMs, initial: initial, reduce: reduce, active: active, fresh: fresh, renew: renew, withDetail: withDetail,
     ownUnresolved: function (c) { return sendUnsettled(c, false) || hasOwnHandoff(c); },
     startBlocker: G.startBlocker, targetStartBlocker: G.targetStartBlocker, deviceStartBlocker: G.deviceStartBlocker,
     outstanding: function (rq) { return !!OUTSTANDING[rq.state]; }, currentReply: currentReply, forget: forget, unresolved: unresolved,
