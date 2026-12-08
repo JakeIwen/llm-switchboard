@@ -1997,29 +1997,31 @@ listening** beside End conversation, in Drive **Pause** / **Resume** in the
 command row. They are enabled in every active phase, `starting` included, and
 absent once the conversation has ended.
 
-Press binding. One tracker serves the whole document. Any pointer-down or
-fresh Enter or Space key-down starts a press, even on a button or element
-that has no action bound by the tracker. Typing in a text-entry control,
-including autorepeat, leaves the tracker alone. A press keeps only the
-origin's identity and the binding it showed: for a pause control this
-includes the action and pause revision, and for an overlay pause control it
-also includes the conversation's serial. While the press is outstanding or
-just released, a click on a bound control acts only on that same control
-with the same binding. Otherwise it does nothing and the page renders again
-where the action needs a refresh. A held key presses once, at its first
-key-down; autorepeat cannot authorize a changed action. A finger or key
-that went down on Dictate's Stop therefore cannot start Dictate when the
-control changes underneath it.
+Press binding. One tracker serves the whole document. Each pointer-down gets
+its own gesture; a fresh Enter or Space key-down outside text entry gets a
+key gesture. A held key cannot take a new binding through autorepeat. A
+press records the origin's identity and binding without keeping the element;
+only an enabled bound control (not disabled or `aria-disabled`) is eligible
+at press time. Its click can act only on that same control while it is still
+enabled and shows the same binding. For Pause and Resume the binding includes
+the action and pause revision, and on the overlay also the conversation's
+serial. A press on Dictate's Stop cannot start Dictate after it changes, and
+a press that began while Dictate was disabled cannot start it later.
 
-A click anywhere consumes the press. Pointer cancellation, window blur or
-a hidden page forgets both the press and the held key. A release keeps its
-original binding, even over a different control, for up to one second so a
-touch click can arrive in a later task. If no click comes, that released
-press expires. With no outstanding press, a click (such as an assistive
-activation) is checked against the binding shown now. A retired page (after
-a 412) shows no pause control, and one still in reach changes and confirms
-nothing. While the conversation is parked the overlay's spoken-command
-hint is hidden, since no mic is open to hear it.
+A release anywhere keeps its own gesture, including a key released after a
+focus move to a text field. It expires after one second without a click so a
+touch click can arrive in a later task. Pointer cancellation forgets just
+that pointer; window blur or a hidden page forgets all gestures and the held
+key. A click with pointer metadata matches its pointer ID, or the one
+outstanding pointer gesture if the ID doesn't match and there is exactly
+one. It never acts without a matching gesture. A click without pointer
+metadata can use a key gesture but cannot borrow a pointer gesture. A click
+consumes only its own matched gesture, even outside the bound controls. With
+no gestures and no pointer metadata, a press-free activation is checked
+against the binding shown now. A retired page (after a 412) shows no pause
+control, and one still in reach changes and confirms nothing. While the
+conversation is parked the overlay's spoken-command hint is hidden, since
+no mic is open to hear it.
 
 Storage. The choice is kept in `localStorage["desk.listenpause"]`. It is read
 once per document, the first time this page becomes the live page (after the
