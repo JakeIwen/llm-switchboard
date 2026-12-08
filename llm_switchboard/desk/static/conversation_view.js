@@ -26,9 +26,9 @@
   // While listening is paused page-wide (listen_pause.js): parked where the
   // mic would have opened, a resume waiting for its guard (the flag already
   // off), and what every other active phase's sentence gains.
-  var PAUSED_TEXT = "Listening is paused. Tap Resume to talk.";
+  var PAUSED_TEXT = "The mic is muted. Tap Unmute the mic to talk.";
   var OPENING_TEXT = "Opening the mic.";
-  var STAYS_PAUSED = " Listening will stay paused.";
+  var STAYS_PAUSED = " The mic will stay muted.";
   // Start conversation shows one action; the pause revision does the rest.
   var START_ACTION = "start";
 

@@ -6,7 +6,7 @@ const { paired, snap, settle, PATH, L } = require("./page_harness.js");
 const { G } = require("./grant_ids.js");
 
 const KEY = "desk.listenpause";
-const LINE = "Listening is paused. No mic opens until you tap Resume listening, Tap to talk, Start conversation or " +
+const LINE = "The mic is muted. No mic opens until you tap Unmute the mic, Tap to talk, Start conversation or " +
   "Dictate. Replies are still read.";
 const UNSAVED = "This change may not survive a reload.";
 const DRIVE = { hash: "#drive" };
@@ -42,7 +42,7 @@ function tap(h, node) {
 // Paused from the page-level control, which then offers Resume.
 function pauseNow(h) {
   control.page(h).click();
-  assert.equal(control.page(h).textContent, "Resume listening");
+  assert.equal(control.page(h).textContent, "Unmute the mic");
 }
 
 // A Start from Desk or a Drive tile, through to the open mic.

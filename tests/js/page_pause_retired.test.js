@@ -17,7 +17,7 @@ test("after a 412 no pause control can be used and nothing is latched or confirm
   const page = control.page(h);
   if (page) { page.click(); tap(h, page); }
   assert.equal(h.pause.on(), false, "no latch");
-  assert.equal(page ? page.textContent : "Pause listening", "Pause listening", "no label change");
+  assert.equal(page ? page.textContent : "Mute the mic", "Mute the mic", "no label change");
   assert.equal(h.$("listen-pause-line").textContent, "", "no paused line");
   assert.deepEqual(h.store, before);
   assert.equal(h.store[KEY], undefined);

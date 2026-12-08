@@ -47,7 +47,7 @@ test("callbacks that run synchronously inside a tapped pause already see it", as
   control.overlay(h).click();
   await settle();
   await h.advance(LIMITS.GUARD_MS * 4);
-  assert.equal(h.state(), "Listening is paused. Tap Resume to talk.");
+  assert.equal(h.state(), "The mic is muted. Tap Unmute the mic to talk.");
   assert.equal(h.recs.length, 1);
   assert.equal(h.counts().starts, 1);
   assert.equal(h.$("conv-draft").textContent, "hello");
@@ -71,7 +71,7 @@ test("no recognizer of any kind starts while paused: a conversation's reply, Pla
   conv.utt().fire("end");
   await conv.advance(LIMITS.GUARD_MS * 4);
   assert.equal(conv.recs.length, recs, "no stop-only or drafting recognizer");
-  assert.equal(conv.state(), "Listening is paused. Tap Resume to talk.");
+  assert.equal(conv.state(), "The mic is muted. Tap Unmute the mic to talk.");
 
   // Play on Desk.
   const play = await pairedPaused(snap({ requests: [reply("r")] }));
@@ -183,7 +183,7 @@ test("Start ends the pause once accepted: a refused grant afterwards keeps it cl
   const h = await pairedPaused();
   h.$("conv-start").click();
   assert.equal(h.pause.on(), false);
-  assert.equal(control.overlay(h).textContent, "Pause listening");
+  assert.equal(control.overlay(h).textContent, "Mute the mic");
   await h.answer(PATH.STATE, 200, snap());
   await h.answer(PATH.GRANT, 409, { error: "another page holds the conversation" });
   assert.match(h.state(), /^Conversation ended/);
@@ -199,14 +199,14 @@ test("a late Start never clears a newer pause: paused again while starting, the 
   assert.equal(h.pause.on(), true);
   await h.answer(PATH.STATE, 200, snap());
   await h.answer(PATH.GRANT, 200, { grant: G.g1, expires_in: 15 });
-  assert.equal(h.$("drive-phase").textContent, "PAUSED");
+  assert.equal(h.$("drive-phase").textContent, "MUTED");
   assert.equal(h.recs.length, 0);
   assert.equal(h.pause.on(), true);
 });
 
 // ---- Drive and the conversation's ends ---------------------------------
 
-test("Resume listening leaves a Drive reading pause and an open overlay alone", async () => {
+test("Unmute the mic leaves a Drive reading pause and an open overlay alone", async () => {
   const h = await paired(undefined, DRIVE);
   h.cancelTiming = "never";
   await after(h, [reply("r")]);
@@ -251,7 +251,7 @@ test("the pause limit ends a Drive conversation silently with the tone once, kee
   const h = await listening(await paired(undefined, DRIVE), true);
   control.drive(h).click();
   await cueEnds(h);
-  assert.equal(h.$("drive-phase").textContent, "PAUSED");
+  assert.equal(h.$("drive-phase").textContent, "MUTED");
   await keepBeating(h, LIMITS.PAUSE_MS);
   assert.equal(h.state(), ended(REASON.PAUSED));
   assert.equal(h.contexts[0].notes.length, 2, "the tone, once");
@@ -260,7 +260,7 @@ test("the pause limit ends a Drive conversation silently with the tone once, kee
   assert.equal(h.pause.on(), true);
   h.$("conv-end").click();
   assert.equal(h.$("conv-overlay").hidden, true);
-  assert.equal(control.page(h).textContent, "Resume listening");
+  assert.equal(control.page(h).textContent, "Unmute the mic");
   await h.advance(LIMITS.GUARD_MS);
   await after(h, [reply("later")]);
   await h.advance(0);
@@ -279,7 +279,7 @@ test("a 401 while paused: the conversation ends, the pause stays across the new 
   await h.advance(2000);
   await h.answer(PATH.STATE, 200, snap());
   assert.equal(h.pause.on(), true);
-  assert.equal(control.page(h).textContent, "Resume listening");
+  assert.equal(control.page(h).textContent, "Unmute the mic");
 });
 
 test("a 412 while paused retires the page with the pause on and nothing written", async () => {

@@ -37,7 +37,7 @@ test("the spoken command latches the flag before the recognizer's abort and befo
   const h = await listening(harness({ pause: true }));
   await h.hear("hello");
   const rec = h.rec(), said = h.said.length;
-  await h.hear("Pause listening");
+  await h.hear("Mute the mic");
   assert.deepEqual(h.order.slice(-3), [["pauseOn"], ["abort", true], ["speak", CUE.PAUSED, true]]);
   assert.equal(h.pauseOns, 1);
   assert.equal(rec.aborts, 1);
@@ -91,7 +91,7 @@ test("results after the pause in the same recognition event never reach the redu
   const seen = [], reduce = L.reduce;
   L.reduce = (c, ev) => { seen.push(ev.type); return reduce(c, ev); };
   try {
-    results(h.rec(), ["pause listening", "send it", "secret words"]);
+    results(h.rec(), ["mute the mic", "send it", "secret words"]);
     await flush();
   } finally {
     L.reduce = reduce;
@@ -197,6 +197,6 @@ test("with no pause dependencies the view reports no pause and FX.PAUSE_ON is ha
   const h = await listening(harness());
   assert.equal(h.view().listenPaused, false);
   assert.equal(h.view().opening, false);
-  await h.hear("pause listening");
+  await h.hear("mute the mic");
   assert.equal(h.utt().text, CUE.PAUSED);
 });

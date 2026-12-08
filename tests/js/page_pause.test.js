@@ -18,7 +18,7 @@ for (const view of ["Desk", "Drive"]) {
     const h = await paired(undefined, view === "Drive" ? DRIVE : {});
     assert.equal(h.document.body.getAttribute("data-view"), view === "Drive" ? "drive" : null);
     assert.equal(h.$("listen-pause").hidden, false);
-    assert.equal(control.page(h).textContent, "Pause listening");
+    assert.equal(control.page(h).textContent, "Mute the mic");
     assert.equal(h.$("listen-pause-line").hidden, true);
     assert.equal(h.store[KEY], undefined, "loading wrote nothing");
     pauseNow(h);
@@ -27,28 +27,28 @@ for (const view of ["Desk", "Drive"]) {
     assert.equal(h.store[KEY], "on");
     assert.deepEqual(reachable(h), [control.page(h)]);
     control.page(h).click();
-    assert.equal(control.page(h).textContent, "Pause listening");
+    assert.equal(control.page(h).textContent, "Mute the mic");
     assert.equal(h.$("listen-pause-line").hidden, true);
     assert.equal(h.store[KEY], "off");
   });
 }
 
-test("Desk overlay: Pause listening beside End, the paused and opening words, one control per action", async () => {
+test("Desk overlay: Mute the mic beside End, the paused and opening words, one control per action", async () => {
   const h = await listening(await paired());
   assert.equal(h.$("page").inert, true);
   assert.deepEqual(reachable(h), [control.overlay(h)]);
-  assert.equal(control.overlay(h).textContent, "Pause listening");
+  assert.equal(control.overlay(h).textContent, "Mute the mic");
   assert.equal(control.drive(h), null);
-  assert.match(h.$("conv-commands").textContent, /"Pause listening"/);
+  assert.match(h.$("conv-commands").textContent, /"Mute the mic"/);
   const rec = h.rec();
   control.overlay(h).click();
   assert.equal(rec.aborts, 1);
   assert.equal(h.utt().text, CUE.PAUSED);
-  assert.equal(control.overlay(h).textContent, "Resume listening");
-  assert.equal(h.state(), "Speaking. The mic is closed. Listening will stay paused.");
+  assert.equal(control.overlay(h).textContent, "Unmute the mic");
+  assert.equal(h.state(), "Speaking. The mic is closed. The mic will stay muted.");
   h.utt().fire("end");
   await settle();
-  assert.equal(h.state(), "Listening is paused. Tap Resume to talk.");
+  assert.equal(h.state(), "The mic is muted. Tap Unmute the mic to talk.");
   assert.equal(h.$("conv-state").getAttribute("data-phase"), PHASE.PAUSED);
   assert.equal(h.$("conv-end").hidden, false);
   assert.equal(h.$("conv-end").textContent, "End conversation");
@@ -56,7 +56,7 @@ test("Desk overlay: Pause listening beside End, the paused and opening words, on
   assert.deepEqual(reachable(h), [control.overlay(h)]);
   control.overlay(h).click();
   assert.equal(h.state(), "Opening the mic.");
-  assert.equal(control.overlay(h).textContent, "Pause listening");
+  assert.equal(control.overlay(h).textContent, "Mute the mic");
   await h.advance(L.LIMITS.GUARD_MS);
   assert.equal(h.state(), "Listening.");
   assert.equal(h.recs.length, 2);
@@ -66,22 +66,22 @@ test("Desk overlay: Pause listening beside End, the paused and opening words, on
   assert.deepEqual(reachable(h), []);
 });
 
-test("Drive overlay: Pause and Resume in the command row, PAUSED and OPENING, Stop and End reachable", async () => {
+test("Drive overlay: Pause and Resume in the command row, MUTED and OPENING, Stop and End reachable", async () => {
   const h = await listening(await paired(undefined, DRIVE), true);
   assert.equal(control.overlay(h), null);
   assert.deepEqual(reachable(h), [control.drive(h)]);
-  assert.equal(control.drive(h).textContent, "Pause listening");
+  assert.equal(control.drive(h).textContent, "Mute the mic");
   assert.equal(control.drive(h).disabled, false);
   control.drive(h).click();
-  assert.equal(control.drive(h).textContent, "Resume listening");
+  assert.equal(control.drive(h).textContent, "Unmute the mic");
   h.utt().fire("end");
   await settle();
-  assert.equal(h.$("drive-phase").textContent, "PAUSED");
+  assert.equal(h.$("drive-phase").textContent, "MUTED");
   control.drive(h).click();
   assert.equal(h.$("drive-phase").textContent, "OPENING");
-  assert.equal(control.drive(h).textContent, "Pause listening");
+  assert.equal(control.drive(h).textContent, "Mute the mic");
   control.drive(h).click();
-  assert.equal(h.$("drive-phase").textContent, "PAUSED");
+  assert.equal(h.$("drive-phase").textContent, "MUTED");
   control.drive(h).click();
   await h.advance(L.LIMITS.GUARD_MS);
   assert.equal(h.$("drive-phase").textContent, "LISTENING");
@@ -100,7 +100,7 @@ test("Drive overlay: Pause and Resume in the command row, PAUSED and OPENING, St
   assert.deepEqual(reachable(h), [control.drive(h)]);
   assert.equal(control.drive(h).disabled, false);
   assert.equal(h.$("conv-end").hidden, false);
-  assert.match(h.state(), / Listening will stay paused\.$/);
+  assert.match(h.state(), / The mic will stay muted\.$/);
 });
 
 test("STARTING: the overlay control is there and enabled, and the grant parks", async () => {
@@ -110,10 +110,10 @@ test("STARTING: the overlay control is there and enabled, and the grant parks", 
   assert.equal(h.state(), "Starting. The mic is closed.");
   assert.equal(control.overlay(h).disabled, false);
   control.overlay(h).click();
-  assert.equal(h.state(), "Starting. The mic is closed. Listening will stay paused.");
+  assert.equal(h.state(), "Starting. The mic is closed. The mic will stay muted.");
   await h.answer(PATH.STATE, 200, snap());
   await h.answer(PATH.GRANT, 200, { grant: G.g1, expires_in: 15 });
-  assert.equal(h.state(), "Listening is paused. Tap Resume to talk.");
+  assert.equal(h.state(), "The mic is muted. Tap Unmute the mic to talk.");
   assert.equal(h.recs.length, 0);
 });
 
@@ -121,10 +121,10 @@ test("STARTING: the overlay control is there and enabled, and the grant parks", 
 
 test("a stored pause survives a reload; a stored resume does too", async () => {
   const on = await paired(undefined, { stored: { [KEY]: "on" } });
-  assert.equal(control.page(on).textContent, "Resume listening");
+  assert.equal(control.page(on).textContent, "Unmute the mic");
   assert.equal(on.$("listen-pause-line").textContent, LINE);
   const off = await paired(undefined, { stored: { [KEY]: "off" } });
-  assert.equal(control.page(off).textContent, "Pause listening");
+  assert.equal(control.page(off).textContent, "Mute the mic");
 });
 
 test("a read that throws starts paused and says so", async () => {
@@ -135,7 +135,7 @@ test("a read that throws starts paused and says so", async () => {
   await h.answer("/desk/api/activation", 200, { prior: "e.0" });
   await h.answer("/desk/api/activate", 200, { activation: "act1" });
   await h.answer(PATH.STATE, 200, snap());
-  assert.equal(control.page(h).textContent, "Resume listening");
+  assert.equal(control.page(h).textContent, "Unmute the mic");
   assert.match(h.$("listen-pause-note").textContent, /could not be read/);
 });
 
@@ -152,7 +152,7 @@ test("a write that throws keeps the choice in memory and says so, in the overlay
   assert.equal(h.$("conv-pause-note").hidden, false);
   assert.equal(h.$("conv-pause-note").textContent, UNSAVED);
   const reloaded = await paired(undefined, { stored: { ...h.store } });
-  assert.equal(control.page(reloaded).textContent, "Pause listening");
+  assert.equal(control.page(reloaded).textContent, "Mute the mic");
 });
 
 test("a write that throws over a stored off stays paused through a 401 and a new pairing: a fresh reply opens no listener", async () => {
@@ -160,7 +160,7 @@ test("a write that throws over a stored off stays paused through a 401 and a new
   h.storageThrows.set = true;
   pauseNow(h);
   await repaired(h);
-  assert.equal(control.page(h).textContent, "Resume listening");
+  assert.equal(control.page(h).textContent, "Unmute the mic");
   last(h, POLL).answer(200, snap({ requests: [reply("fresh")] }));
   await settle();
   assert.equal(h.utt().text, "A reply.");
@@ -183,7 +183,7 @@ test("two tabs: the waiting tab reads the choice at its activation and writes no
   assert.equal(shared[KEY], "on");
   await second.releaseLock();
   await second.answer(PATH.STATE, 200, snap());
-  assert.equal(control.page(second).textContent, "Resume listening");
+  assert.equal(control.page(second).textContent, "Unmute the mic");
   assert.equal(shared[KEY], "on");
 });
 

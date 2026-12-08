@@ -8,7 +8,7 @@
     [ACTION.STOP]: L.PHRASES[L.EV.STOP_REPLY] });
   var PHASE_WORD = Object.freeze({ [L.PHASE.STARTING]: "STARTING", [L.PHASE.LISTENING]: "LISTENING",
     [L.PHASE.READING]: "SPEAKING", [L.PHASE.SPEAKING]: "SPEAKING", [L.PHASE.STOPPING]: "SPEAKING", [L.PHASE.SENDING]: "SENDING",
-    [L.PHASE.WAITING]: "WAITING", [L.PHASE.PAUSED]: "PAUSED", [L.PHASE.ENDED]: "ENDED" });
+    [L.PHASE.WAITING]: "WAITING", [L.PHASE.PAUSED]: "MUTED", [L.PHASE.ENDED]: "ENDED" });
   var ORDINARY = Object.freeze([L.REASON.STOPPED, L.REASON.END_TAPPED, L.REASON.IDLE]);
   var SWITCH_BLOCKERS = Object.freeze({ draft: "empty the draft", review: "finish or discard the review",
     dictating: "stop dictation", settings: "close Settings", confirmation: "finish or cancel the confirmation",
@@ -56,7 +56,7 @@
     return v.phase === L.PHASE.ENDED && !v.ownUnresolved && ORDINARY.indexOf(v.reason) !== -1;
   }
 
-  // The overlay's phase word: parked with listening paused is PAUSED, and a
+  // The overlay's phase word: parked with the mic muted is MUTED, and a
   // resume waiting for its guard (the flag already off) is OPENING.
   function phaseWord(v) {
     if (v.waitingForMic) return "WAITING FOR MIC";

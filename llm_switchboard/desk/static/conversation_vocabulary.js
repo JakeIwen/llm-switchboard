@@ -115,12 +115,13 @@
 
   var SPEECH_TERMINAL = Object.freeze({ END: "end", ERROR: "error", WATCHDOG: "watchdog" });
   var SPEECH_ERROR = Object.freeze({ INTERRUPTED: "interrupted", CANCELED: "canceled", NOT_ALLOWED: "not-allowed" });
+  // PAUSE is the internal name of the spoken "mute the mic" command (PHRASES).
   var COMMAND = Object.freeze({ SEND: "send", SCRATCH: "scratch", READBACK: "readback", STOP: "stop", PAUSE: "pause" });
 
   // Both the recognizers and the controls take their phrases from here.
   var PHRASES = Object.freeze({
     [COMMAND.SEND]: "Send it", [COMMAND.SCRATCH]: "Scratch that",
-    [COMMAND.READBACK]: "Read it back", [COMMAND.STOP]: "Stop listening", [COMMAND.PAUSE]: "Pause listening",
+    [COMMAND.READBACK]: "Read it back", [COMMAND.STOP]: "Stop listening", [COMMAND.PAUSE]: "Mute the mic",
     [EV.STOP_REPLY]: "Stop it"
   });
   var STOP_WORDS = PHRASES[EV.STOP_REPLY].toLowerCase();
@@ -133,7 +134,7 @@
     OVERFLOW: "Too long. The draft was cleared.",
     CANT_SEND: "Can't send that",
     NO_SPOKEN: "No spoken summary.",
-    PAUSED: "Paused.",
+    PAUSED: "Muted.",
     ENDED: "Conversation ended"
   });
 
@@ -181,7 +182,7 @@
     HANDED_OFF: "the prompt was handed off; check the session for its reply",
     NO_REPLY: "the request ended without a reply",
     REPLY_TIMEOUT: "no reply came in ten minutes",
-    PAUSED: "listening was paused for ten minutes"
+    PAUSED: "the mic was muted for ten minutes"
   });
 
   // Why Start conversation is refused right now, shown under the control.

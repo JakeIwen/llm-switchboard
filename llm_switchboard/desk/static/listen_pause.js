@@ -1,4 +1,4 @@
-// The page-wide listening pause (docs/voice-desk.md, "Pausing listening"):
+// The page-wide mic mute (docs/voice-desk.md, "Muting the mic"):
 // the one flag and its revision, its storage, the page-level control, the
 // conversation overlay's controls and the fan-out to every mic owner. While
 // the flag is on the page opens no microphone by itself: the conversation
@@ -17,12 +17,12 @@
   // End conversation) and Drive's command row; all show the same words. Only
   // Pause's are a spoken phrase: nothing spoken resumes, so Resume is a tap.
   var PLACE = Object.freeze({ PAGE: "page", OVERLAY: "overlay", DRIVE: "drive" });
-  var LONG = Object.freeze({ [ACTION.PAUSE]: C.PHRASES[C.COMMAND.PAUSE], [ACTION.RESUME]: "Resume listening" });
+  var LONG = Object.freeze({ [ACTION.PAUSE]: C.PHRASES[C.COMMAND.PAUSE], [ACTION.RESUME]: "Unmute the mic" });
   var CLASS = Object.freeze({ [PLACE.PAGE]: "btn", [PLACE.OVERLAY]: "btn conv-pause", [PLACE.DRIVE]: "btn" });
-  var LINE = "Listening is paused. No mic opens until you tap Resume listening, Tap to talk, Start conversation or " +
+  var LINE = "The mic is muted. No mic opens until you tap Unmute the mic, Tap to talk, Start conversation or " +
     "Dictate. Replies are still read.";
   var UNSAVED = "This change may not survive a reload.";
-  var UNREAD = "The saved listening choice could not be read, so listening is paused.";
+  var UNREAD = "The saved mic choice could not be read, so the mic is muted.";
   var NOTES = ["listen-pause-note", "conv-pause-note"];
 
   // opts: {win, $(id), el: stable_dom's element builder, audio: page_audio.js,

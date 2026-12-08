@@ -78,7 +78,7 @@ function listening(s) {
 }
 
 // Listening with "hello" drafted, then paused by the tap and parked on the
-// "Paused." cue's own end.
+// "Muted." cue's own end.
 function parked(m) {
   m = m || listening();
   m.say("hello");
@@ -111,18 +111,18 @@ test("the vocabulary names the pause once, and the phrase table covers it", () =
   assert.equal(PHASE.PAUSED, "paused");
   assert.deepEqual(Object.values(OPEN).sort(), ["restart", "resume", "turn"]);
   assert.equal(LIMITS.PAUSE_MS, 600000);
-  assert.equal(L.PHRASES[COMMAND.PAUSE], "Pause listening");
-  assert.equal(L.command("Pause listening."), COMMAND.PAUSE);
+  assert.equal(L.PHRASES[COMMAND.PAUSE], "Mute the mic");
+  assert.equal(L.command("Mute the mic."), COMMAND.PAUSE);
   assert.equal(L.command("undefined"), null);
-  assert.equal(CUE.PAUSED, "Paused.");
-  assert.equal(REASON.PAUSED, "listening was paused for ten minutes");
+  assert.equal(CUE.PAUSED, "Muted.");
+  assert.equal(REASON.PAUSED, "the mic was muted for ten minutes");
   assert.equal(L.SPOKEN_ENDS.indexOf(REASON.PAUSED), -1);
 });
 
-test("the spoken command latches the flag first, says Paused. and parks on the cue's end with the draft kept", () => {
+test("the spoken command latches the flag first, says Muted. and parks on the cue's end with the draft kept", () => {
   const m = listening();
   m.say("hello");
-  const fx = m.say("Pause listening.");
+  const fx = m.say("Mute the mic.");
   assert.equal(fx[0].fx, FX.PAUSE_ON);
   assert.equal(find(fx, FX.PAUSE_ON).length, 1);
   assert.ok(fx.findIndex((f) => f.fx === FX.STOP_LISTEN) > 0);
@@ -141,7 +141,7 @@ test("the spoken command latches the flag first, says Paused. and parks on the c
   assert.equal(m.count(FX.LISTEN), 1);
 });
 
-test("the tap in listening says Paused. without FX.PAUSE_ON and parks the same way", () => {
+test("the tap in listening says Muted. without FX.PAUSE_ON and parks the same way", () => {
   const m = listening();
   m.say("hello");
   const fx = m.pause();
@@ -181,9 +181,9 @@ test("heard while the flag is on: dropped from the draft and taken as the pause"
 
 test("the phrase inside a longer result is dictation", () => {
   const m = listening();
-  const fx = m.say("please pause listening for a moment");
+  const fx = m.say("please mute the mic for a moment");
   assert.equal(m.phase(), PHASE.LISTENING);
-  assert.equal(m.c().draft, "please pause listening for a moment");
+  assert.equal(m.c().draft, "please mute the mic for a moment");
   assert.equal(find(fx, FX.SAY).length, 0);
   assert.equal(find(fx, FX.PAUSE_ON).length, 0);
 });
@@ -285,7 +285,7 @@ test("Pause tapped during a long read-back: not ended by the old limits, draft k
   assert.equal(m.phase(), PHASE.READING);
   m.to(m.c().turnAt - 1);
   const fx = m.pause();
-  assert.equal(find(fx, FX.SAY).length, 0, "no Paused. cue over a read-back");
+  assert.equal(find(fx, FX.SAY).length, 0, "no Muted. cue over a read-back");
   assert.equal(find(fx, FX.CUT_REPLY).length + find(fx, FX.STOP_LISTEN).length, 0);
   m.wait(60000);
   m.timer(TIMER.TURN);
@@ -312,7 +312,7 @@ test("a pause in listening after a limit passed ends the conversation by that li
   assert.equal(m.count(FX.SAY), 0);
 });
 
-test("Resume before the Paused. cue ends opens on that cue's end, with fresh limits and the draft kept", () => {
+test("Resume before the Muted. cue ends opens on that cue's end, with fresh limits and the draft kept", () => {
   const m = listening();
   m.say("hello");
   m.pause();

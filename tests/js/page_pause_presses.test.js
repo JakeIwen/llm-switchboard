@@ -61,7 +61,7 @@ test("a press on a Drive tile, then a pause, then a plain click on Resume does n
   const h = await paired(undefined, DRIVE);
   h.touch(tile(h), "pointerdown");
   h.pause.set(true);
-  assert.equal(control.page(h).textContent, "Resume listening");
+  assert.equal(control.page(h).textContent, "Unmute the mic");
   control.page(h).click();
   assert.equal(h.pause.on(), true);
 });
@@ -118,7 +118,7 @@ async function parked(drive) {
   (drive ? control.drive(h) : control.overlay(h)).click();
   await settle();
   await cueEnds(h);
-  assert.equal(h.state(), "Listening is paused. Tap Resume to talk.");
+  assert.equal(h.state(), "The mic is muted. Tap Unmute the mic to talk.");
   return h;
 }
 const CONTROLS = {

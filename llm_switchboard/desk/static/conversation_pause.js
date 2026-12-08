@@ -1,5 +1,5 @@
 // Conversation mode's part of the page-wide listening pause (docs/voice-desk.md,
-// "Pausing listening"): the reducer's `paused` phase, where every mic opening
+// "Muting the mic"): the reducer's `paused` phase, where every mic opening
 // parks while the flag is on, and the pause, resume and pause-limit events.
 // The flag itself is the page's (listen_pause.js); the controller samples it
 // into `ev.paused` for every event when it is dequeued, so nothing here
