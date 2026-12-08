@@ -2039,7 +2039,7 @@ Muted look and indicator. While the flag is on every mute control (the page's,
 the overlay's, Drive's) carries the class `is-muted` (warning colours in Desk,
 Drive's note colour on its dark surface) and still reads **Unmute the mic**.
 In a live conversation, `#conv-muted` shows "MIC MUTED" as its own large line
-(Drive: directly under the phase word; Desk: above the state sentence) whenever
+(Drive: beside the phase word on its line, wrapping below it only when the line has no room; Desk: above the state sentence) whenever
 the flag is on and the conversation is active but not parked; a parked
 conversation already says it (Drive's phase word reads MUTED, Desk's sentence
 says the mic is muted), so the line is absent then, and when the flag is off.
@@ -2264,8 +2264,8 @@ may still be speaking; wait until it is quiet.
   read starts it when the mic would have opened), re-entry never extends it,
   and it is a due time (equality counts as passed). It is checked by its
   timer, by Unmute the mic and before any opening from `paused`, so a stalled event
-  loop cannot open a mic past it. It ends the conversation with "listening was
-  paused for ten minutes", never the page-wide pause, which stays on; the end
+  loop cannot open a mic past it. It ends the conversation with "the mic was
+  muted for ten minutes", never the page-wide pause, which stays on; the end
   is silent and not ordinary, so Drive plays its tone and the overlay stays
   until Close. An unmute applied at or after the deadline ends the conversation
   the same way.

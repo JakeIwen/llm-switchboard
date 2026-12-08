@@ -147,3 +147,50 @@ test("Drive: the mute control's element changes only with its own markup", async
   assert.equal(control.drive(h).parentElement, h.$("conv-pause-control"));
   assert.equal(h.$("drive-commands").all((k) => k.getAttribute("data-pause-action") !== null).length, 0);
 });
+
+// ---- Phases the table above does not drive, and a retired page --------------
+
+for (const drive of [false, true]) {
+  const view = drive ? "Drive" : "Desk";
+
+  test(`${view} READING (a cue inside a turn): a mute tap shows MIC MUTED`, async () => {
+    const h = await listening(await paired(undefined, drive ? DRIVE : {}), drive);
+    h.rec().hear("send it"); // nothing drafted: the "nothing to send" cue plays
+    await settle();
+    assert.equal(h.$("conv-state").getAttribute("data-phase"), PHASE.READING);
+    assert.equal(sees(h).hidden, true);
+    mute(h, drive).click();
+    assert.equal(h.$("conv-state").getAttribute("data-phase"), PHASE.READING);
+    assert.equal(sees(h).hidden, false);
+    assert.equal(sees(h).words, WORDS);
+    assert.notEqual(sees(h).big, "MUTED");
+  });
+
+  test(`${view} STOPPING (a stopped reply awaiting settlement): a mute tap shows MIC MUTED`, async () => {
+    const h = await inPhase(PHASE.SPEAKING, drive);
+    h.utt().fire("start");
+    const stop = ["drive-commands", "conv-stop-control", "page-playback"].flatMap((id) =>
+      h.$(id).all((k) => k.textContent === L.PHRASES[L.EV.STOP_REPLY]))[0];
+    assert.ok(stop, "the conversation's own Stop it is offered");
+    stop.click();
+    assert.equal(h.$("conv-state").getAttribute("data-phase"), PHASE.STOPPING);
+    assert.equal(sees(h).hidden, true);
+    mute(h, drive).click();
+    assert.equal(h.$("conv-state").getAttribute("data-phase"), PHASE.STOPPING);
+    assert.equal(sees(h).hidden, false);
+    assert.equal(sees(h).words, WORDS);
+  });
+
+  test(`${view}: a page retired (412) with a muted conversation open shows no indicator and no mute control`, async () => {
+    const h = await inPhase(PHASE.WAITING, drive);
+    mute(h, drive).click();
+    assert.equal(sees(h).hidden, false);
+    await h.answer(POLL, 412, { error: "stale page" }).catch(() => {});
+    await h.answer(PATH.BEAT, 412, { error: "stale page" }).catch(() => {});
+    assert.equal(h.$("banner-retired").hidden, false);
+    assert.equal(sees(h).hidden, true);
+    assert.equal(sees(h).words, "");
+    assert.equal(control.overlay(h), null);
+    assert.equal(control.drive(h), null);
+  });
+}
