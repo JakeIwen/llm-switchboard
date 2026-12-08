@@ -2007,8 +2007,11 @@ the control flipped under it, and no press from before a pause changed can
 undo it. A click with no press before it (keyboard or assistive activation)
 is validated against the binding the control shows now; a click that follows
 a press on another control, in any control group, never acts, because one
-press tracker serves the whole document. A held key presses once, at its first
-keydown: autorepeat keeps that press and never authorizes what the control
+press tracker serves the whole document and records every press on it, on a
+control or not (another button, a plain element, the background); such a press
+ends with its own click, a `pointercancel` or a release elsewhere. A held key presses once, at its first
+keydown (an event's `repeat` flag decides; the same-key fallback applies only
+without one, and window blur or a hidden page forgets the held key): autorepeat keeps that press and never authorizes what the control
 shows after it changed, so releasing a held Space on Dictate's Stop cannot
 start a Dictate. A retired page (after a 412) shows no pause control, and one
 still in reach changes and confirms nothing. While the conversation is parked
