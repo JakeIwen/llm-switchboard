@@ -74,7 +74,7 @@ check in "Conversation mode" is recommended.
 | `launcher.py`, `supervisor.py` | runtime | Start a kept Pi session through `claudepd`, adding the channel and plugin flags only if enrolled at launch |
 | `screen.py`, `supervisor_state.py` | rules | Identify the complete development-channel dialog and its selected option, and report `startup_blocked` without restarting the session |
 | `tmux.py` | adapter | `Tmux.panes()` (pane id, pid, copy mode, by `@car_session`; raises when tmux fails rather than reading as no panes), `capture(..., check=True)`, and `send_enter_if(pane_id, PaneGuard)`, the server-side guarded Enter the acknowledgement uses |
-| `desk/static/` | page | The tablet page: plain HTML/CSS/JS, no build step, Chrome 119. Scripts, in load order: `text_rule.js` (the text rule's mirror), `desk_logic.js` (the tap flow's pure decisions), `desk_hosts.js` (the words and rules for hosts, the Mac link and the enrollment lists), `activity_view.js` (activity chips and poll freshness), `stable_dom.js` (keep controls when their markup matches), `conversation_vocabulary.js` (conversation mode's vocabulary, declared once: phases, commands, cues, end reasons, limits, Start's blockers), `conversation_logic.js` (conversation mode's pure reducer, which re-exports that vocabulary, and `startBlocker`), `sound_tracker.js` (the page's own sound: every utterance it submitted until its end, error or the page's cancel, the guard's start, uncertain periods and the overdue watchdog), `conversation_answers.js` (what the hub's answers to a conversation's calls establish, for the controller), `conversation_timers.js` (the conversation's timers and its fetches' deadlines, each kept as the time it is due, and `heard()`, the one order every event from outside them is applied in: one that silences the page before any overdue timer, any other only after every limit already due has applied), `conversation_fetches.js` (the kinds of fetch a conversation can have and each one's own limit, the fetches in flight, one of each kind, which answer is still current, and the two answers an end still listens for), `conversation_recognition.js` (the conversation's speech recognizer, one at a time, its callbacks honored only while it is current), `conversation.js` (the conversation controller: every mic, sound and send effect, no DOM; `app.js` gives it every status line the hub sends, on any call, as it arrives (its `hubStatus()`, the gate), and every snapshot the page receives (its `snapshot(state, from)`, whichever call brought it)), `conversation_view.js` (the Start control and the overlay; renders only), `page_audio.js` (the tap flow's own sound: reply speech, Play and one-shot Dictate, deferring to the controller), `startup.js` (the startup-blocked view), `link_view.js` (the Mac link's lines), `enroll_view.js` (Settings' enrollment: the lists, the Pi sessions that can be enrolled, the typed form), `hub_api.js` (the page's one way to the hub: `app.js`'s `api`, through which every call goes; after a 412 it sends nothing), `page_session.js` (the page's credential: the `desk-page` Web Lock, the stored token, pairing, each load's activation and the bearer, the pairing id), `page_retire.js` (a 412 retires the page: the one decision between a reload and the warning), `app.js` (wiring and the tap flow). Node tests in `tests/js/` |
+| `desk/static/` | page | The tablet page: plain HTML/CSS/JS, no build step, Chrome 119. Scripts, in load order: `text_rule.js` (the text rule's mirror), `desk_logic.js` (the tap flow's pure decisions), `desk_hosts.js` (the words and rules for hosts, the Mac link and the enrollment lists), `activity_view.js` (activity chips and poll freshness), `stable_dom.js` (keep controls when their markup matches), `conversation_vocabulary.js` (conversation mode's vocabulary, declared once: phases, commands, cues, end reasons, limits, Start's blockers), `conversation_draft.js` (which final results are spoken commands, appending to the draft, whether it can be sent, an utterance's expected length), `conversation_pause.js` (the reducer's part of the listening pause), `conversation_logic.js` (conversation mode's pure reducer, which re-exports that vocabulary, and `startBlocker`), `sound_tracker.js` (the page's own sound: every utterance it submitted until its end, error or the page's cancel, the guard's start, uncertain periods and the overdue watchdog), `conversation_answers.js` (what the hub's answers to a conversation's calls establish, for the controller), `conversation_timers.js` (the conversation's timers and its fetches' deadlines, each kept as the time it is due, and `heard()`, the one order every event from outside them is applied in: one that silences the page before any overdue timer, any other only after every limit already due has applied), `conversation_straggler.js` (the grant request a conversation gave up on, until it answers or a new hub epoch shows), `conversation_fetches.js` (the kinds of fetch a conversation can have and each one's own limit, the fetches in flight, one of each kind, which answer is still current, and the two answers an end still listens for), `conversation_recognition.js` (the conversation's speech recognizer, one at a time, its callbacks honored only while it is current), `conversation.js` (the conversation controller: every mic, sound and send effect, no DOM; `app.js` gives it every status line the hub sends, on any call, as it arrives (its `hubStatus()`, the gate), and every snapshot the page receives (its `snapshot(state, from)`, whichever call brought it)), `conversation_view.js` (the Start control and the overlay; renders only), `page_audio.js` (the tap flow's own sound: reply speech, Play and one-shot Dictate, deferring to the controller), `target_list.js` (the Desk target list; renders only), `listen_pause.js` (the page-wide listening pause: the flag, its storage and its controls), `startup.js` (the startup-blocked view), `link_view.js` (the Mac link's lines), `enroll_view.js` (Settings' enrollment: the lists, the Pi sessions that can be enrolled, the typed form), `hub_api.js` (the page's one way to the hub: `app.js`'s `api`, through which every call goes; after a 412 it sends nothing), `page_session.js` (the page's credential: the `desk-page` Web Lock, the stored token, pairing, each load's activation and the bearer, the pairing id), `page_retire.js` (a 412 retires the page: the one decision between a reload and the warning), `app.js` (wiring and the tap flow). Node tests in `tests/js/` |
 | `bin/desk-channel` | entry | Pinned channel server entry (`.venv/bin/python -I -B bin/desk-channel`) |
 | `bin/desk-adb-link` | entry | The USB reverse-forward loop for one tablet serial |
 | `systemd/llm-switchboard-desk.service`, `systemd/llm-switchboard-desk-adb.service` | unit | Hub and adb link user units (templated by `install.sh`) |
@@ -478,6 +478,7 @@ Unauthenticated:
   `/desk/drive_logic.js`, `/desk/drive_view.js`, `/desk/end_tone.js`, `/desk/drive.js`,
   `/desk/desk_hosts.js`, `/desk/link_view.js`, `/desk/enroll_view.js`,
   `/desk/page_session.js`, `/desk/page_retire.js`, `/desk/activity_view.js`, `/desk/stable_dom.js`,
+  `/desk/target_list.js`, `/desk/listen_pause.js`,
   `/desk/text_rule_cases.json`:
   the page (`STATIC_ROUTES`), read once at hub start and served from
   memory; `/desk` carries the build id.
@@ -1749,13 +1750,19 @@ playback id, so a stale control cannot stop a later reply; the page-level
 control remains reachable if the tile or row disappears or the view changes.
 When the conversation overlay is open, the same control moves inside it.
 Neither page playback nor automatic reading starts while Dictate is listening.
+Listening paused page-wide does not hold either back: replies are still read.
+The page-level **Pause listening** / **Resume listening** control is in both
+views and is bound, like every tile, to the pause revision it rendered with,
+so a press from before a pause changed starts nothing.
 
 ### Drive conversation and end
 
 The same modal overlay displays STARTING, WAITING FOR MIC, LISTENING,
-SPEAKING (reading, speaking or stopping), SENDING, WAITING or ENDED, with the ordinary state sentence, draft,
+SPEAKING (reading, speaking or stopping), SENDING, WAITING, PAUSED, OPENING or
+ENDED, with the ordinary state sentence, draft,
 interim words, reply and end reason. **Stop it** interrupts the current reply
-and is emphasized in Drive's command row. **Send it**, **Read it back** and
+and is emphasized in Drive's command row, beside **Pause** or **Resume**
+(Pausing listening). **Send it**, **Read it back** and
 **Scratch that** are enabled only while listening. **Stop listening** ends
 the conversation; that control reads **End** when the drafting mic is not
 listening. **Send it** is
@@ -1816,6 +1823,14 @@ also decided for him, reversibly, that a stopped reply continues a conversation
 when its cut settles under the rule below, and that the tone covers every Drive
 end whose closing cue was not spoken.
 
+On 2026-12-07 Jacob asked, in a dictated message relayed through another
+session, "have the voice desk session allow pausing of listening". He
+specified nothing else, so the building agent decided for him, reversibly:
+there is one page-wide pause (see Pausing listening); only a tap that asks for
+a mic ends it; a tap or the spoken "pause listening" starts it; a parked
+conversation ends itself after ten minutes; and the pause is stored across
+reloads.
+
 ### What a conversation gives up
 
 The tap flow's purpose was that Jacob read the exact destination and text
@@ -1870,8 +1885,9 @@ leak.
 
 The single page-level stop-only listener attaches to a conversation reply or
 page reply playback in either view, and starts only when the utterance starts
-and the page is visible, paired and activated, the setting is on, and neither
-Dictate nor the conversation recognizer owns the mic. It never listens to a
+and the page is visible, paired and activated, the setting is on, listening is
+not paused, and neither Dictate nor the conversation recognizer owns the mic.
+No session or restart starts while listening is paused. It never listens to a
 cue, draft read-back, "Sent." or a closing cue. Every interim or final result
 is normalized like a conversation command and matched for the whole words
 "stop it" anywhere in the result. The first match invalidates the listener
@@ -1897,7 +1913,13 @@ terminal event, a page-owned cancel, hide, page exit, purge, retirement or
 turning the setting off. Switching views does not stop the same page playback.
 From a successful start until its own `end`, each conversation, Dictate or
 stop-only recognizer owns the mic for stop-listener admission. Aborting
-revokes results immediately, but is not release. The stop-only listener
+revokes results immediately, but is not release. A pause calls `quiet()`, not
+`invalidate()`: results, the pending restart and the recognizer are revoked and
+the attachment gives up for that utterance, but its acoustic evidence (that a
+session ran, and when) stays until the utterance's own terminal event or a page
+cancel, so a reply that ends suspiciously early after a pause is still
+classified below, and the pause itself never suspends the listener. The reply
+being read gets no listener back on resume; the next reply does. The stop-only listener
 rechecks the current reply on release; if a drafting recognizer never
 releases, the reply can still play and be stopped by tap, with no timeout.
 Drafting recognizers do not wait for other drafting recognizers to release.
@@ -1934,6 +1956,90 @@ Chrome can send cabin sound, including the reply audio, to Google's speech
 service without a tap while a reply is read. The page cannot control what the
 service retains.
 
+### Pausing listening
+
+One page-wide flag, owned by `listen_pause.js`. While it is on, the page opens
+no microphone by itself: not the conversation's drafting mic after a cue, a
+reply, a read-back or a stop, and not the stop-only listener. Turning it on
+also closes whatever mic is open: the conversation's drafting recognizer, the
+stop-only listener's and one-shot Dictate's (its finalized words stay in the
+draft, interim words are cleared). It leaves alone everything that is not a
+mic: replies are still read (in a conversation and by Drive's automatic
+reading), the Stop controls still stop them, and a send already confirmed is
+not recalled. The conversation, if any, stays alive.
+
+Only a tap that asks for a mic turns the flag off; nothing spoken can, and no
+timer does (the ten-minute limit below ends a parked conversation, never the
+flag). The flag turns on by the tapped **Pause listening** or, while the
+conversation's mic is listening, the spoken "pause listening" (Commands).
+A tap that ends the pause does so only when its own action has committed:
+
+- **Resume listening**, page-level or on the overlay: at once.
+- **Tap to talk** and **Start conversation**: once `conv.start()` has accepted
+  the Start (the conversation has left `off`). A refusal before that (a
+  retirement, a Start blocker, a stale tile, `start()` declining) leaves the
+  pause on. A refusal after it (snapshot, wake lock, grant) ends the
+  conversation as usual and the pause stays off.
+- **Dictate**: once its recognizer's `start()` has returned without throwing.
+  A blocker, a destination that can't be frozen, or a throw leaves the pause on.
+
+Controls. The page-level control, in its own element beside the playback
+control, is in both views and shows once the page is paired: **Pause
+listening** when off; when on, "Listening is paused. No mic opens until you
+tap Resume listening, Tap to talk, Start conversation or Dictate. Replies are
+still read." with **Resume listening**. The conversation overlay has its own
+(the page behind it is inert): in Desk **Pause listening** / **Resume
+listening** beside End conversation, in Drive **Pause** / **Resume** in the
+command row. They are enabled in every active phase, `starting` included, and
+absent once the conversation has ended.
+
+Press binding. Each control that can start or end a pause (the Drive tiles,
+Start conversation, Dictate, every Pause and Resume) is bound at press time
+(pointer-down, or key-down for Enter and Space) to the action it showed and
+the pause revision, and the overlay's also to the conversation's serial; at
+activation it does nothing, and the page renders again, if either differs. A
+finger that went down on Dictate's Stop therefore cannot start a Dictate when
+the control flipped under it, and no press from before a pause changed can
+undo it. A click with no press before it (keyboard or assistive activation)
+is validated against the binding the control shows now; a click that follows
+a press on another control never acts.
+
+Storage. The choice is kept in `localStorage["desk.listenpause"]`. It is read
+once per document, the first time this page becomes the live page (after the
+`desk-page` lock and its first activation), before any playback can start;
+until then the page neither reads nor writes it, a retired page never writes
+it, and a later activation in the same document (a 401 and a new pairing)
+does not read it again. A read that throws means paused, with "The saved
+listening choice could not be read, so listening is paused." A write that
+throws keeps the in-memory choice and shows "This change may not survive a
+reload." on the page and on the overlay. The stated limit: after a failed
+write an older stored value can win on reload, and with storage wholly
+unavailable every load starts paused.
+
+In a conversation the flag is sampled into every event (`ev.paused`) when the
+controller dequeues it; the reducer never stores it. `toListening` is the one
+gate: every path that would open a mic (after a cue, a reply, a settled cut,
+a stop release, a recognizer's own `end`, the guard timer, the grant) parks
+in `paused` instead, with the draft untouched. A pause accepted while
+listening (the tap, or the spoken command, which the controller latches into
+the flag before aborting the recognizer or synthesizing anything) stops the
+idle and turn clocks, drops the recognizer's identity and speaks the cue
+"Paused." in `reading`; the cue's own `end` parks. A pause tapped during a
+cue or read-back in a turn lets it play on, neither cut nor followed by
+"Paused."; its own `end` parks. If a drafting limit has already passed, the
+conversation ends by that limit as usual. In `starting`, `waiting` and
+`speaking` the reducer ignores the tap: the next opening parks, so a slow
+Start can be kept from opening its first mic without ending it, and a reply
+that arrives is still read. A Resume while "Paused." still plays opens the
+mic only at that cue's own `end` plus the guard.
+
+An opening has one of three kinds, carried through every guard and release
+wait: a new turn (the draft cleared, fresh idle and turn limits, quick ends
+reset), a restart of the recognizer inside the same turn (limits kept) and a
+resume after a pause (the draft kept, fresh idle and turn limits, quick ends
+reset). A pause remembers the kind its resume will make (`pendingOpen`: a new
+turn stays one, anything else resumes).
+
 ### Operating conditions the page can't check
 
 - **Output.** Jacob chooses the sound output: the tablet speaker, Bluetooth
@@ -1957,6 +2063,11 @@ service retains.
   quiet: a revoked or disconnected page keeps its last snapshot and can
   still play a reply locally, an utterance already playing outlives a
   revoke, and a closed tab's token stays valid until `desk revoke`.
+- **Pause words and the mic.** Whether the tablet recognizes "pause listening"
+  reliably, and never as "stop listening" (which ends the conversation), has
+  not been verified on the tablet. The page claims only that it asked an
+  aborted recognizer to stop; that the tablet physically releases the mic at
+  once, on a pause or anywhere else, is likewise unverified.
 
 ### Commands
 
@@ -1972,12 +2083,15 @@ as the last words of a longer result:
 | "scratch that" | Clears the draft, including any words before this phrase in the same final result; cue "Cleared." If words follow the phrase, it stays draft text. |
 | "read it back" | The whole draft is spoken, unaltered, with the mic closed ("The draft is empty." when it is), then the mic reopens with the draft intact |
 | "stop listening" | The conversation ends |
+| "pause listening" | Only while listening, as an isolated final result: the draft is kept, the mic closes and the cue "Paused." plays; the conversation stays alive and listening is paused page-wide (Pausing listening). Inside a longer result the words are ordinary dictation; as the command they never join the draft |
 
 Anything else is appended to the draft word for word except an isolated final
 "stop it", which is dropped and counts as activity: "…and summarize them send it" in one breath stays in the
 draft as spoken and sends nothing. Commands are heard only while the mic is
 open; the **Stop listening** button is available in either view at that
-point, and Drive also offers the other tapped commands. During a reply,
+point, and Drive also offers the other tapped commands. "Stop listening" ends
+the conversation; "pause listening" keeps it. The tapped **Pause listening**
+and **Resume listening** controls are described under Pausing listening. During a reply,
 "stop it" or **Stop it** interrupts only that reply. To end the entire
 conversation during a reply, cue, read-back, send or wait, tap **End
 conversation** (or **End** in Drive). One-shot **Dictate** in Desk does not
@@ -2014,7 +2128,13 @@ reload.
 | `waiting` | Sent. Waiting for the reply. The mic is closed. | After the "Sent." cue; follows the exact request id the send returned |
 | `speaking` | Reading the reply. Say or tap 'Stop it'. / Reading the reply. Tap 'Stop it' to interrupt. | The reply's `spoken` text is read ("No spoken summary." when empty; full text is in the overlay); the first line appears while its stop-only listener is open. After its `end`, listener release and the guard, `listening` begins a new turn. After the reply ends but before the mic opens the line is "Reply finished. Waiting for the mic." |
 | `stopping` | Stopping. | The stopped reply waits for its own settlement event, then its longer guard and listener release, or ends on failure |
+| `paused` | Listening is paused. Tap Resume to talk. / Opening the mic. | Where a mic opening parked while listening is paused page-wide; the draft is kept. After Resume the phase stays `paused`, showing "Opening the mic.", while the opening's guard and release waits run; the mic opening leaves it. Drive's phase word is PAUSED while parked with the flag on and OPENING while a resume waits |
 | `ended` | Conversation ended: <reason>. | Mic and speech stopped, draft discarded, wake lock released. The overlay stays with **Close** until tapped, except for ordinary Drive ends (Drive view); only a new tap starts another conversation |
+
+In every other active phase the flag adds " Listening will stay paused." to that
+phase's sentence. Beats, freshness ticks and snapshots run in `paused` as in
+every active phase, every end applies as in `reading`, and no command but the
+pause's resume applies: there is no Send while paused.
 
 While a conversation runs or its closing cue plays, Dictate, Review, Send,
 Test and Play are disabled and the page doesn't speak new replies itself: a
@@ -2030,7 +2150,8 @@ the 500 ms guard after the last one's end, error or cancel has passed, sound
 isn't uncertain, no stop-only recognizer is awaiting release, and no conversation holds the voice. Otherwise it is
 disabled with "Dictate is unavailable: <reason>." (the desk may still be
 speaking; wait until it is quiet, or a conversation is in progress), and it
-comes back on its own when that passes. A dictation already running keeps
+comes back on its own when that passes. While listening is paused Dictate stays tappable: a tap whose recognizer
+starts ends the pause. A dictation already running keeps
 its Stop. While it listens, the draft and Test (which rewrites the draft)
 are disabled, so only its own words change the draft; both come back when
 it ends, however it ends. A recognition error ends it at once, with the
@@ -2060,7 +2181,21 @@ may still be speaking; wait until it is quiet.
 
 - The ordinary guard: 500 ms after desk sound ends before a dictation mic
   opens; a settled reply stop also requires the 1,500 ms stop guard and
-  release of the stop-only recognizer.
+  release of the stop-only recognizer. Every in-turn cue, read-back and tapped
+  Send first revokes an outstanding guard (its timer cleared, `guardFor`
+  null), so a guard armed for an earlier opening never opens a mic under a
+  later utterance or during sending; an expired guard timer does nothing
+  without a pending opening.
+- Pause: `LIMITS.PAUSE_MS`, ten minutes, bounds time parked in `paused` only.
+  It starts at the first park (a pause asked for while a reply is awaited or
+  read starts it when the mic would have opened), re-entry never extends it,
+  and it is a due time (equality counts as passed). It is checked by its
+  timer, by Resume and before any opening from `paused`, so a stalled event
+  loop cannot open a mic past it. It ends the conversation with "listening was
+  paused for ten minutes", never the page-wide pause, which stays on; the end
+  is silent and not ordinary, so Drive plays its tone and the overlay stays
+  until Close. A Resume applied at or after the deadline ends the conversation
+  the same way.
 - An utterance gets twice its estimated duration (1 s plus 0.4 s a word) to
   report `end`; past that, or on an error, the page cancels speech and the
   conversation ends with the voice failed. That deadline belongs to the
@@ -2075,8 +2210,9 @@ may still be speaking; wait until it is quiet.
   in a row that each end within a second end the conversation.
 - Idle: three minutes without a final result or tapped command. A tapped
   command restarts idle, not the turn limit. Turn: five minutes from the
-  turn's first mic opening, which nothing resets or pauses (read-backs and
-  cues count); it is disarmed for the send and the wait and starts again at
+  turn's first mic opening, which nothing resets (read-backs and
+  cues count) except a pause: both limits stop when a pause is accepted and
+  start fresh at the mic opening after Resume; it is disarmed for the send and the wait and starts again at
   the next turn.
 - A final result that would take the draft past 1,024 UTF-8 bytes clears the
   whole draft with the cue "Too long. The draft was cleared.", so no shorter
@@ -2105,7 +2241,10 @@ may still be speaking; wait until it is quiet.
   a guard already due opens the mic for the instant before that snapshot
   ends the conversation, and an idle or turn limit already due ends it
   first with its own spoken cue, the order the timers would have given had
-  they run on time. Any other
+  they run on time. The pause limit follows the same order: an event that
+  silences is applied before it, and at the boundary a usable snapshot runs the
+  overdue pause limit first, which can supply the reason before the snapshot's
+  requests are inspected. Any other
   event (a success, a usable snapshot, a granted wake lock) is applied only
   after every timer already due has run, in due order (`catchUp`, reached
   only through `heard`), so a limit that has passed wins over a late
